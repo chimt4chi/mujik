@@ -1,0 +1,52 @@
+import React, { useEffect, useRef } from 'react';
+import { View } from 'react-native';
+import { WebView as RNWebView } from 'react-native-webview';
+
+const WebView = RNWebView as any; // class-component typings don't line up with React 19 / RN 0.88 types
+import { yt } from './yt';
+
+const HTML = `<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head>
+<body style="margin:0;background:#000"><div id="p"></div><script>
+var player,ready=false,pending=[],vol=100;
+function post(o){window.ReactNativeWebView.postMessage(JSON.stringify(o));}
+function run(c){
+  if(!ready){pending.push(c);return;}
+  if(c.t==='load'){player.loadVideoById(c.id);player.setVolume(vol);}
+  else if(c.t==='play')player.playVideo();
+  else if(c.t==='pause')player.pauseVideo();
+  else if(c.t==='stop')player.stopVideo();
+  else if(c.t==='seek')player.seekTo(c.s,true);
+  else if(c.t==='vol'){vol=Math.round(c.v*100);player.setVolume(vol);}
+}
+function onYouTubeIframeAPIReady(){
+  player=new YT.Player('p',{height:'200',width:'200',playerVars:{playsinline:1,controls:0},events:{
+    onReady:function(){ready=true;pending.splice(0).forEach(run);},
+    onStateChange:function(e){var s=e.data;
+      if(s===0)post({ended:true,playing:false});
+      else if(s===1||s===2)post({playing:s===1,dur:player.getDuration(),pos:player.getCurrentTime()});},
+    onError:function(e){post({error:e.data,playing:false});}}});
+  setInterval(function(){if(ready&&player.getPlayerState()===1)post({pos:player.getCurrentTime(),dur:player.getDuration()});},500);
+}
+var s=document.createElement('script');s.src='https://www.youtube.com/iframe_api';document.head.appendChild(s);
+</script></body></html>`;
+
+export function YouTubeHost() {
+  const ref = useRef<any>(null);
+  useEffect(() => {
+    yt.send = (c) => ref.current?.injectJavaScript(`run(${JSON.stringify(c)});true;`);
+    return () => { yt.send = () => {}; };
+  }, []);
+  return (
+    <View pointerEvents="none" style={{ position: 'absolute', width: 200, height: 200, bottom: 0, right: 0, opacity: 0.01 }}>
+      <WebView
+        ref={ref}
+        source={{ html: HTML, baseUrl: 'https://www.youtube.com' }}
+        originWhitelist={['*']}
+        allowsInlineMediaPlayback
+        mediaPlaybackRequiresUserAction={false}
+        javaScriptEnabled
+        onMessage={(e: any) => { try { yt.onEvent(JSON.parse(e.nativeEvent.data)); } catch {} }}
+      />
+    </View>
+  );
+}

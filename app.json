@@ -1,11 +1,11 @@
 {
   "expo": {
-    "name": "mujik-app",
+    "name": "Mujik",
     "slug": "mujik-app",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
-    "userInterfaceStyle": "light",
+    "userInterfaceStyle": "dark", "backgroundColor": "#0a0712",
     "ios": {
       "supportsTablet": true
     },
@@ -19,7 +19,10 @@
       "predictiveBackGestureEnabled": false
     },
     "web": {
-      "favicon": "./assets/favicon.png"
-    }
+      "favicon": "./assets/favicon.png", "bundler": "metro"
+    },
+    "plugins": [
+      "expo-audio"
+    ]
   }
 }
