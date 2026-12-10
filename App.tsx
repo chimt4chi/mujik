@@ -7,14 +7,16 @@ import { Track, UserError, albumTracks, artistCredits, resolveArtistId, artistPa
 import { StoreProvider, useStore } from './src/store';
 import { YouTubeHost } from './src/YouTubeHost';
 import { Art, Browser, C, Card, EmptyState, GreenPlay, IconName, MiniPlayer, Page, PlayBar, Pill, QuickPick, Shelf, tint, useWide } from './src/ui';
+import { StatsScreen } from './src/StatsScreen';
+import { screen, startAnalytics, track } from './src/analytics';
 
 type Tab = 'home' | 'search' | 'library' | 'account';
-type Lib = 'favorites' | 'queue' | 'listens' | 'playlists';
+type Lib = 'stats' | 'favorites' | 'queue' | 'listens' | 'playlists';
 type Nav = { tab: Tab; lib: Lib };
 type Kind = 'all' | 'audius' | 'recording' | 'artist' | 'release-group';
 
 const KINDS: readonly (readonly [Kind, string])[] = [['all', 'All'], ['recording', 'Songs'], ['artist', 'Artists'], ['release-group', 'Albums'], ['audius', 'Indie']];
-const LIBS: readonly (readonly [Lib, string])[] = [['favorites', 'Liked Songs'], ['queue', 'Queue'], ['listens', 'My listens'], ['playlists', 'Playlists']];
+const LIBS: readonly (readonly [Lib, string])[] = [['stats', 'Your stats'], ['favorites', 'Liked Songs'], ['queue', 'Queue'], ['listens', 'My listens'], ['playlists', 'Playlists']];
 const GENRES: [string, string][] = [
   ['Pop', '#8d67ab'], ['Hip-Hop', '#ba5d07'], ['Electronic', '#0d73ec'], ['Lo-fi', '#477d95'], ['Rock', '#e61e32'], ['Chill', '#1e3264'],
   ['Jazz', '#503750'], ['Classical', '#7d4b32'], ['Workout', '#af2896'], ['Focus', '#006450'], ['R&B', '#dc148c'], ['Indie', '#8c1932'],
@@ -96,6 +98,8 @@ function SearchTab() {
   const run = (q: string, k: Kind = 'all') => {
     q = q.trim();
     if (!q) return;
+    // the words themselves stay on the device; only the shape of the search is reported
+    track('search', { kind: k, length: q.length, words: q.split(/\s+/).length });
     setRoot({ title: q, load: async () => {
       if (k === 'all') return { all: await searchAll(q) };
       const r = await search(k, q);
@@ -141,6 +145,7 @@ function SearchTab() {
 function LibraryTab({ lib, setLib }: { lib: Lib; setLib: (l: Lib) => void }) {
   const { favs, queue, lbCfg } = useStore();
   const root = useMemo<Page | null>(() => {
+    if (lib === 'stats') return null;
     if (lib === 'favorites') return { title: 'Liked Songs', load: async () => ({ tracks: favs }) };
     if (lib === 'queue') return { title: 'Queue', load: async () => ({ tracks: queue }) };
     if (!lbCfg.user) return null;
@@ -151,8 +156,10 @@ function LibraryTab({ lib, setLib }: { lib: Lib; setLib: (l: Lib) => void }) {
     <View style={{ flex: 1 }}>
       <Text style={st.pageTitle}>Your Library</Text>
       <Pills items={LIBS} value={lib} onChange={setLib} />
-      <Browser root={root} empty={<EmptyState icon="person-circle-outline" title="Connect your account"
-        text="Add your username in your profile to see your listens and playlists." />} />
+      {lib === 'stats' ? <StatsScreen /> : (
+        <Browser root={root} empty={<EmptyState icon="person-circle-outline" title="Connect your account"
+          text="Add your username in your profile to see your listens and playlists." />} />
+      )}
     </View>
   );
 }
@@ -171,6 +178,7 @@ function AccountTab() {
         const v = await validateToken(cfg.token);
         if (v.valid) { if (!cfg.user) { cfg = { ...cfg, user: v.user_name! }; setUser(v.user_name!); } setMsg(`Connected as ${v.user_name}.`); }
         else setMsg('That token is invalid.');
+        track('account_connect', { ok: !!v.valid });
       } catch (e: any) { setMsg('Couldn’t connect. Check your connection and try again.'); }
     }
     saveLB(cfg);
@@ -219,6 +227,7 @@ function NavItem({ icon, active, label, onPress }: { icon: IconName; active: boo
 function Sidebar({ nav, go }: { nav: Nav; go: (n: Partial<Nav>) => void }) {
   const { favs, queue } = useStore();
   const items: { lib: Lib; title: string; sub: string; icon: IconName; color: string }[] = [
+    { lib: 'stats', title: 'Your stats', sub: 'Top artists & songs', icon: 'stats-chart', color: '#146a3f' },
     { lib: 'favorites', title: 'Liked Songs', sub: `Playlist · ${favs.length} songs`, icon: 'heart', color: '#4b2fd6' },
     { lib: 'queue', title: 'Queue', sub: `${queue.length} songs`, icon: 'list', color: '#1f6f4a' },
     { lib: 'listens', title: 'My listens', sub: 'Recently played', icon: 'time', color: '#8d3b2e' },
@@ -319,6 +328,9 @@ function Shell() {
     return () => document.removeEventListener('keydown', onKey);
   }, []);
   const go = (n: Partial<Nav>) => setNav((p) => ({ ...p, ...n }));
+  // One URL, many tabs: report each tab as its own page view.
+  useEffect(() => { startAnalytics(); }, []);
+  useEffect(() => { screen(nav.tab === 'library' ? `/library/${nav.lib}` : `/${nav.tab}`); }, [nav.tab, nav.lib]);
   useEffect(() => {
     if (!navReq) return;
     if (navReq.kind === 'queue') { go({ tab: 'library', lib: 'queue' }); clearNav(); }

@@ -3,6 +3,8 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createAudioPlayer, setAudioModeAsync, useAudioPlayerStatus } from 'expo-audio';
 import { Credit, Track, findAudio, scrobble, setLBToken, setYouTubeKey } from './api';
 import { yt, YTEvent } from './yt';
+import { track as ping } from './analytics';
+import { extendListen, loadHistory, recordListen } from './stats';
 
 type LBConfig = { user: string; token: string };
 
@@ -59,7 +61,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [shuffle, setShuffle] = useState(false);
   const [repeat, setRepeat] = useState<'off' | 'all' | 'one'>('off');
   const shuffleRef = useRef(false), repeatRef = useRef<'off' | 'all' | 'one'>('off');
-  shuffleRef.current = shuffle; repeatRef.current = repeat;
+  // Mirrored for the stable playback callbacks, which only ever read them after a commit.
+  useEffect(() => { shuffleRef.current = shuffle; repeatRef.current = repeat; }, [shuffle, repeat]);
   const [navReq, setNavReq] = useState<Store['navReq']>(null);
   const [ytKey, setYtKey] = useState('');
   const [ytMode, setYtMode] = useState(false); // true while the current track plays through the YouTube player
@@ -72,13 +75,16 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const indexRef = useRef(-1);
   const scrobbled = useRef(false);
   const ytPos = useRef(0);
+  const posRef = useRef(0); // seconds played of the current track, for the listening history
+  const curRef = useRef<Track | null>(null); // the track playing now, even while the queue is being replaced
   const startedAt = useRef(0); // Unix seconds when the current track began playing (ListenBrainz listened_at)
   const cfgRef = useRef(lbCfg);
-  cfgRef.current = lbCfg;
+  useEffect(() => { cfgRef.current = lbCfg; }, [lbCfg]);
   useEffect(() => { setLBToken(lbCfg.token); }, [lbCfg.token]);
 
   useEffect(() => {
     setAudioModeAsync({ playsInSilentMode: true, shouldPlayInBackground: true }).catch(() => {});
+    loadHistory();
     AsyncStorage.getItem('mujik.favs').then((v) => v && setFavs(JSON.parse(v)));
     AsyncStorage.getItem('mujik.lb').then((v) => v && setLbCfg(JSON.parse(v)));
     AsyncStorage.getItem('mujik.ytkey').then((v) => {
@@ -88,12 +94,15 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     });
   }, []);
 
-  const playAt = useCallback(async (i: number) => {
+  const playAt = useCallback(async function run(i: number): Promise<void> {
     const q = queueRef.current;
     if (i < 0 || i >= q.length) return;
     const t = q[i];
+    if (scrobbled.current && curRef.current) extendListen(curRef.current.id, posRef.current * 1000); // final play time of the track we're leaving
+    curRef.current = t;
     indexRef.current = i; setIndex(i);
     scrobbled.current = false;
+    posRef.current = 0;
     player.pause();
     yt.send({ t: 'stop' });
     ytModeRef.current = false; setYtMode(false); setYtS({ playing: false, pos: 0, dur: 0 });
@@ -103,8 +112,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       const audio = await findAudio(t);
       if (indexRef.current !== i) return;
       if (!audio) {
+        ping('play_failed', { title: t.title, artist: t.artist });
         setMessage(`Couldn’t play “${t.title}” — skipping.`);
-        return void playAt(i + 1);
+        return void run(i + 1);
       }
       setPreview(!audio.full);
       startedAt.current = Math.floor(Date.now() / 1000);
@@ -114,12 +124,14 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         ytAltRef.current = audio.ytAlt?.slice() || [];
         yt.send({ t: 'load', id: audio.yt });
         setMessage('');
+        ping('play', { title: t.title, artist: t.artist, source: 'youtube', full: true });
         scrobble(cfgRef.current.token, 'playing_now', t).catch(() => {});
         return;
       }
       player.replace(audio.url);
       player.play();
       setMessage('');
+      ping('play', { title: t.title, artist: t.artist, source: 'stream', full: audio.full });
       try { player.setActiveForLockScreen(true, { title: t.title, artist: t.artist, albumTitle: t.album, artworkUrl: t.art || undefined }); } catch {}
       scrobble(cfgRef.current.token, 'playing_now', t).catch(() => {});
     } catch (e: any) {
@@ -146,6 +158,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   }, [playAt]);
   /** When a track ends: repeat-one replays it, otherwise advance. */
   const onEnded = useCallback(() => {
+    // credit the whole track to the history before anything moves on (the queue may stop here)
+    if (scrobbled.current && curRef.current) extendListen(curRef.current.id, posRef.current * 1000);
     if (repeatRef.current === 'one') playAt(indexRef.current); else next();
   }, [playAt, next]);
   const prev = useCallback(() => {
@@ -180,11 +194,14 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   // auto-advance + scrobble at the halfway point (ListenBrainz rule: half the track or 4 minutes)
   useEffect(() => {
     if (status.didJustFinish) onEnded();
-  }, [status.didJustFinish]);
+  }, [status.didJustFinish, onEnded]);
   useEffect(() => {
     const t = queueRef.current[indexRef.current];
+    if (position > posRef.current) posRef.current = position;
     if (!scrobbled.current && t && duration > 0 && position >= Math.min(duration / 2, 240)) {
       scrobbled.current = true;
+      recordListen(t, startedAt.current, position * 1000).catch(() => {}); // local stats
+      ping('listen', { title: t.title, artist: t.artist, seconds: Math.round(position) });
       scrobble(cfgRef.current.token, 'single', t, startedAt.current).catch(() => {}); // a failed scrobble shouldn't interrupt listening
     }
   }, [position, duration]);
@@ -194,15 +211,17 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     playing, position, duration,
     message, preview, favs, lbCfg,
     playList, next, prev,
-    enqueue: (t) => { queueRef.current = [...queueRef.current, t]; setQueue(queueRef.current); setMessage(`Added “${t.title}” to queue`); },
+    enqueue: (t) => { queueRef.current = [...queueRef.current, t]; setQueue(queueRef.current); setMessage(`Added “${t.title}” to queue`); ping('queue_add', { title: t.title, artist: t.artist }); },
     togglePlay: () => (ytModeRef.current ? yt.send({ t: playing ? 'pause' : 'play' }) : playing ? player.pause() : player.play()),
     seek: (s) => { if (ytModeRef.current) { yt.send({ t: 'seek', s }); setYtS((p) => ({ ...p, pos: s })); } else void player.seekTo(s); },
     volume,
     setVolume: (v) => { const x = Math.max(0, Math.min(1, v)); player.volume = x; volRef.current = x; yt.send({ t: 'vol', v: x }); setVolumeState(x); },
     isFav: (t) => favs.some((f) => f.id === t.id),
     toggleFav: (t) => {
-      const nf = favs.some((f) => f.id === t.id) ? favs.filter((f) => f.id !== t.id) : [...favs, t];
+      const liked = favs.some((f) => f.id === t.id);
+      const nf = liked ? favs.filter((f) => f.id !== t.id) : [...favs, t];
       setFavs(nf); AsyncStorage.setItem('mujik.favs', JSON.stringify(nf));
+      ping(liked ? 'unlike' : 'like', { title: t.title, artist: t.artist });
     },
     saveLB: (c) => { setLbCfg(c); AsyncStorage.setItem('mujik.lb', JSON.stringify(c)); },
     shuffle, repeat,

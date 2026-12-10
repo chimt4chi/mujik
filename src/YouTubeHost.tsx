@@ -2,8 +2,9 @@ import React, { useEffect, useRef } from 'react';
 import { View } from 'react-native';
 import { WebView as RNWebView } from 'react-native-webview';
 
-const WebView = RNWebView as any; // class-component typings don't line up with React 19 / RN 0.88 types
 import { yt } from './yt';
+
+const WebView = RNWebView as any; // class-component typings don't line up with React 19 / RN 0.88 types
 
 const HTML = `<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head>
 <body style="margin:0;background:#000"><div id="p"></div><script>

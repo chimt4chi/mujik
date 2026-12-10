@@ -4,7 +4,7 @@ import {
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
-import { UserError, Credit, artistCredits, resolveArtistId, ArtistPage, Group, Playlist, SearchAll, Track, albumTracks, artistAlbums, artistPage, artistPhoto, releaseTracks, findArtistId, playlistTracks } from './api';
+import { UserError, Credit, artistCredits, resolveArtistId, ArtistPage, Group, Playlist, SearchAll, Track, albumTracks, artistPage, artistPhoto, releaseTracks, findArtistId, playlistTracks } from './api';
 import { useStore } from './store';
 
 /* ---------- Theme ---------- */
@@ -32,11 +32,11 @@ const fmt = (s: number) => (isFinite(s) && s > 0 ? `${Math.floor(s / 60)}:${Stri
 
 /* ---------- Artwork (generated tile when there is no cover) ---------- */
 export function Art({ uri, size, seed = '', round, radius = 4 }: { uri?: string; size: number; seed?: string; round?: boolean; radius?: number }) {
-  const [bad, setBad] = useState(false);
-  useEffect(() => setBad(false), [uri]);
+  // Which uri failed to load, so a new uri is tried again without an effect.
+  const [failed, setFailed] = useState('');
   const r = round ? size / 2 : radius;
-  if (uri && !bad) {
-    return <Image source={{ uri }} onError={() => setBad(true)} style={{ width: size, height: size, borderRadius: r, backgroundColor: C.cardHover }} />;
+  if (uri && failed !== uri) {
+    return <Image source={{ uri }} onError={() => setFailed(uri)} style={{ width: size, height: size, borderRadius: r, backgroundColor: C.cardHover }} />;
   }
   return (
     <LinearGradient colors={[tint(seed), '#121212']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}
@@ -75,7 +75,7 @@ export function GreenPlay({ onPress, size = 48, icon = 'play' }: { onPress: () =
 }
 
 export function Equalizer({ active }: { active: boolean }) {
-  const bars = useRef([0, 1, 2].map(() => new Animated.Value(0.3))).current;
+  const [bars] = useState(() => [0, 1, 2].map(() => new Animated.Value(0.3)));
   useEffect(() => {
     if (!active) return;
     const loops = bars.map((v, i) =>
@@ -85,7 +85,7 @@ export function Equalizer({ active }: { active: boolean }) {
       ])));
     loops.forEach((l) => l.start());
     return () => loops.forEach((l) => l.stop());
-  }, [active]);
+  }, [active, bars]);
   return (
     <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 2, height: 14 }}>
       {bars.map((v, i) => <Animated.View key={i} style={{ width: 3, height: 14, backgroundColor: C.green, transform: [{ scaleY: v }] }} />)}
@@ -94,14 +94,14 @@ export function Equalizer({ active }: { active: boolean }) {
 }
 
 function Skeleton() {
-  const o = useRef(new Animated.Value(0.3)).current;
+  const [o] = useState(() => new Animated.Value(0.3));
   useEffect(() => {
     const l = Animated.loop(Animated.sequence([
       Animated.timing(o, { toValue: 0.7, duration: 700, useNativeDriver: NATIVE }),
       Animated.timing(o, { toValue: 0.3, duration: 700, useNativeDriver: NATIVE }),
     ]));
     l.start(); return () => l.stop();
-  }, []);
+  }, [o]);
   return (
     <View style={{ paddingTop: 8 }}>
       {Array.from({ length: 8 }).map((_, i) => (
@@ -257,26 +257,33 @@ export type Items = { tracks: Track[] } | { groups: Group[] } | { playlists: Pla
 export type Page = { title: string; load: () => Promise<Items>; label?: string };
 
 export function Browser({ root, empty, header }: { root: Page | null; empty?: React.ReactNode; header?: React.ReactNode }) {
-  const [stack, setStack] = useState<Page[]>(root ? [root] : []);
-  const [items, setItems] = useState<Items | null>(null);
-  const [err, setErr] = useState('');
-  const [loading, setLoading] = useState(false);
+  // Pages drilled into on top of `root`. Tying them to the root they came from
+  // means a new root clears them on its own, with no reset effect.
+  const [over, setOver] = useState<{ root: Page | null; pages: Page[] }>({ root, pages: [] });
+  const [res, setRes] = useState<{ page: Page | null; items: Items | null; err: string }>({ page: null, items: null, err: '' });
   const { playList } = useStore();
   const wide = useWide();
 
-  useEffect(() => { setStack(root ? [root] : []); }, [root]);
-  const page = stack[stack.length - 1];
+  const pushed = over.root === root ? over.pages : [];
+  const page: Page | null = pushed.length ? pushed[pushed.length - 1] : root;
 
   useEffect(() => {
-    if (!page) { setItems(null); return; }
+    if (!page) return;
     let live = true;
-    setLoading(true); setErr(''); setItems(null);
-    page.load().then((r) => live && setItems(r)).catch((e) => live && setErr(e instanceof UserError ? e.message : 'Check your connection and try again.')).finally(() => live && setLoading(false));
+    page.load()
+      .then((r) => { if (live) setRes({ page, items: r, err: '' }); })
+      .catch((e) => { if (live) setRes({ page, items: null, err: e instanceof UserError ? e.message : 'Check your connection and try again.' }); });
     return () => { live = false; };
   }, [page]);
 
-  const push = (title: string, load: () => Promise<Items>, label?: string) => setStack((st) => [...st, { title, load, label }]);
-  const drilled = stack.length > 1 || !!page?.label;
+  // Results belong to the page that asked for them; until they arrive, it's loading.
+  const ready = !!page && res.page === page;
+  const items = ready ? res.items : null;
+  const err = ready ? res.err : '';
+  const loading = !!page && !ready;
+
+  const push = (title: string, load: () => Promise<Items>, label?: string) => setOver({ root, pages: [...pushed, { title, load, label }] });
+  const drilled = pushed.length > 0 || !!page?.label;
 
   let list: any[] = [];
   let render: (x: any, i: number) => React.ReactElement = () => <View />;
@@ -299,7 +306,7 @@ export function Browser({ root, empty, header }: { root: Page | null; empty?: Re
   if (items && 'tracks' in items) {
     const tracks = items.tracks; list = tracks;
     render = (t: Track, i) => <TrackRow t={t} i={i} tracks={tracks} wide={wide} />;
-    if (drilled && tracks.length) {
+    if (drilled && tracks.length && page) {
       hero = (
         <View>
           <LinearGradient colors={[tint(page.title), 'rgba(18,18,18,0)']} style={[s.hero, !wide && { flexDirection: 'column', alignItems: 'flex-start' }]}>
@@ -344,9 +351,9 @@ export function Browser({ root, empty, header }: { root: Page | null; empty?: Re
   return (
     <ArtistNav.Provider value={{ artist: openArtist, album: openAlbum }}>
     <View style={{ flex: 1 }}>
-      {stack.length > 1 && (
+      {pushed.length > 0 && (
         <View style={s.crumb}>
-          <Pressable onPress={() => setStack((st) => st.slice(0, -1))} style={s.back}>
+          <Pressable onPress={() => setOver({ root, pages: pushed.slice(0, -1) })} style={s.back}>
             <Ionicons name="chevron-back" size={22} color={C.text} />
           </Pressable>
         </View>
@@ -365,16 +372,17 @@ export function Browser({ root, empty, header }: { root: Page | null; empty?: Re
 
 /** Loads an artist's photo in the background; '' until it arrives (or when there isn't one). */
 function useArtistPhoto(id?: string, name?: string): string {
-  const [uri, setUri] = useState('');
+  const [found, setFound] = useState({ key: '', uri: '' });
+  const key = `${id || ''}|${name || ''}`;
   useEffect(() => {
     let live = true;
-    setUri('');
     // Artists from the Apple catalogue carry no MusicBrainz id: resolve it by name first.
     const rid = id ? Promise.resolve(id) : name ? findArtistId(name, { prio: 1 }).catch(() => null) : Promise.resolve(null);
-    rid.then((i) => (i ? artistPhoto(i) : '')).then((u) => live && u && setUri(u)).catch(() => {});
+    rid.then((i) => (i ? artistPhoto(i) : '')).then((u) => { if (live && u) setFound({ key, uri: u }); }).catch(() => {});
     return () => { live = false; };
-  }, [id, name]);
-  return uri;
+  }, [id, name, key]);
+  // A photo from a previous artist never shows: it only counts for the key it was found for.
+  return found.key === key ? found.uri : '';
 }
 
 function ArtistCard({ g, open }: { g: Group; open: (g: Group) => void }) {
@@ -418,7 +426,7 @@ function ArtistView({ a, open }: { a: ArtistPage; open: (g: Group) => void }) {
 }
 
 function AllResults({ r, open }: { r: SearchAll; open: (g: Group) => void }) {
-  const { playList, current, playing } = useStore();
+  const { playList } = useStore();
   const wide = useWide();
   const topT = r.top.track, topA = r.top.artist;
   const topPhoto = useArtistPhoto(topA?.id, topA?.title); // hooks must run before any early return
