@@ -150,7 +150,7 @@ function LibraryTab({ lib, setLib }: { lib: Lib; setLib: (l: Lib) => void }) {
     <View style={{ flex: 1 }}>
       <Text style={st.pageTitle}>Your Library</Text>
       <Pills items={LIBS} value={lib} onChange={setLib} />
-      <Browser root={root} empty={<EmptyState icon="person-circle-outline" title="Connect ListenBrainz"
+      <Browser root={root} empty={<EmptyState icon="person-circle-outline" title="Connect your account"
         text="Add your username in your profile to see your listens and playlists." />} />
     </View>
   );
@@ -168,9 +168,9 @@ function AccountTab() {
     if (cfg.token) {
       try {
         const v = await validateToken(cfg.token);
-        if (v.valid) { if (!cfg.user) { cfg = { ...cfg, user: v.user_name! }; setUser(v.user_name!); } setMsg(`Connected as ${v.user_name} — plays will scrobble.`); }
+        if (v.valid) { if (!cfg.user) { cfg = { ...cfg, user: v.user_name! }; setUser(v.user_name!); } setMsg(`Connected as ${v.user_name}.`); }
         else setMsg('That token is invalid.');
-      } catch (e: any) { setMsg('Couldn’t reach ListenBrainz. Check your connection and try again.'); }
+      } catch (e: any) { setMsg('Couldn’t connect. Check your connection and try again.'); }
     }
     saveLB(cfg);
   };
@@ -178,19 +178,15 @@ function AccountTab() {
     <ScrollView contentContainerStyle={{ paddingBottom: 24 }}>
       <Text style={st.pageTitle}>Profile & settings</Text>
       <View style={st.panelCard}>
-        <Text style={st.label}>LISTENBRAINZ USERNAME</Text>
+        <Text style={st.label}>USERNAME</Text>
         <TextInput value={user} onChangeText={setUser} placeholder="Username" placeholderTextColor={C.faint} autoCapitalize="none" style={st.field} />
         <Text style={[st.label, { marginTop: 16 }]}>USER TOKEN</Text>
         <TextInput value={token} onChangeText={setToken} placeholder="Paste your token" placeholderTextColor={C.faint} secureTextEntry autoCapitalize="none" style={st.field} />
-        <Text style={st.fine}>Get it at listenbrainz.org/settings. Stored only on this device; used to scrobble what you play.</Text>
+        <Text style={st.fine}>Stored only on this device; used to save what you play to your listening history.</Text>
         <Pressable onPress={save} style={({ hovered }: any) => [st.save, hovered && { transform: [{ scale: 1.03 }] }]}>
           <Text style={{ color: '#000', fontWeight: '800' }}>Save & connect</Text>
         </Pressable>
         {!!msg && <Text style={{ color: C.green, marginTop: 12 }}>{msg}</Text>}
-      </View>
-      <View style={st.panelCard}>
-        <Text style={st.label}>ABOUT</Text>
-        <Text style={st.fine}>Music information from MusicBrainz and ListenBrainz · Artwork from Cover Art Archive · Indie tracks from Audius.</Text>
       </View>
     </ScrollView>
   );
@@ -224,8 +220,8 @@ function Sidebar({ nav, go }: { nav: Nav; go: (n: Partial<Nav>) => void }) {
   const items: { lib: Lib; title: string; sub: string; icon: IconName; color: string }[] = [
     { lib: 'favorites', title: 'Liked Songs', sub: `Playlist · ${favs.length} songs`, icon: 'heart', color: '#4b2fd6' },
     { lib: 'queue', title: 'Queue', sub: `${queue.length} songs`, icon: 'list', color: '#1f6f4a' },
-    { lib: 'listens', title: 'My listens', sub: 'ListenBrainz', icon: 'time', color: '#8d3b2e' },
-    { lib: 'playlists', title: 'Playlists', sub: 'ListenBrainz', icon: 'albums', color: '#477d95' },
+    { lib: 'listens', title: 'My listens', sub: 'Recently played', icon: 'time', color: '#8d3b2e' },
+    { lib: 'playlists', title: 'Playlists', sub: 'Your playlists', icon: 'albums', color: '#477d95' },
   ];
   return (
     <View style={{ width: 300, gap: 8 }}>
