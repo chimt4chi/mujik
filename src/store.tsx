@@ -1,7 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createAudioPlayer, setAudioModeAsync, useAudioPlayerStatus } from 'expo-audio';
-import { Track, findAudio, scrobble, setLBToken, setYouTubeKey } from './api';
+import { Credit, Track, findAudio, scrobble, setLBToken, setYouTubeKey } from './api';
 import { yt, YTEvent } from './yt';
 
 type LBConfig = { user: string; token: string };
@@ -34,8 +34,9 @@ type Store = {
   toggleShuffle: () => void;
   cycleRepeat: () => void;
   /** A request from anywhere (e.g. the player bar) to open an artist/album page or the queue; the app consumes it. */
-  navReq: { kind: 'artist' | 'album' | 'queue'; track?: Track; n: number } | null;
-  requestOpen: (kind: 'artist' | 'album' | 'queue', track?: Track) => void;
+  /** credit: which of the track's artists to open (defaults to the first) */
+  navReq: { kind: 'artist' | 'album' | 'queue'; track?: Track; credit?: Credit; n: number } | null;
+  requestOpen: (kind: 'artist' | 'album' | 'queue', track?: Track, credit?: Credit) => void;
   clearNav: () => void;
   ytKey: string;
   saveYtKey: (k: string) => void;
@@ -208,7 +209,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     toggleShuffle: () => setShuffle((v) => !v),
     cycleRepeat: () => setRepeat((r) => (r === 'off' ? 'all' : r === 'all' ? 'one' : 'off')),
     navReq,
-    requestOpen: (kind, track) => setNavReq({ kind, track, n: Date.now() }),
+    requestOpen: (kind, track, credit) => setNavReq({ kind, track, credit, n: Date.now() }),
     clearNav: () => setNavReq(null),
     ytKey,
     saveYtKey: (k) => { const x = k.trim(); setYtKey(x); setYouTubeKey(x); AsyncStorage.setItem('mujik.ytkey', x); },

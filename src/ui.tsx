@@ -4,7 +4,7 @@ import {
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
-import { UserError, ArtistPage, Group, Playlist, SearchAll, Track, albumTracks, artistAlbums, artistPage, artistPhoto, releaseTracks, findArtistId, playlistTracks } from './api';
+import { UserError, Credit, artistCredits, resolveArtistId, ArtistPage, Group, Playlist, SearchAll, Track, albumTracks, artistAlbums, artistPage, artistPhoto, releaseTracks, findArtistId, playlistTracks } from './api';
 import { useStore } from './store';
 
 /* ---------- Theme ---------- */
@@ -180,7 +180,7 @@ export function Shelf({ title, children }: { title: string; children: React.Reac
 
 /* ---------- Track row (flat list like Spotify) ---------- */
 /** Lets any row inside a Browser open an artist page. */
-const ArtistNav = React.createContext<{ artist: (name: string, id?: string) => void; album: (t: Track) => void }>({ artist: () => {}, album: () => {} });
+const ArtistNav = React.createContext<{ artist: (name: string, id?: string, full?: string) => void; album: (t: Track) => void }>({ artist: () => {}, album: () => {} });
 
 function AlbumLink({ t }: { t: Track }) {
   const open = React.useContext(ArtistNav).album;
@@ -192,13 +192,27 @@ function AlbumLink({ t }: { t: Track }) {
   );
 }
 
+/** One link per credited artist ("Jessie J, Ariana Grande & Nicki Minaj" -> three links), with the credit's own separators between them. */
+export function ArtistLinks({ t, style, onOpen }: { t: Track; style: any; onOpen: (c: Credit) => void }) {
+  const credits = artistCredits(t);
+  if (!credits.length) return <Text numberOfLines={1} style={style}>{t.artist}</Text>;
+  return (
+    <View style={{ flexDirection: 'row', alignSelf: 'flex-start', maxWidth: '100%', minWidth: 0, overflow: 'hidden' }}>
+      {credits.map((c, i) => (
+        <React.Fragment key={c.name + i}>
+          <Pressable onPress={(e: any) => { e?.stopPropagation?.(); onOpen(c); }} style={{ flexShrink: 1, minWidth: 0 }}>
+            {({ hovered }: any) => <Text numberOfLines={1} style={[style, hovered && { color: C.text, textDecorationLine: 'underline' }]}>{c.name}</Text>}
+          </Pressable>
+          {!!c.join && i < credits.length - 1 && <Text style={[style, { flexShrink: 0 }]}>{c.join}</Text>}
+        </React.Fragment>
+      ))}
+    </View>
+  );
+}
+
 function ArtistLink({ t, style }: { t: Track; style: any }) {
   const open = React.useContext(ArtistNav).artist;
-  return (
-    <Pressable onPress={(e: any) => { e?.stopPropagation?.(); open(t.artist, t.artistId); }} style={{ alignSelf: 'flex-start', maxWidth: '100%' }}>
-      {({ hovered }: any) => <Text numberOfLines={1} style={[style, hovered && { color: C.text, textDecorationLine: 'underline' }]}>{t.artist}</Text>}
-    </Pressable>
-  );
+  return <ArtistLinks t={t} style={style} onOpen={(c) => open(c.name, c.id, t.artist)} />;
 }
 
 function TrackRow({ t, i, tracks, wide }: { t: Track; i: number; tracks: Track[]; wide: boolean }) {
@@ -270,8 +284,8 @@ export function Browser({ root, empty, header }: { root: Page | null; empty?: Re
   const openGroup = (g: Group) => g.kind === 'artist'
     ? openArtist(g.title, g.id)
     : push(g.title, async () => ({ tracks: await albumTracks(g.id) }), 'Album');
-  const openArtist = (name: string, id?: string) => push(name, async () => {
-    const aid = id || (await findArtistId(name));
+  const openArtist = (name: string, id?: string, full?: string) => push(name, async () => {
+    const aid = await resolveArtistId(full ?? name, { name, id });
     if (!aid) throw new UserError(`Couldn’t find an artist page for ${name}`);
     return { artist: await artistPage(aid, name) };
   }, 'Artist');
@@ -356,7 +370,7 @@ function useArtistPhoto(id?: string, name?: string): string {
     let live = true;
     setUri('');
     // Artists from the Apple catalogue carry no MusicBrainz id: resolve it by name first.
-    const rid = id ? Promise.resolve(id) : name ? findArtistId(name).catch(() => null) : Promise.resolve(null);
+    const rid = id ? Promise.resolve(id) : name ? findArtistId(name, { prio: 1 }).catch(() => null) : Promise.resolve(null);
     rid.then((i) => (i ? artistPhoto(i) : '')).then((u) => live && u && setUri(u)).catch(() => {});
     return () => { live = false; };
   }, [id, name]);
@@ -520,9 +534,7 @@ export function PlayBar() {
           <Pressable disabled={!current || !(current.rgId || current.releaseId)} onPress={() => current && requestOpen('album', current)} style={{ alignSelf: 'flex-start', maxWidth: '100%' }}>
             {({ hovered }: any) => <Text numberOfLines={1} style={[s.title, hovered && current && (current.rgId || current.releaseId) ? { textDecorationLine: 'underline' } : null]}>{current?.title ?? ''}</Text>}
           </Pressable>
-          <Pressable disabled={!current} onPress={() => current && requestOpen('artist', current)} style={{ alignSelf: 'flex-start', maxWidth: '100%' }}>
-            {({ hovered }: any) => <Text numberOfLines={1} style={[s.sub, hovered && { color: C.text, textDecorationLine: 'underline' }]}>{current?.artist ?? ''}</Text>}
-          </Pressable>
+          {current && <ArtistLinks t={current} style={s.sub} onOpen={(c) => requestOpen('artist', current, c)} />}
         </View>
         {current && <IconBtn name={isFav(current) ? 'heart' : 'heart-outline'} size={20} color={isFav(current) ? C.green : C.dim} onPress={() => toggleFav(current)} />}
       </View>
@@ -600,7 +612,7 @@ function NowPlaying({ visible, onClose }: { visible: boolean; onClose: () => voi
           <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 34 }}>
             <View style={{ flex: 1 }}>
               <Text numberOfLines={2} style={{ color: C.text, fontSize: 24, fontWeight: '800' }}>{current.title}</Text>
-              <Pressable onPress={() => { onClose(); requestOpen('artist', current); }} style={{ alignSelf: 'flex-start', marginTop: 4 }}><Text numberOfLines={1} style={{ color: C.dim, fontSize: 16 }}>{current.artist}</Text></Pressable>
+              <View style={{ marginTop: 4 }}><ArtistLinks t={current} style={{ color: C.dim, fontSize: 16 }} onOpen={(c) => { onClose(); requestOpen('artist', current, c); }} /></View>
             </View>
             <IconBtn name={isFav(current) ? 'heart' : 'heart-outline'} size={28} color={isFav(current) ? C.green : C.text} onPress={() => toggleFav(current)} />
           </View>

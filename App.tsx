@@ -3,7 +3,7 @@ import { Pressable, SafeAreaView, ScrollView, StyleSheet, Text, TextInput, View 
 import { StatusBar } from 'expo-status-bar';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
-import { Track, UserError, albumTracks, artistPage, audiusTrending, findArtistId, releaseTracks, search, searchAll, trending, userListens, userPlaylists, validateToken } from './src/api';
+import { Track, UserError, albumTracks, artistCredits, resolveArtistId, artistPage, audiusTrending, findArtistId, releaseTracks, search, searchAll, trending, userListens, userPlaylists, validateToken } from './src/api';
 import { StoreProvider, useStore } from './src/store';
 import { YouTubeHost } from './src/YouTubeHost';
 import { Art, Browser, C, Card, EmptyState, GreenPlay, IconName, MiniPlayer, Page, PlayBar, Pill, QuickPick, Shelf, tint, useWide } from './src/ui';
@@ -80,10 +80,11 @@ function SearchTab() {
     if (!navReq || navReq.kind === 'queue' || !navReq.track) return;
     const t = navReq.track;
     if (navReq.kind === 'artist') {
-      setRoot({ title: t.artist, label: 'Artist', load: async () => {
-        const id = t.artistId || (await findArtistId(t.artist));
-        if (!id) throw new UserError(`Couldn’t find an artist page for ${t.artist}`);
-        return { artist: await artistPage(id, t.artist) };
+      const c = navReq.credit || artistCredits(t)[0] || { name: t.artist };
+      setRoot({ title: c.name, label: 'Artist', load: async () => {
+        const id = await resolveArtistId(t.artist, c);
+        if (!id) throw new UserError(`Couldn’t find an artist page for ${c.name}`);
+        return { artist: await artistPage(id, c.name) };
       } });
     } else {
       setRoot({ title: t.album || t.title, label: 'Album', load: async () => ({
@@ -111,7 +112,7 @@ function SearchTab() {
             clearTimeout(timer.current);
             if (!v.trim()) { setRoot(null); return; }
             // search as you type, once the pause is long enough not to flood the free APIs
-            if (v.trim().length >= 2) timer.current = setTimeout(() => run(v), 600);
+            if (v.trim().length >= 2) timer.current = setTimeout(() => run(v), 400);
           }}
           placeholder="What do you want to play?" placeholderTextColor="#6a6a6a" returnKeyType="search" style={st.input} />
         {!!text && <Pressable onPress={() => { setText(''); setRoot(null); }}><Ionicons name="close" size={22} color="#000" /></Pressable>}
