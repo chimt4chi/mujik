@@ -3,7 +3,7 @@ import { Pressable, SafeAreaView, ScrollView, StyleSheet, Text, TextInput, View 
 import { StatusBar } from 'expo-status-bar';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
-import { Track, albumTracks, artistPage, audiusTrending, findArtistId, releaseTracks, search, searchAll, trending, userListens, userPlaylists, validateToken } from './src/api';
+import { Track, UserError, albumTracks, artistPage, audiusTrending, findArtistId, releaseTracks, search, searchAll, trending, userListens, userPlaylists, validateToken } from './src/api';
 import { StoreProvider, useStore } from './src/store';
 import { YouTubeHost } from './src/YouTubeHost';
 import { Art, Browser, C, Card, EmptyState, GreenPlay, IconName, MiniPlayer, Page, PlayBar, Pill, QuickPick, Shelf, tint, useWide } from './src/ui';
@@ -13,7 +13,7 @@ type Lib = 'favorites' | 'queue' | 'listens' | 'playlists';
 type Nav = { tab: Tab; lib: Lib };
 type Kind = 'all' | 'audius' | 'recording' | 'artist' | 'release-group';
 
-const KINDS: readonly (readonly [Kind, string])[] = [['all', 'All'], ['recording', 'Songs'], ['artist', 'Artists'], ['release-group', 'Albums'], ['audius', 'Indie (Audius)']];
+const KINDS: readonly (readonly [Kind, string])[] = [['all', 'All'], ['recording', 'Songs'], ['artist', 'Artists'], ['release-group', 'Albums'], ['audius', 'Indie']];
 const LIBS: readonly (readonly [Lib, string])[] = [['favorites', 'Liked Songs'], ['queue', 'Queue'], ['listens', 'My listens'], ['playlists', 'Playlists']];
 const GENRES: [string, string][] = [
   ['Pop', '#8d67ab'], ['Hip-Hop', '#ba5d07'], ['Electronic', '#0d73ec'], ['Lo-fi', '#477d95'], ['Rock', '#e61e32'], ['Chill', '#1e3264'],
@@ -58,7 +58,7 @@ function HomeTab({ go }: { go: (n: Partial<Nav>) => void }) {
           </View>
         ))}
       </View>
-      {shelf('Trending on Audius · full tracks', auTop)}
+      {shelf('Trending indie tracks', auTop)}
       {shelf('Popular worldwide this week', lbTop)}
       {favs.length > 0 && shelf('Your liked songs', favs)}
       {quick.length === 0 && <EmptyState icon="musical-notes" title="Loading your mix…" text="Trending music will appear here." />}
@@ -82,7 +82,7 @@ function SearchTab() {
     if (navReq.kind === 'artist') {
       setRoot({ title: t.artist, label: 'Artist', load: async () => {
         const id = t.artistId || (await findArtistId(t.artist));
-        if (!id) throw new Error(`Couldn’t find an artist page for ${t.artist}`);
+        if (!id) throw new UserError(`Couldn’t find an artist page for ${t.artist}`);
         return { artist: await artistPage(id, t.artist) };
       } });
     } else {
@@ -158,9 +158,7 @@ function LibraryTab({ lib, setLib }: { lib: Lib; setLib: (l: Lib) => void }) {
 
 /* ---------- Account ---------- */
 function AccountTab() {
-  const { lbCfg, saveLB, ytKey, saveYtKey } = useStore();
-  const [ytk, setYtk] = useState(ytKey);
-  useEffect(() => setYtk(ytKey), [ytKey]);
+  const { lbCfg, saveLB } = useStore();
   const [user, setUser] = useState(lbCfg.user);
   const [token, setToken] = useState(lbCfg.token);
   const [msg, setMsg] = useState('');
@@ -172,7 +170,7 @@ function AccountTab() {
         const v = await validateToken(cfg.token);
         if (v.valid) { if (!cfg.user) { cfg = { ...cfg, user: v.user_name! }; setUser(v.user_name!); } setMsg(`Connected as ${v.user_name} — plays will scrobble.`); }
         else setMsg('That token is invalid.');
-      } catch (e: any) { setMsg('Could not validate: ' + e.message); }
+      } catch (e: any) { setMsg('Couldn’t reach ListenBrainz. Check your connection and try again.'); }
     }
     saveLB(cfg);
   };
@@ -191,16 +189,8 @@ function AccountTab() {
         {!!msg && <Text style={{ color: C.green, marginTop: 12 }}>{msg}</Text>}
       </View>
       <View style={st.panelCard}>
-        <Text style={st.label}>YOUTUBE API KEY (FULL SONGS)</Text>
-        <TextInput value={ytk} onChangeText={setYtk} placeholder="Paste your YouTube Data API v3 key" placeholderTextColor={C.faint} secureTextEntry autoCapitalize="none" style={st.field} />
-        <Text style={st.fine}>Songs missing on Audius are played in full from YouTube instead of a 30s preview. Create a free key in Google Cloud Console (enable "YouTube Data API v3"). Each lookup uses 100 of the default 10,000 daily quota units, about 100 new songs a day. Stored only on this device.</Text>
-        <Pressable onPress={() => saveYtKey(ytk)} style={({ hovered }: any) => [st.save, hovered && { transform: [{ scale: 1.03 }] }]}>
-          <Text style={{ color: '#000', fontWeight: '800' }}>{ytk.trim() ? 'Save key' : 'Clear key'}</Text>
-        </Pressable>
-      </View>
-      <View style={st.panelCard}>
-        <Text style={st.label}>SOURCES</Text>
-        <Text style={st.fine}>Metadata: MusicBrainz · Artwork: Cover Art Archive · Discovery & listens: ListenBrainz · Audio: Audius full tracks, then YouTube (with your key), then 30-second iTunes previews.</Text>
+        <Text style={st.label}>ABOUT</Text>
+        <Text style={st.fine}>Music information from MusicBrainz and ListenBrainz · Artwork from Cover Art Archive · Indie tracks from Audius.</Text>
       </View>
     </ScrollView>
   );

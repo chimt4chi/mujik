@@ -4,7 +4,7 @@ import {
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
-import { ArtistPage, Group, Playlist, SearchAll, Track, albumTracks, artistAlbums, artistPage, artistPhoto, releaseTracks, findArtistId, playlistTracks } from './api';
+import { UserError, ArtistPage, Group, Playlist, SearchAll, Track, albumTracks, artistAlbums, artistPage, artistPhoto, releaseTracks, findArtistId, playlistTracks } from './api';
 import { useStore } from './store';
 
 /* ---------- Theme ---------- */
@@ -257,7 +257,7 @@ export function Browser({ root, empty, header }: { root: Page | null; empty?: Re
     if (!page) { setItems(null); return; }
     let live = true;
     setLoading(true); setErr(''); setItems(null);
-    page.load().then((r) => live && setItems(r)).catch((e) => live && setErr(e.message)).finally(() => live && setLoading(false));
+    page.load().then((r) => live && setItems(r)).catch((e) => live && setErr(e instanceof UserError ? e.message : 'Check your connection and try again.')).finally(() => live && setLoading(false));
     return () => { live = false; };
   }, [page]);
 
@@ -272,7 +272,7 @@ export function Browser({ root, empty, header }: { root: Page | null; empty?: Re
     : push(g.title, async () => ({ tracks: await albumTracks(g.id) }), 'Album');
   const openArtist = (name: string, id?: string) => push(name, async () => {
     const aid = id || (await findArtistId(name));
-    if (!aid) throw new Error(`Couldn’t find an artist page for ${name}`);
+    if (!aid) throw new UserError(`Couldn’t find an artist page for ${name}`);
     return { artist: await artistPage(aid, name) };
   }, 'Artist');
   const openAlbum = (t: Track) => push(t.album, async () => ({
@@ -511,7 +511,7 @@ function Transport({ big }: { big?: boolean }) {
 
 /* ---------- Desktop bottom bar ---------- */
 export function PlayBar() {
-  const { current, position, duration, seek, volume, setVolume, toggleFav, isFav, message, fullLength, requestOpen } = useStore();
+  const { current, position, duration, seek, volume, setVolume, toggleFav, isFav, message, preview, requestOpen } = useStore();
   return (
     <View style={s.bar}>
       <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 12, minWidth: 0 }}>
@@ -536,7 +536,7 @@ export function PlayBar() {
       </View>
       <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 8 }}>
         {!!message && <Text numberOfLines={1} style={[s.sub, { marginTop: 0, flexShrink: 1 }]}>{message}</Text>}
-        {current && fullLength && <Text style={s.tag}>FULL</Text>}
+        {current && preview && <Text style={s.tag}>PREVIEW</Text>}
         <IconBtn name="list" onPress={() => requestOpen('queue')} />
         <IconBtn name={volume === 0 ? 'volume-mute' : volume < 0.5 ? 'volume-low' : 'volume-high'} onPress={() => setVolume(volume === 0 ? 1 : 0)} />
         <View style={{ width: 100 }}><Slider value={volume} onChange={setVolume} /></View>
@@ -581,7 +581,7 @@ export function MiniPlayer() {
 }
 
 function NowPlaying({ visible, onClose }: { visible: boolean; onClose: () => void }) {
-  const { current, position, duration, seek, fullLength, toggleFav, isFav, message, requestOpen } = useStore();
+  const { current, position, duration, seek, preview, toggleFav, isFav, requestOpen } = useStore();
   const { width } = useWindowDimensions();
   const art = Math.min(width - 48, 380);
   if (!current) return null;
@@ -612,7 +612,7 @@ function NowPlaying({ visible, onClose }: { visible: boolean; onClose: () => voi
             </View>
           </View>
           <View style={{ alignItems: 'center', marginTop: 8 }}><Transport big /></View>
-          <Text style={[s.tag, { alignSelf: 'center', marginTop: 24 }]}>{fullLength ? 'FULL TRACK' : message || '30-SECOND PREVIEW'}</Text>
+          {preview && <Text style={[s.tag, { alignSelf: 'center', marginTop: 24 }]}>30-SECOND PREVIEW</Text>}
         </View>
       </LinearGradient>
     </Modal>

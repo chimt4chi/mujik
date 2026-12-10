@@ -1,7 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createAudioPlayer, setAudioModeAsync, useAudioPlayerStatus } from 'expo-audio';
-import { Track, findAudio, scrobble, setLBToken, setYouTubeKey, ytError } from './api';
+import { Track, findAudio, scrobble, setLBToken, setYouTubeKey } from './api';
 import { yt, YTEvent } from './yt';
 
 type LBConfig = { user: string; token: string };
@@ -14,7 +14,8 @@ type Store = {
   position: number;
   duration: number;
   message: string;
-  fullLength: boolean;
+  /** true while the current track is only a 30-second preview */
+  preview: boolean;
   favs: Track[];
   lbCfg: LBConfig;
   playList: (list: Track[], i: number) => void;
@@ -49,7 +50,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [queue, setQueue] = useState<Track[]>([]);
   const [index, setIndex] = useState(-1);
   const [message, setMessage] = useState('');
-  const [fullLength, setFullLength] = useState(false);
+  const [preview, setPreview] = useState(false);
   const [volume, setVolumeState] = useState(1);
   const [favs, setFavs] = useState<Track[]>([]);
   const [lbCfg, setLbCfg] = useState<LBConfig>({ user: '', token: '' });
@@ -63,6 +64,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [ytMode, setYtMode] = useState(false); // true while the current track plays through the YouTube player
   const [ytS, setYtS] = useState({ playing: false, pos: 0, dur: 0 });
   const ytModeRef = useRef(false);
+  const ytAltRef = useRef<string[]>([]); // fallback video ids for the current track
   const volRef = useRef(1);
 
   const queueRef = useRef<Track[]>([]);
@@ -70,8 +72,6 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const scrobbled = useRef(false);
   const ytPos = useRef(0);
   const startedAt = useRef(0); // Unix seconds when the current track began playing (ListenBrainz listened_at)
-  const ytKeyRef = useRef('');
-  ytKeyRef.current = ytKey;
   const cfgRef = useRef(lbCfg);
   cfgRef.current = lbCfg;
   useEffect(() => { setLBToken(lbCfg.token); }, [lbCfg.token]);
@@ -80,7 +80,11 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     setAudioModeAsync({ playsInSilentMode: true, shouldPlayInBackground: true }).catch(() => {});
     AsyncStorage.getItem('mujik.favs').then((v) => v && setFavs(JSON.parse(v)));
     AsyncStorage.getItem('mujik.lb').then((v) => v && setLbCfg(JSON.parse(v)));
-    AsyncStorage.getItem('mujik.ytkey').then((v) => { if (v) { setYtKey(v); setYouTubeKey(v); } });
+    AsyncStorage.getItem('mujik.ytkey').then((v) => {
+      // A key saved on this device wins; otherwise use an optional build-time default (EXPO_PUBLIC_YOUTUBE_API_KEY).
+      const k = v || process.env.EXPO_PUBLIC_YOUTUBE_API_KEY || '';
+      if (k) { setYtKey(k); setYouTubeKey(k); }
+    });
   }, []);
 
   const playAt = useCallback(async (i: number) => {
@@ -92,32 +96,34 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     player.pause();
     yt.send({ t: 'stop' });
     ytModeRef.current = false; setYtMode(false); setYtS({ playing: false, pos: 0, dur: 0 });
-    setFullLength(false);
-    setMessage('Finding stream…');
+    setPreview(false);
+    setMessage('Loading…');
     try {
       const audio = await findAudio(t);
       if (indexRef.current !== i) return;
       if (!audio) {
-        setMessage(`No preview for “${t.title}” — skipping.`);
+        setMessage(`Couldn’t play “${t.title}” — skipping.`);
         return void playAt(i + 1);
       }
-      setFullLength(audio.full);
+      setPreview(!audio.full);
       startedAt.current = Math.floor(Date.now() / 1000);
       if (audio.yt) {
         ytModeRef.current = true; setYtMode(true);
         yt.send({ t: 'vol', v: volRef.current });
+        ytAltRef.current = audio.ytAlt?.slice() || [];
         yt.send({ t: 'load', id: audio.yt });
-        setMessage('Playing via YouTube');
+        setMessage('');
         scrobble(cfgRef.current.token, 'playing_now', t).catch(() => {});
         return;
       }
       player.replace(audio.url);
       player.play();
-      setMessage(audio.full ? '' : ytKeyRef.current ? 'Full track not available — playing 30s preview' + (ytError ? ` (YouTube: ${ytError})` : '') : 'Full track not available — playing 30s preview (add a YouTube key in Profile for full songs)');
+      setMessage('');
       try { player.setActiveForLockScreen(true, { title: t.title, artist: t.artist, albumTitle: t.album, artworkUrl: t.art || undefined }); } catch {}
       scrobble(cfgRef.current.token, 'playing_now', t).catch(() => {});
     } catch (e: any) {
-      setMessage('Could not play: ' + e.message);
+      if (__DEV__) console.warn('playAt', e);
+      setMessage(`Couldn’t play “${t.title}”.`);
     }
   }, []);
 
@@ -154,7 +160,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       if (!ytModeRef.current) return;
       if (e.pos !== undefined) ytPos.current = e.pos;
       if (e.error !== undefined) {
-        setMessage('YouTube could not play this video — skipping.');
+        const alt = ytAltRef.current.shift();
+        if (alt) { yt.send({ t: 'load', id: alt }); return; } // e.g. embedding disabled: try the next match
+        setMessage('Couldn’t play this song — skipping.');
         playAt(indexRef.current + 1);
         return;
       }
@@ -176,14 +184,14 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     const t = queueRef.current[indexRef.current];
     if (!scrobbled.current && t && duration > 0 && position >= Math.min(duration / 2, 240)) {
       scrobbled.current = true;
-      scrobble(cfgRef.current.token, 'single', t, startedAt.current).catch((e) => setMessage('Scrobble failed: ' + e.message));
+      scrobble(cfgRef.current.token, 'single', t, startedAt.current).catch(() => {}); // a failed scrobble shouldn't interrupt listening
     }
   }, [position, duration]);
 
   const value = useMemo<Store>(() => ({
     queue, index, current: queue[index] ?? null,
     playing, position, duration,
-    message, fullLength, favs, lbCfg,
+    message, preview, favs, lbCfg,
     playList, next, prev,
     enqueue: (t) => { queueRef.current = [...queueRef.current, t]; setQueue(queueRef.current); setMessage(`Added “${t.title}” to queue`); },
     togglePlay: () => (ytModeRef.current ? yt.send({ t: playing ? 'pause' : 'play' }) : playing ? player.pause() : player.play()),
@@ -204,7 +212,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     clearNav: () => setNavReq(null),
     ytKey,
     saveYtKey: (k) => { const x = k.trim(); setYtKey(x); setYouTubeKey(x); AsyncStorage.setItem('mujik.ytkey', x); },
-  }), [queue, index, playing, position, duration, ytKey, shuffle, repeat, navReq, message, fullLength, favs, lbCfg, volume, playList, next, prev]);
+  }), [queue, index, playing, position, duration, ytKey, shuffle, repeat, navReq, message, preview, favs, lbCfg, volume, playList, next, prev]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

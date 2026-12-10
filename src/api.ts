@@ -1,4 +1,5 @@
 import { Platform } from 'react-native';
+import { searchVideos, YTVideo } from './ytSearch';
 
 export type Track = {
   id: string;
@@ -24,6 +25,9 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export const artUrl = (type: 'release' | 'release-group', id: string) =>
   `https://coverartarchive.org/${type}/${id}/front-250`;
+
+/** An error whose message is written for the listener; any other error is shown as a generic message. */
+export class UserError extends Error {}
 
 export const credit = (ac?: any[]): string =>
   (ac || []).map((a) => (a.name || a.artist?.name) + (a.joinphrase || '')).join('');
@@ -502,7 +506,8 @@ function sameTitle(audius: string, title: string, artist: string): boolean {
 }
 
 export let ytError = '';
-export type Audio = { url: string; full: boolean; yt?: string };
+/** yt: YouTube video id to play; ytAlt: next-best ids to try if the embed refuses (e.g. embedding disabled). */
+export type Audio = { url: string; full: boolean; yt?: string; ytAlt?: string[] };
 const resolved = new Map<string, Audio | null>();
 
 /* ---------- YouTube (needs the user's own free YouTube Data API v3 key) ---------- */
@@ -525,23 +530,70 @@ export async function youtubeFind(t: Track): Promise<string | null> {
   return best?.id?.videoId || null;
 }
 
+/* ---------- YouTube without a key (internal search endpoint; see ytSearch.ts) ---------- */
+// Web can't call youtube.com (no CORS), so it goes through the /api/yt Vercel function.
+// Set EXPO_PUBLIC_YT_PROXY to the deployed URL (https://<app>.vercel.app/api/yt) to use it from `expo start --web`.
+const YT_PROXY = process.env.EXPO_PUBLIC_YT_PROXY || '/api/yt';
+const WORD_NOISE = new RegExp(`\\b${NOISE.source}\\b`, 'i'); // "Alive" is not "live"
+
+async function keylessVideos(q: string): Promise<YTVideo[]> {
+  if (Platform.OS !== 'web') return searchVideos(q);
+  const r = await fetch(`${YT_PROXY}?q=${encodeURIComponent(q)}`);
+  if (!r.ok) throw new Error(`YouTube proxy error ${r.status}`);
+  return (await r.json()).videos || [];
+}
+
+/** Rank search hits for a track: matching title, the artist's own or "- Topic" channel, similar length; avoid covers/remixes. */
+export async function youtubeFindKeyless(t: Track): Promise<string[]> {
+  const vids = await keylessVideos(`${t.artist} ${t.title}`);
+  const want = norm(t.title), artist = norm(t.artist), first = artist.split(' ')[0] || artist;
+  const trackNoise = WORD_NOISE.test(t.title);
+  const score = (v: YTVideo) => {
+    const title = norm(v.title), ch = norm(v.channel.replace(/ - Topic$/, '')), secs = t.ms / 1000;
+    let s = 0;
+    if (title.includes(want)) s += 3;
+    if (ch && (ch.includes(first) || artist.includes(ch))) s += 3;
+    if (/ - Topic$/.test(v.channel)) s += 1; // auto-generated official audio
+    if (!trackNoise && WORD_NOISE.test(v.title)) s -= 5;
+    if (secs && v.secs) s += Math.abs(v.secs - secs) < 15 ? 2 : Math.abs(v.secs - secs) > 90 ? -3 : 0;
+    if (v.secs > 900) s -= 4; // hour-long mixes / full albums
+    return s;
+  };
+  return vids
+    .map((v, i) => ({ id: v.id, s: score(v) - i * 0.1 })) // ties keep YouTube's order
+    .filter((x) => x.s > 0)
+    .sort((a, b) => b.s - a.s)
+    .slice(0, 5)
+    .map((x) => x.id);
+}
+
 /** Prefer a full-length match on Audius (same title + artist), else a 30s iTunes preview. */
 export async function findAudio(t: Track): Promise<Audio | null> {
   if (t.url) return { url: t.url, full: true };
   if (resolved.has(t.id)) return resolved.get(t.id)!;
   let out: Audio | null = null;
-  try {
-    const hit = (await audiusRaw(`${t.artist} ${t.title}`, 10)).find(
-      (a) => sameTitle(a.title, t.title, t.artist) &&
-        (norm(a.user?.name || '').includes(norm(t.artist).split(' ')[0]) || norm(t.artist).includes(norm(a.user?.name || '').split(' ')[0])),
-    );
-    if (hit) out = { url: trackFromAudius(hit).url!, full: true };
-  } catch {}
-  if (!out && ytKey) {
+  // YouTube first (official API when a key is set, else keyless search); Audius (full, indie) next; 30s preview last.
+  if (ytKey) {
     try {
       const id = await youtubeFind(t);
       if (id) out = { url: '', full: true, yt: id };
     } catch (e) { ytError = (e as Error).message; }
+  }
+  // No key (or the keyed search failed / ran out of quota): keyless search.
+  if (!out) {
+    try {
+      const [id, ...alt] = await youtubeFindKeyless(t);
+      if (id) out = { url: '', full: true, yt: id, ytAlt: alt };
+    } catch (e) { ytError = (e as Error).message; }
+  }
+  if (!out) {
+    try {
+      const hit = (await audiusRaw(`${t.artist} ${t.title}`, 10)).find(
+        (a) => sameTitle(a.title, t.title, t.artist) &&
+          (norm(a.user?.name || '').includes(norm(t.artist).split(' ')[0]) || norm(t.artist).includes(norm(a.user?.name || '').split(' ')[0])),
+      );
+      if (hit) out = { url: trackFromAudius(hit).url!, full: true };
+    } catch {}
   }
   if (!out) {
     const preview = await findPreview(t);
