@@ -1,0 +1,10 @@
+﻿/**
+ * Verome API - Vercel entry point.
+ * scripts/build-verome.mjs bundles this file into ../api/[...path].js (Vercel serves every /api/* request through it).
+ */
+import { handler } from "./handler.ts";
+
+export const GET = handler;
+export const POST = handler;
+export const HEAD = handler;
+export const OPTIONS = handler;

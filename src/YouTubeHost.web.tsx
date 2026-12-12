@@ -10,7 +10,7 @@ export function YouTubeHost() {
 
     const run = (c: any) => {
       if (!ready) { pending.push(c); return; }
-      if (c.t === 'load') { player.loadVideoById(c.id); player.setVolume(vol); }
+      if (c.t === 'load') { if (c.start) player.loadVideoById({ videoId: c.id, startSeconds: c.start }); else player.loadVideoById(c.id); player.setVolume(vol); }
       else if (c.t === 'play') player.playVideo();
       else if (c.t === 'pause') player.pauseVideo();
       else if (c.t === 'stop') player.stopVideo();

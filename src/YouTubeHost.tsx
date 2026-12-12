@@ -12,7 +12,7 @@ var player,ready=false,pending=[],vol=100;
 function post(o){window.ReactNativeWebView.postMessage(JSON.stringify(o));}
 function run(c){
   if(!ready){pending.push(c);return;}
-  if(c.t==='load'){player.loadVideoById(c.id);player.setVolume(vol);}
+  if(c.t==='load'){if(c.start)player.loadVideoById({videoId:c.id,startSeconds:c.start});else player.loadVideoById(c.id);player.setVolume(vol);}
   else if(c.t==='play')player.playVideo();
   else if(c.t==='pause')player.pauseVideo();
   else if(c.t==='stop')player.stopVideo();

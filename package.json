@@ -21,6 +21,7 @@
   },
   "devDependencies": {
     "@types/react": "~19.3.0",
+    "esbuild": "^0.28.2",
     "eslint": "^9.0.0",
     "eslint-config-expo": "~58.0.4",
     "typescript": "~6.0.3"
@@ -30,7 +31,10 @@
     "android": "expo start --android",
     "ios": "expo start --ios",
     "web": "expo start --web",
-    "lint": "expo lint"
+    "lint": "expo lint",
+    "build:api": "node scripts/build-verome.mjs",
+    "build:web": "npm run build:api && expo export --platform web",
+    "verome": "deno task --cwd verome-api start"
   },
   "private": true
 }

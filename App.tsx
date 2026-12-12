@@ -1,22 +1,26 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, SafeAreaView, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
-import { Track, UserError, albumTracks, artistCredits, resolveArtistId, artistPage, audiusTrending, findArtistId, releaseTracks, search, searchAll, trending, userListens, userPlaylists, validateToken } from './src/api';
+import { Track, UserError, albumTracks, artistCredits, resolveArtistId, artistPage, audiusTrending, findArtistId, releaseTracks, search, searchAll, tasteSongs, trending } from './src/api';
 import { StoreProvider, useStore } from './src/store';
 import { YouTubeHost } from './src/YouTubeHost';
-import { Art, Browser, C, Card, EmptyState, GreenPlay, IconName, MiniPlayer, Page, PlayBar, Pill, QuickPick, Shelf, tint, useWide } from './src/ui';
+import { Art, Browser, IconBtn, LyricsView, NewPlaylistBox, QueuePanel, C, Card, EmptyState, GreenPlay, IconName, MiniPlayer, Page, PlayBar, Pill, QuickPick, Shelf, tint, useWide } from './src/ui';
 import { StatsScreen } from './src/StatsScreen';
+import { Onboarding } from './src/Onboarding';
+import { getPlaylists, usePlaylists } from './src/playlists';
+import { Prefs, loadPrefs, savePrefs, shelvesFor } from './src/prefs';
 import { screen, startAnalytics, track } from './src/analytics';
 
-type Tab = 'home' | 'search' | 'library' | 'account';
-type Lib = 'stats' | 'favorites' | 'queue' | 'listens' | 'playlists';
+type Tab = 'home' | 'search' | 'library';
+type Lib = 'stats' | 'favorites' | 'queue' | 'playlists';
 type Nav = { tab: Tab; lib: Lib };
 type Kind = 'all' | 'audius' | 'recording' | 'artist' | 'release-group';
 
 const KINDS: readonly (readonly [Kind, string])[] = [['all', 'All'], ['recording', 'Songs'], ['artist', 'Artists'], ['release-group', 'Albums'], ['audius', 'Indie']];
-const LIBS: readonly (readonly [Lib, string])[] = [['stats', 'Your stats'], ['favorites', 'Liked Songs'], ['queue', 'Queue'], ['listens', 'My listens'], ['playlists', 'Playlists']];
+const LIBS: readonly (readonly [Lib, string])[] = [['stats', 'Your stats'], ['favorites', 'Liked Songs'], ['playlists', 'Playlists']];
 const GENRES: [string, string][] = [
   ['Pop', '#8d67ab'], ['Hip-Hop', '#ba5d07'], ['Electronic', '#0d73ec'], ['Lo-fi', '#477d95'], ['Rock', '#e61e32'], ['Chill', '#1e3264'],
   ['Jazz', '#503750'], ['Classical', '#7d4b32'], ['Workout', '#af2896'], ['Focus', '#006450'], ['R&B', '#dc148c'], ['Indie', '#8c1932'],
@@ -26,44 +30,86 @@ const greeting = () => { const h = new Date().getHours(); return h < 12 ? 'Good 
 
 function Pills<T extends string>({ items, value, onChange }: { items: readonly (readonly [T, string])[]; value: T; onChange: (v: T) => void }) {
   return (
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0 }} contentContainerStyle={{ gap: 8, paddingHorizontal: 16, paddingVertical: 10 }}>
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0, flexShrink: 0 }} contentContainerStyle={{ gap: 8, paddingHorizontal: 16, paddingVertical: 10 }}>
       {items.map(([k, label]) => <Pill key={k} label={label} active={value === k} onPress={() => onChange(k)} />)}
     </ScrollView>
   );
 }
 
 /* ---------- Home ---------- */
-function HomeTab({ go }: { go: (n: Partial<Nav>) => void }) {
+type Shelves = { title: string; tracks: Track[] }[];
+const HOME_KEY = 'mujik.home';
+const homeCache = new Map<string, Shelves>(); // survives tab switches and remounts
+function HomeTab({ go, prefs, onEdit }: { go: (n: Partial<Nav>) => void; prefs: Prefs; onEdit: () => void }) {
   const wide = useWide();
   const { favs, playList, current, playing } = useStore();
   const [lbTop, setLbTop] = useState<Track[]>([]);
   const [auTop, setAuTop] = useState<Track[]>([]);
+  const prefKey = JSON.stringify(prefs);
+  const personal = shelvesFor(prefs).length > 0;
+  // null = personalised shelves not known yet. Nothing generic is shown meanwhile, so the page never rearranges itself.
+  const [mine, setMine] = useState<Shelves | null>(() => (personal ? homeCache.get(prefKey) ?? null : []));
+  useEffect(() => {
+    let live = true;
+    if (!personal) { setMine([]); return; }
+    // Last visit's shelves appear instantly, then get replaced once fresh ones arrive.
+    if (!homeCache.has(prefKey)) AsyncStorage.getItem(HOME_KEY).then((v) => {
+      try { const c = v && JSON.parse(v); if (live && c?.key === prefKey && !homeCache.has(prefKey)) { homeCache.set(prefKey, c.shelves); setMine((m) => m ?? c.shelves); } } catch {}
+    });
+    else setMine(homeCache.get(prefKey)!);
+    Promise.all(shelvesFor(prefs).map(async (sh) => ({ title: sh.title, tracks: await tasteSongs(sh.q).catch(() => [] as Track[]) })))
+      .then((r) => {
+        const shelves = r.filter((x) => x.tracks.length > 0);
+        if (!shelves.length && homeCache.has(prefKey)) return; // offline / server down: keep what we have
+        homeCache.set(prefKey, shelves);
+        AsyncStorage.setItem(HOME_KEY, JSON.stringify({ key: prefKey, shelves })).catch(() => {});
+        if (live) setMine(shelves);
+      });
+    return () => { live = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [prefKey]);
+  const ready = mine !== null;
   useEffect(() => {
     trending().then(setLbTop).catch(() => {});
     audiusTrending(20).then(setAuTop).catch(() => {});
   }, []);
-  const quick = useMemo(() => [...favs, ...auTop, ...lbTop].filter((t, i, a) => a.findIndex((x) => x.id === t.id) === i).slice(0, 6), [favs, auTop, lbTop]);
+  const quick = useMemo(() => [...favs, ...(mine ?? []).flatMap((m) => m.tracks.slice(0, 2)), ...(ready ? [...auTop, ...lbTop] : [])].filter((t, i, a) => a.findIndex((x) => x.id === t.id) === i).slice(0, 6), [favs, mine, ready, auTop, lbTop]);
   const shelf = (title: string, tracks: Track[]) => tracks.length > 0 && (
     <Shelf title={title}>
       {tracks.map((t, i) => (
-        <Card key={t.id + i} title={t.title} sub={t.artist} art={t.art} active={current?.id === t.id} onPress={() => playList(tracks, i)} />
+        <Card key={t.id + i} title={t.title} sub={t.artist} art={t.art} track={t} active={current?.id === t.id} onPress={() => playList(tracks, i)} />
       ))}
     </Shelf>
   );
   return (
     <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 28 }}>
-      <Text style={st.greet}>{greeting()}</Text>
+      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingRight: 20 }}>
+        <Text style={st.greet}>{greeting()}</Text>
+        <Pressable onPress={onEdit}><Text style={{ color: C.dim, fontWeight: '700' }}>Edit tastes</Text></Pressable>
+      </View>
       <View style={st.quickGrid}>
+        {!ready && quick.length === 0 && [0, 1, 2, 3, 4, 5].map((k) => (
+          <View key={k} style={{ width: wide ? '33.333%' : '50%', padding: 4 }}><View style={{ height: 56, borderRadius: 4, backgroundColor: 'rgba(255,255,255,0.08)' }} /></View>
+        ))}
         {quick.map((t, i) => (
           <View key={t.id} style={{ width: wide ? '33.333%' : '50%', padding: 4 }}>
             <QuickPick t={t} onPress={() => playList(quick, i)} />
           </View>
         ))}
       </View>
-      {shelf('Trending indie tracks', auTop)}
-      {shelf('Popular worldwide this week', lbTop)}
+      {!ready && [0, 1].map((k) => (
+        <View key={k} style={{ marginTop: 26 }}>
+          <View style={{ width: 200, height: 24, borderRadius: 4, marginLeft: 20, marginBottom: 14, backgroundColor: 'rgba(255,255,255,0.08)' }} />
+          <View style={{ flexDirection: 'row', gap: 12, paddingHorizontal: 20, overflow: 'hidden' }}>
+            {[0, 1, 2, 3, 4, 5, 6, 7].map((c) => <View key={c} style={{ width: 160, height: 220, borderRadius: 8, backgroundColor: 'rgba(255,255,255,0.06)' }} />)}
+          </View>
+        </View>
+      ))}
+      {(mine ?? []).map((m) => <React.Fragment key={m.title}>{shelf(m.title, m.tracks)}</React.Fragment>)}
+      {ready && shelf('Trending indie tracks', auTop)}
+      {ready && shelf('Popular worldwide this week', lbTop)}
       {favs.length > 0 && shelf('Your liked songs', favs)}
-      {quick.length === 0 && <EmptyState icon="musical-notes" title="Loading your mix…" text="Trending music will appear here." />}
+      {ready && quick.length === 0 && <EmptyState icon="musical-notes" title="Loading your mix…" text="Trending music will appear here." />}
       <Pressable onPress={() => go({ tab: 'search' })} style={st.cta}>
         <Text style={{ color: '#000', fontWeight: '800' }}>Find something to play</Text>
       </Pressable>
@@ -100,7 +146,7 @@ function SearchTab() {
     if (!q) return;
     // the words themselves stay on the device; only the shape of the search is reported
     track('search', { kind: k, length: q.length, words: q.split(/\s+/).length });
-    setRoot({ title: q, load: async () => {
+    setRoot({ title: q, radio: true, load: async () => {
       if (k === 'all') return { all: await searchAll(q) };
       const r = await search(k, q);
       return k === 'recording' || k === 'audius' ? { tracks: r as Track[] } : { groups: r as any };
@@ -143,116 +189,87 @@ function SearchTab() {
 
 /* ---------- Library ---------- */
 function LibraryTab({ lib, setLib }: { lib: Lib; setLib: (l: Lib) => void }) {
-  const { favs, queue, lbCfg } = useStore();
+  const { favs, queue } = useStore();
   const root = useMemo<Page | null>(() => {
     if (lib === 'stats') return null;
     if (lib === 'favorites') return { title: 'Liked Songs', load: async () => ({ tracks: favs }) };
     if (lib === 'queue') return { title: 'Queue', load: async () => ({ tracks: queue }) };
-    if (!lbCfg.user) return null;
-    if (lib === 'listens') return { title: 'My listens', load: async () => ({ tracks: await userListens(lbCfg.user) }) };
-    return { title: 'Playlists', load: async () => ({ playlists: await userPlaylists(lbCfg.user, lbCfg.token || undefined) }) };
-  }, [lib, favs, queue, lbCfg.user, lbCfg.token]);
+    if (lib === 'playlists') return { title: 'Playlists', live: true, header: <NewPlaylistBox />, load: async () => ({ playlists: getPlaylists().map((p) => ({ id: 'local:' + p.id, title: p.name, note: `${p.tracks.length} ${p.tracks.length === 1 ? 'song' : 'songs'}` })) }) };    if (lib === 'playlists') return { title: 'Playlists', live: true, header: <NewPlaylistBox />, load: async () => ({ playlists: getPlaylists().map((p) => ({ id: 'local:' + p.id, title: p.name, note: ` ` })) }) };
+    return null;
+  }, [lib, favs, queue]);
   return (
     <View style={{ flex: 1 }}>
       <Text style={st.pageTitle}>Your Library</Text>
       <Pills items={LIBS} value={lib} onChange={setLib} />
       {lib === 'stats' ? <StatsScreen /> : (
-        <Browser root={root} empty={<EmptyState icon="person-circle-outline" title="Connect your account"
-          text="Add your username in your profile to see your listens and playlists." />} />
+        <Browser root={root} empty={<EmptyState icon="library-outline" title="Nothing here yet" text="Songs you like or queue will show up here." />} />
       )}
     </View>
   );
 }
 
-/* ---------- Account ---------- */
-function AccountTab() {
-  const { lbCfg, saveLB } = useStore();
-  const [user, setUser] = useState(lbCfg.user);
-  const [token, setToken] = useState(lbCfg.token);
-  const [msg, setMsg] = useState('');
-  const save = async () => {
-    let cfg = { user: user.trim(), token: token.trim() };
-    setMsg('Saved.');
-    if (cfg.token) {
-      try {
-        const v = await validateToken(cfg.token);
-        if (v.valid) { if (!cfg.user) { cfg = { ...cfg, user: v.user_name! }; setUser(v.user_name!); } setMsg(`Connected as ${v.user_name}.`); }
-        else setMsg('That token is invalid.');
-        track('account_connect', { ok: !!v.valid });
-      } catch (e: any) { setMsg('Couldn’t connect. Check your connection and try again.'); }
-    }
-    saveLB(cfg);
-  };
-  return (
-    <ScrollView contentContainerStyle={{ paddingBottom: 24 }}>
-      <Text style={st.pageTitle}>Profile & settings</Text>
-      <View style={st.panelCard}>
-        <Text style={st.label}>USERNAME</Text>
-        <TextInput value={user} onChangeText={setUser} placeholder="Username" placeholderTextColor={C.faint} autoCapitalize="none" style={st.field} />
-        <Text style={[st.label, { marginTop: 16 }]}>USER TOKEN</Text>
-        <TextInput value={token} onChangeText={setToken} placeholder="Paste your token" placeholderTextColor={C.faint} secureTextEntry autoCapitalize="none" style={st.field} />
-        <Text style={st.fine}>Stored only on this device; used to save what you play to your listening history.</Text>
-        <Pressable onPress={save} style={({ hovered }: any) => [st.save, hovered && { transform: [{ scale: 1.03 }] }]}>
-          <Text style={{ color: '#000', fontWeight: '800' }}>Save & connect</Text>
-        </Pressable>
-        {!!msg && <Text style={{ color: C.green, marginTop: 12 }}>{msg}</Text>}
-      </View>
-    </ScrollView>
-  );
-}
-
 /* ---------- Chrome: sidebar, top bar, tabs ---------- */
-function Logo() {
+function Logo({ compact }: { compact?: boolean }) {
   return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: compact ? 'center' : undefined, gap: 10 }}>
       <View style={st.logo}><Ionicons name="musical-notes" size={20} color="#000" /></View>
-      <Text style={{ color: C.text, fontSize: 22, fontWeight: '900', letterSpacing: -0.5 }}>Mujik</Text>
+      {!compact && <Text style={{ color: C.text, fontSize: 22, fontWeight: '900', letterSpacing: -0.5 }}>Mujik</Text>}
     </View>
   );
 }
 
-function NavItem({ icon, active, label, onPress }: { icon: IconName; active: boolean; label: string; onPress: () => void }) {
+function NavItem({ icon, active, label, onPress, compact }: { icon: IconName; active: boolean; label: string; onPress: () => void; compact?: boolean }) {
   return (
-    <Pressable onPress={onPress} style={({ hovered }: any) => st.navItem}>
+    <Pressable onPress={onPress} style={[st.navItem, compact && { justifyContent: 'center', paddingHorizontal: 0 }]}>
       {({ hovered }: any) => (
         <>
           <Ionicons name={icon} size={26} color={active || hovered ? C.text : C.dim} />
-          <Text style={{ color: active || hovered ? C.text : C.dim, fontSize: 16, fontWeight: '700' }}>{label}</Text>
+          {!compact && <Text style={{ color: active || hovered ? C.text : C.dim, fontSize: 16, fontWeight: '700' }}>{label}</Text>}
         </>
       )}
     </Pressable>
   );
 }
 
-function Sidebar({ nav, go }: { nav: Nav; go: (n: Partial<Nav>) => void }) {
+function Sidebar({ nav, go, collapsed, onToggle }: { nav: Nav; go: (n: Partial<Nav>) => void; collapsed: boolean; onToggle: () => void }) {
   const { favs, queue } = useStore();
+  const lists = usePlaylists();
   const items: { lib: Lib; title: string; sub: string; icon: IconName; color: string }[] = [
     { lib: 'stats', title: 'Your stats', sub: 'Top artists & songs', icon: 'stats-chart', color: '#146a3f' },
     { lib: 'favorites', title: 'Liked Songs', sub: `Playlist · ${favs.length} songs`, icon: 'heart', color: '#4b2fd6' },
-    { lib: 'queue', title: 'Queue', sub: `${queue.length} songs`, icon: 'list', color: '#1f6f4a' },
-    { lib: 'listens', title: 'My listens', sub: 'Recently played', icon: 'time', color: '#8d3b2e' },
-    { lib: 'playlists', title: 'Playlists', sub: 'Your playlists', icon: 'albums', color: '#477d95' },
+    { lib: 'playlists', title: 'Playlists', sub: `${lists.length} ${lists.length === 1 ? 'playlist' : 'playlists'}`, icon: 'albums', color: '#477d95' },
   ];
   return (
-    <View style={{ width: 300, gap: 8 }}>
+    <View style={({ width: collapsed ? 72 : 300, gap: 8, transition: 'width 0.2s' } as object)}>
       <View style={st.sidePanel}>
-        <View style={{ padding: 8, paddingBottom: 18 }}><Logo /></View>
-        <NavItem icon={nav.tab === 'home' ? 'home' : 'home-outline'} label="Home" active={nav.tab === 'home'} onPress={() => go({ tab: 'home' })} />
-        <NavItem icon={nav.tab === 'search' ? 'search' : 'search-outline'} label="Search" active={nav.tab === 'search'} onPress={() => go({ tab: 'search' })} />
+        <View style={{ padding: 8, paddingBottom: 18 }}><Logo compact={collapsed} /></View>
+        <NavItem icon={nav.tab === 'home' ? 'home' : 'home-outline'} label="Home" compact={collapsed} active={nav.tab === 'home'} onPress={() => go({ tab: 'home' })} />
+        <NavItem icon={nav.tab === 'search' ? 'search' : 'search-outline'} label="Search" compact={collapsed} active={nav.tab === 'search'} onPress={() => go({ tab: 'search' })} />
       </View>
       <View style={[st.sidePanel, { flex: 1 }]}>
-        <NavItem icon={nav.tab === 'library' ? 'library' : 'library-outline'} label="Your Library" active={nav.tab === 'library'} onPress={() => go({ tab: 'library' })} />
-        <ScrollView showsVerticalScrollIndicator={false}>
+        {/* Like Spotify: the Library header is the collapse toggle; collapsed, only cover squares remain */}
+        <View style={{ flexDirection: collapsed ? 'column' : 'row', alignItems: 'center', gap: collapsed ? 4 : 0, marginBottom: 4 }}>
+          <Pressable onPress={onToggle} accessibilityLabel={collapsed ? 'Expand Your Library' : 'Collapse Your Library'}
+            style={({ hovered }: any) => [st.navItem, { flex: collapsed ? undefined : 1 }, collapsed && { justifyContent: 'center', paddingHorizontal: 0 }]}>
+            {({ hovered }: any) => (
+              <>
+                <Ionicons name="library-outline" size={26} color={hovered ? C.text : C.dim} />
+                {!collapsed && <Text style={{ color: hovered ? C.text : C.dim, fontSize: 16, fontWeight: '700' }}>Your Library</Text>}
+              </>
+            )}
+          </Pressable>
+          <IconBtn name="add" size={22} onPress={() => go({ tab: 'library', lib: 'playlists' })} />
+        </View>        <ScrollView showsVerticalScrollIndicator={false}>
           {items.map((it) => {
             const active = nav.tab === 'library' && nav.lib === it.lib;
             return (
-              <Pressable key={it.lib} onPress={() => go({ tab: 'library', lib: it.lib })}
-                style={({ hovered }: any) => [st.libItem, (hovered || active) && { backgroundColor: C.cardHover }]}>
+              <Pressable key={it.lib} accessibilityLabel={it.title} onPress={() => go({ tab: 'library', lib: it.lib })}
+                style={({ hovered }: any) => [st.libItem, collapsed && { justifyContent: 'center', paddingHorizontal: 0 }, (hovered || active) && { backgroundColor: C.cardHover }]}>
                 <View style={[st.libArt, { backgroundColor: it.color }]}><Ionicons name={it.icon} size={22} color="#fff" /></View>
-                <View style={{ flex: 1 }}>
+                {!collapsed && <View style={{ flex: 1 }}>
                   <Text numberOfLines={1} style={{ color: active ? C.green : C.text, fontWeight: '600', fontSize: 15 }}>{it.title}</Text>
                   <Text numberOfLines={1} style={{ color: C.dim, fontSize: 13, marginTop: 2 }}>{it.sub}</Text>
-                </View>
+                </View>}
               </Pressable>
             );
           })}
@@ -262,15 +279,10 @@ function Sidebar({ nav, go }: { nav: Nav; go: (n: Partial<Nav>) => void }) {
   );
 }
 
-function TopBar({ wide, go, active }: { wide: boolean; go: (n: Partial<Nav>) => void; active: boolean }) {
-  const { lbCfg } = useStore();
-  const letter = (lbCfg.user || 'M')[0].toUpperCase();
+function TopBar({ wide }: { wide: boolean }) {
   return (
     <View style={st.topBar}>
       {!wide ? <Logo /> : <View />}
-      <Pressable onPress={() => go({ tab: 'account' })} style={[st.avatar, active && { borderColor: C.green }]}>
-        <Text style={{ color: '#000', fontWeight: '800' }}>{letter}</Text>
-      </Pressable>
     </View>
   );
 }
@@ -295,6 +307,11 @@ function BottomTabs({ nav, go }: { nav: Nav; go: (n: Partial<Nav>) => void }) {
 }
 
 function Shell() {
+  // undefined = still loading, null = first launch (ask for tastes)
+  const [prefs, setPrefs] = useState<Prefs | null | undefined>(undefined);
+  const [editing, setEditing] = useState(false);
+  useEffect(() => { loadPrefs().then(setPrefs); }, []);
+  const onEditTastes = () => setEditing(true);
   const wide = useWide();
   const [nav, setNav] = useState<Nav>({ tab: 'home', lib: 'favorites' });
   const store = useStore();
@@ -327,13 +344,44 @@ function Shell() {
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
   }, []);
-  const go = (n: Partial<Nav>) => setNav((p) => ({ ...p, ...n }));
+  const go = (n: Partial<Nav>) => { setNav((p) => ({ ...p, ...n })); store.setLyricsOpen(false); };
+  // On the lyrics page the player bar fades out after a few seconds without input and returns on movement.
+  const [idle, setIdle] = useState(false);
+  const [lyricsFull, setLyricsFull] = useState(false);
+  const [sideCollapsed, setSideCollapsed] = useState(false);
+  useEffect(() => { AsyncStorage.getItem('mujik.sidebar').then((v) => v === '1' && setSideCollapsed(true)); }, []);
+  const toggleSide = () => setSideCollapsed((c) => { AsyncStorage.setItem('mujik.sidebar', c ? '0' : '1'); return !c; });
+  const full = store.lyricsOpen && lyricsFull;
+  const toggleFull = () => {
+    const next = !lyricsFull;
+    setLyricsFull(next);
+    if (typeof document === 'undefined') return;
+    if (next) document.documentElement.requestFullscreen?.().catch(() => {});
+    else if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
+  };
+  useEffect(() => { if (!store.lyricsOpen && lyricsFull) toggleFull(); }, [store.lyricsOpen]);
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const onFs = () => { if (!document.fullscreenElement) setLyricsFull(false); }; // Esc leaves browser fullscreen
+    document.addEventListener('fullscreenchange', onFs);
+    return () => document.removeEventListener('fullscreenchange', onFs);
+  }, []);
+  useEffect(() => {
+    setIdle(false);
+    if (!full || typeof document === 'undefined') return;
+    let timer: any;
+    const wake = () => { setIdle(false); clearTimeout(timer); timer = setTimeout(() => setIdle(true), 4000); };
+    wake();
+    const evs = ['mousemove', 'mousedown', 'keydown', 'touchstart', 'wheel'];
+    evs.forEach((e) => document.addEventListener(e, wake));
+    return () => { clearTimeout(timer); evs.forEach((e) => document.removeEventListener(e, wake)); };
+  }, [full]);
   // One URL, many tabs: report each tab as its own page view.
   useEffect(() => { startAnalytics(); }, []);
   useEffect(() => { screen(nav.tab === 'library' ? `/library/${nav.lib}` : `/${nav.tab}`); }, [nav.tab, nav.lib]);
   useEffect(() => {
     if (!navReq) return;
-    if (navReq.kind === 'queue') { go({ tab: 'library', lib: 'queue' }); clearNav(); }
+    if (navReq.kind === 'queue') { store.setQueueOpen(true); clearNav(); }
     else go({ tab: 'search' });
   }, [navReq]);
   const glow = current ? tint(current.title) : '#2c3e6b';
@@ -341,27 +389,43 @@ function Shell() {
   const main = (
     <View style={[st.main, !wide && { borderRadius: 0 }]}>
       <LinearGradient colors={[glow, 'rgba(18,18,18,0)']} style={st.mainGlow} pointerEvents="none" />
-      <TopBar wide={wide} go={go} active={nav.tab === 'account'} />
+      <TopBar wide={wide} />
       <View style={{ flex: 1 }}>
         {/* keep tabs mounted so results survive tab switches */}
-        <View style={[st.pane, nav.tab !== 'home' && st.hidden]}><HomeTab go={go} /></View>
+        <View style={[st.pane, nav.tab !== 'home' && st.hidden]}><HomeTab go={go} prefs={prefs ?? { languages: [], genres: [], artists: [] }} onEdit={onEditTastes} /></View>
         <View style={[st.pane, nav.tab !== 'search' && st.hidden]}><SearchTab /></View>
         <View style={[st.pane, nav.tab !== 'library' && st.hidden]}><LibraryTab lib={nav.lib} setLib={(lib) => go({ lib })} /></View>
-        <View style={[st.pane, nav.tab !== 'account' && st.hidden]}><AccountTab /></View>
       </View>
+      {store.lyricsOpen && wide && !lyricsFull && <View style={[StyleSheet.absoluteFill, { zIndex: 5 }]}><LyricsView onClose={() => store.setLyricsOpen(false)} fullscreen={false} onToggleFull={toggleFull} /></View>}
     </View>
   );
 
+  const finish = (p: Prefs) => { setPrefs(p); savePrefs(p); setEditing(false); };
+  if (prefs === undefined) return <View style={{ flex: 1, backgroundColor: C.bg }} />;
+  if (prefs === null || editing) {
+    return (
+      <SafeAreaView style={{ flex: 1, backgroundColor: C.bg }}>
+        <StatusBar style="light" />
+        <Onboarding initial={prefs} onDone={finish} onSkip={() => finish(prefs || { languages: [], genres: [], artists: [] })} />
+      </SafeAreaView>
+    );
+  }
+
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: C.bg }}>
+    <SafeAreaView style={{ flex: 1, backgroundColor: C.bg, userSelect: 'none' } as object}>
       <StatusBar style="light" />
       {wide ? (
         <View style={{ flex: 1, padding: 8, gap: 8 }}>
           <View style={{ flex: 1, flexDirection: 'row', gap: 8, minHeight: 0 }}>
-            <Sidebar nav={nav} go={go} />
+            <Sidebar nav={nav} go={go} collapsed={sideCollapsed} onToggle={toggleSide} />
             {main}
+            {store.queueOpen && <QueuePanel />}
           </View>
-          <PlayBar />
+          {full && <View style={[StyleSheet.absoluteFill, { zIndex: 5 }]}><LyricsView onClose={() => store.setLyricsOpen(false)} fullscreen onToggleFull={toggleFull} /></View>}
+          {/* the bar only hides (after inactivity) while the lyrics are full screen */}
+          <View style={full
+            ? ({ position: 'absolute', left: 8, right: 8, bottom: 8, zIndex: 10, backgroundColor: 'rgba(0,0,0,0.55)', borderRadius: 8, transition: 'opacity 0.4s', ...(idle ? { opacity: 0, pointerEvents: 'none' } : null) } as object)
+            : undefined}><PlayBar /></View>
         </View>
       ) : (
         <View style={{ flex: 1 }}>

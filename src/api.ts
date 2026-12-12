@@ -1,5 +1,7 @@
 import { Platform } from 'react-native';
-import { searchVideos, YTVideo } from './ytSearch';
+export type YTVideo = { id: string; title: string; channel: string; secs: number };
+
+import { getPlaylist } from './playlists';
 
 export type Track = {
   id: string;
@@ -17,10 +19,45 @@ export type Track = {
   ms: number;
   /** Direct full-length stream URL, when the track came from a streaming source */
   url?: string;
+  /** YouTube video id to play, when the track came from Verome API */
+  yt?: string;
+  /** Added automatically by the queue's suggestions (not picked by the listener) */
+  auto?: boolean;
 };
 
+/** Verome API (YouTube Music search, trending, video lookup). Defaults to a local `deno task start` server; set EXPO_PUBLIC_VEROME_API_URL for a deployed one (a phone or emulator needs your PC's LAN IP, not localhost). */
+// Resolution order: EXPO_PUBLIC_VEROME_API_URL; the site's own origin when the web build is deployed (Vercel serves Verome from /api/*); else the local server.
+const onDeployedWeb = Platform.OS === 'web' && typeof location !== 'undefined' && !/^(localhost|127\.|\[::1\])/.test(location.hostname);
+const VEROME = (process.env.EXPO_PUBLIC_VEROME_API_URL || (onDeployedWeb ? location.origin : 'http://localhost:8000')).replace(/\/+$/, '');
+const durSecs = (s?: string) => (s || '').split(':').reduce((a, p) => a * 60 + (Number(p) || 0), 0);
+
+async function verome(path: string, params: Record<string, string | number> = {}, timeoutMs = 9000): Promise<any> {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), timeoutMs);
+  try {
+    const qs = new URLSearchParams(Object.entries(params).map(([k, v]) => [k, String(v)]));
+    const r = await fetch(`${VEROME}${path}?${qs}`, { signal: ctl.signal });
+    if (!r.ok) throw new Error(`Verome API error ${r.status}`);
+    return await r.json();
+  } finally { clearTimeout(timer); }
+}
+
+/** YouTube Music returns 60px thumbnails (…=w60-h60-…); the same URL serves larger sizes when the size is rewritten. */
+const hqArt = (u?: string) => (u || '').replace(/=w\d+-h\d+/, '=w544-h544').replace(/\/(default|mqdefault|hqdefault)\.jpg/, '/hqdefault.jpg');
+
+const veromeTrack = (x: any): Track => ({
+  id: x.videoId, yt: x.videoId, title: x.title || x.name || '',
+  artist: x.artist || (x.artists || []).map((a: any) => a.name).join(', '), album: (typeof x.album === 'string' ? x.album : x.album?.name) || '',
+  art: hqArt(x.thumbnails?.[x.thumbnails.length - 1]?.url || x.thumbnail), ms: durSecs(x.duration) * 1000,
+  ...(Array.isArray(x.artists) && x.artists.length ? {
+    artists: x.artists.map((a: any, i: number): Credit => ({ name: a.name, id: a.id, join: i < x.artists.length - 1 ? ', ' : '' })),
+    artistId: x.artists[0].id,
+  } : {}),
+  rgId: typeof x.album === 'object' ? x.album?.id : undefined,
+});
+
 const MB = 'https://musicbrainz.org/ws/2';
-const LB = 'https://api.listenbrainz.org/1';
+const LB = 'https://api.listenbrainz.org/1'; // only for artist popularity
 /** Your project URL or email, sent in the MusicBrainz User-Agent on native builds so they can contact you. */
 const CONTACT = 'https://example.com/mujik';
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -224,14 +261,14 @@ function fuzzyRecordingQuery(q: string): string {
 }
 
 /** Songs: if the query contains a known artist's name ("radiohead creep"), search that artist's recordings for the rest. */
-/** ListenBrainz Labs recording search: one call, ranks the real recording first, no 1 req/s limit (experimental endpoint). */
+/** Verome API song search (YouTube Music): one call, results already carry a playable YouTube video id. */
 async function labsSongs(q: string): Promise<Track[]> {
-  const ctl = new AbortController();
-  const timer = setTimeout(() => ctl.abort(), 9000);
-  try {
-    const r = await fetch(`https://labs.api.listenbrainz.org/recording-search/json?query=${encodeURIComponent(q)}`, { signal: ctl.signal });
-    if (!r.ok) throw new Error(`ListenBrainz Labs ${r.status}`);
-    const rows: any[] = await r.json();
+  {
+    const d = await verome('/api/search', { q, filter: 'songs', fallback: 0 });
+    const rows = ((d.results || []) as any[]).filter((x) => x.videoId).map((x) => {
+      const t = veromeTrack({ ...x, artist: (x.artists || []).map((a: any) => a.name).join(', ') });
+      return { recording_name: t.title, artist_credit_name: t.artist, t };
+    });
     const seen = new Set<string>();
     // Re-rank so "song artist" and "artist song" (either order) put the real song by that artist first, covers/remixes last.
     const qn = norm(q), qw = new Set(qn.split(' ').filter(Boolean));
@@ -250,12 +287,8 @@ async function labsSongs(q: string): Promise<Track[]> {
     }).sort((a, b) => b.sc - a.sc).map((o) => o.x);
     return scored
       .filter((x) => { const k = norm(x.recording_name) + '|' + norm(x.artist_credit_name); return !seen.has(k) && !!seen.add(k); })
-      .map((x): Track => ({
-        id: x.recording_mbid, title: x.recording_name, artist: x.artist_credit_name, album: x.release_name || '',
-        releaseId: x.release_mbid || undefined,
-        art: x.release_mbid ? artUrl('release', x.release_mbid) : '', ms: 0,
-      }));
-  } finally { clearTimeout(timer); }
+      .map((x) => x.t);
+  }
 }
 
 /** Apple's catalogue ranks by popularity+relevance much like Spotify ("bang bang" -> Jessie J, K'naan, Nancy Sinatra...). Used as the main candidate source. */
@@ -477,6 +510,14 @@ export async function artistAlbums(id: string): Promise<Group[]> {
 }
 
 export async function albumTracks(rgId: string): Promise<Track[]> {
+  if (rgId.startsWith('MPREb_')) {
+    const d = await verome('/api/albums/' + encodeURIComponent(rgId));
+    const by = d.artist?.name || '', art = hqArt(d.album?.thumbnail);
+    return ((d.tracks || []) as any[]).filter((x) => x.videoId).map((x): Track => ({
+      id: x.videoId, yt: x.videoId, title: x.title, artist: by, album: d.album?.title || '', art, ms: durSecs(x.duration) * 1000, rgId,
+      ...(d.artist?.browseId ? { artistId: d.artist.browseId, artists: [{ name: by, id: d.artist.browseId }] } : {}),
+    }));
+  }
   if (rgId.startsWith('it:')) {
     const r = await fetch(`https://itunes.apple.com/lookup?id=${rgId.slice(3)}&entity=song`);
     const rows: any[] = (await r.json()).results || [];
@@ -505,52 +546,237 @@ async function lb(path: string, opts: { token?: string; body?: unknown } = {}): 
   return r.json();
 }
 
-function trackFromLB(m: any, extra: any = {}): Track {
-  const mm = m.mbid_mapping || {}, ai = m.additional_info || {};
-  // Docs: cover art is {caa_release_mbid}/{caa_id}-250.jpg; release_mbid is optional and may be "".
-  const caaRelease = extra.caa_release_mbid || mm.caa_release_mbid;
-  const caaId = extra.caa_id ?? mm.caa_id;
-  const rel = extra.release_mbid || mm.release_mbid || ai.release_mbid;
-  return {
-    id: extra.recording_mbid || mm.recording_mbid || ai.recording_mbid || `${m.artist_name}|${m.track_name}`,
-    title: m.track_name, artist: m.artist_name, album: m.release_name || '',
-    artistId: extra.artist_mbids?.[0] || mm.artist_mbids?.[0] || ai.artist_mbids?.[0],
-    releaseId: extra.release_mbid || mm.release_mbid || ai.release_mbid || undefined,
-    rgId: mm.release_group_mbid || ai.release_group_mbid || undefined,
-    art: caaRelease && caaId ? `https://coverartarchive.org/release/${caaRelease}/${caaId}-250.jpg`
-       : caaRelease || rel ? artUrl('release', caaRelease || rel) : '',
-    ms: 0,
+/* ---------- Lyrics (LRCLib) ---------- */
+export type LyricLine = { t: number; text: string };
+/** synced: time-stamped lines (empty when only plain text exists); seconds: length of the recording the lyrics were timed against */
+export type Lyrics = { synced: LyricLine[]; plain: string; seconds?: number };
+type LrcCand = { duration?: number; syncedLyrics?: string; plainLyrics?: string };
+const lyricsCache = new Map<string, Promise<LrcCand[]>>();
+
+function parseLrc(lrc: string): LyricLine[] {
+  const out: LyricLine[] = [];
+  for (const row of lrc.split(/\r?\n/)) {
+    const m = row.match(/^\s*((?:\[\d+:\d+(?:\.\d+)?\])+)\s*(.*)$/);
+    if (!m) continue;
+    for (const ts of m[1].matchAll(/\[(\d+):(\d+(?:\.\d+)?)\]/g)) out.push({ t: Number(ts[1]) * 60 + Number(ts[2]), text: m[2].trim() });
+  }
+  return out.sort((a, b) => a.t - b.t);
+}
+
+async function lrclib(params: Record<string, string>): Promise<LrcCand[]> {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), 12000);
+  try {
+    const r = await fetch('https://lrclib.net/api/search?' + new URLSearchParams(params), { signal: ctl.signal });
+    if (!r.ok) throw new Error(`LRCLib ${r.status}`);
+    const d = await r.json();
+    return Array.isArray(d) ? d : [];
+  } finally { clearTimeout(timer); }
+}
+
+/**
+ * Lyrics for the song, timed against the recording that is actually playing.
+ * `playing` is the length in seconds of the audio being played: LRCLib holds many versions of a song, and lyrics timed for
+ * a version of a different length drift out of sync, so only a version within a few seconds of it is used as synced.
+ */
+export async function getLyrics(t: Track, playing = 0): Promise<Lyrics | null> {
+  let hit = lyricsCache.get(t.id);
+  if (!hit) {
+    const title = t.title.replace(/\s*[\(\[].*?(from|feat|ft|remix|version|remaster).*?[\)\]]/gi, '').trim() || t.title;
+    const artist = (t.artists?.[0]?.name || t.artist.split(/,| & /)[0]).trim();
+    hit = lrclib({ track_name: title, artist_name: artist })
+      .then((r) => (r.length ? r : lrclib({ q: `${title} ${artist}` })));
+    lyricsCache.set(t.id, hit);
+    hit.catch(() => lyricsCache.delete(t.id)); // network failure: allow a retry
+  }
+  const cands = await hit;
+  const target = playing > 0 ? playing : t.ms / 1000;
+  const gap = (c: LrcCand) => (target > 0 && c.duration ? Math.abs(c.duration - target) : 0);
+  const byGap = [...cands].sort((a, b) => gap(a) - gap(b));
+  const synced = byGap.find((c) => c.syncedLyrics && gap(c) <= 6);
+  if (synced) return { synced: parseLrc(synced.syncedLyrics!), plain: (synced.plainLyrics || '').trim(), seconds: synced.duration };
+  const plain = byGap.find((c) => c.plainLyrics?.trim() || c.syncedLyrics);
+  if (!plain) return null;
+  return { synced: [], plain: (plain.plainLyrics || parseLrc(plain.syncedLyrics || '').map((l) => l.text).join('\n')).trim(), seconds: plain.duration };
+}
+/* ---------- Artist stats (subscribers + bio from Verome / YouTube Music) ---------- */
+export type ArtistInfo = { subscribers?: string; about?: string };
+const infoCache = new Map<string, Promise<ArtistInfo>>();
+
+/** `id` may be a YouTube Music channel id (UC…) or a MusicBrainz id; for the latter the artist is found by exact name. */
+export function artistInfo(id: string, name: string): Promise<ArtistInfo> {
+  const key = id || norm(name);
+  const hit = infoCache.get(key);
+  if (hit) return hit;
+  const p = (async (): Promise<ArtistInfo> => {
+    let ch = id.startsWith('UC') ? id : '';
+    if (!ch) {
+      const r = (await verome('/api/search', { q: name, filter: 'artists' })).results as any[] | undefined;
+      ch = (r || []).find((x) => x.browseId && norm(x.title || '') === norm(name))?.browseId || '';
+    }
+    if (!ch) return {};
+    const a = (await verome('/api/artists/' + encodeURIComponent(ch))).artist;
+    const about = ((a?.description as string) || '').replace(/\s*From Wikipedia.*$/s, '').trim();
+    return { subscribers: a?.subscribers || undefined, about: about || undefined };
+  })().catch(() => ({}));
+  infoCache.set(key, p);
+  return p;
+}
+/* ---------- Queue suggestions ----------
+ * A small content-based recommender that learns from what you play:
+ *  1. Candidates come from three places: YouTube Music's "related" list for the playing song, the song's genre, and your most played artists.
+ *  2. Every song is described by features (its artists, its genre from Apple's catalogue, and its script/language).
+ *  3. Your taste profile is a weight per feature, learned from your history: recent plays count more (exponential decay),
+ *     songs you finished count more than ones you skipped, and liked songs add weight.
+ *  4. Each candidate is scored by how well its features match the playing song (the session) and your profile.
+ */
+export type HistItem = { id: string; artist: string; artists?: string[]; played: number; len: number; at: number };
+export type SuggestCtx = {
+  /** ids already in the queue or just played */
+  exclude: Set<string>;
+  /** ids played in the last day: repeats are pushed down */
+  recent: Set<string>;
+  history: HistItem[];
+  favs: Track[];
+};
+
+const JUNK = /\b(full video|lyrical|lyric video|official video|jukebox|mashup|status|reaction|trailer|teaser|making of|behind the scenes|nonstop|non stop|1 hour|slowed|reverb|8d)\b/i;
+// Styled-unicode uploads ("𝗡𝗘𝗪 𝗦𝗢𝗡𝗚") are re-uploads, not the song.
+const FANCY = /[\uD835\uD83C]/;
+const firstArtist = (a: string) => (a.split(/,| & | feat\.? | x /i)[0] || a).trim();
+const scriptOf = (s: string) =>
+  /[\u0900-\u097F]/.test(s) ? 'devanagari' : /[\u0A00-\u0A7F]/.test(s) ? 'gurmukhi' : /[\u0B80-\u0BFF]/.test(s) ? 'tamil' : /[\u0C00-\u0C7F]/.test(s) ? 'telugu'
+  : /[\uAC00-\uD7AF]/.test(s) ? 'hangul' : /[\u3040-\u30FF\u4E00-\u9FFF]/.test(s) ? 'cjk' : 'latin';
+
+const genreCache = new Map<string, Promise<string>>();
+/** Genre of an artist from Apple's catalogue ("Pop", "Bollywood", "Hip-Hop/Rap"...); '' when unknown. */
+function artistGenre(name: string): Promise<string> {
+  const k = norm(name);
+  if (!k) return Promise.resolve('');
+  let p = genreCache.get(k);
+  if (!p) {
+    p = itunes(name, 'musicArtist', 3).then((r) => {
+      const hit = r.find((x: any) => norm(x.artistName || '') === k) || r[0];
+      return String(hit?.primaryGenreName || '').toLowerCase();
+    }).catch(() => '');
+    genreCache.set(k, p);
+  }
+  return p;
+}
+
+/** Learn feature weights (artist, genre) from listening history; every weight is scaled to -1..1. */
+async function tasteProfile(ctx: SuggestCtx) {
+  const now = Date.now() / 1000;
+  const artist = new Map<string, number>();
+  const bump = (m: Map<string, number>, k: string, w: number) => m.set(k, (m.get(k) || 0) + w);
+  for (const h of ctx.history) {
+    const age = Math.max(0, (now - h.at) / 86400);
+    const done = Math.max(0, Math.min(1.2, h.played / Math.max(1, h.len || 210000)));
+    // finished songs push their artists up, skipped ones (<25% played) push them down
+    const w = Math.exp(-age / 21) * (done < 0.25 ? -0.6 : done);
+    for (const a of h.artists?.length ? h.artists : [h.artist]) bump(artist, norm(a), w);
+  }
+  for (const f of ctx.favs) for (const a of f.artists?.length ? f.artists.map((c) => c.name) : [f.artist]) bump(artist, norm(a), 1.5);
+  const maxA = Math.max(1e-6, ...[...artist.values()].map(Math.abs));
+  for (const [k, v] of artist) artist.set(k, v / maxA);
+  // genre weights: the genres of the artists you lean on most
+  const genre = new Map<string, number>();
+  const top = [...artist.entries()].filter(([, v]) => v > 0.05).sort((a, b) => b[1] - a[1]).slice(0, 8);
+  const gs = await Promise.all(top.map(([a]) => artistGenre(a)));
+  top.forEach(([, v], i) => { if (gs[i]) bump(genre, gs[i], v); });
+  const maxG = Math.max(1e-6, ...[...genre.values()].map(Math.abs));
+  for (const [k, v] of genre) genre.set(k, v / maxG);
+  return { artist, genre, topArtists: top.map(([a]) => a) };
+}
+
+/** Songs to queue after `seed`, best match first. */
+export async function suggestSongs(seed: Track, ctx: SuggestCtx, want = 12): Promise<Track[]> {
+  const seedArtist = firstArtist(seed.artist), seedKey = norm(seedArtist);
+  const seedScript = scriptOf(seed.title + seed.artist);
+  const [profile, seedGenre] = await Promise.all([tasteProfile(ctx), artistGenre(seedArtist)]);
+
+  // 1. candidates
+  type Cand = { t: Track; prior: number };
+  const cands = new Map<string, Cand>();
+  const add = (t: Track, prior: number) => {
+    if (!t.id || ctx.exclude.has(t.id) || !t.title || t.id === seed.id || FANCY.test(t.title) || JUNK.test(t.title)) return;
+    if (isNoise(t.title) && !isNoise(seed.title)) return;
+    const key = norm(t.title) + '|' + norm(firstArtist(t.artist));
+    const old = cands.get(key);
+    if (!old || prior > old.prior) cands.set(key, { t: { ...t, auto: true }, prior });
   };
-}
+  let seedYt = seed.yt;
+  if (!seedYt) { // a song that came from MusicBrainz/Apple: find its YouTube Music id first
+    const hit = (await tasteSongs(`${seed.title} ${seedArtist}`, 4).catch(() => [] as Track[])).find((x) => norm(x.title).includes(norm(seed.title)) || norm(seed.title).includes(norm(x.title)));
+    seedYt = hit?.yt;
+  }
+  const jobs: Promise<void>[] = [];
+  if (seedYt) jobs.push(verome('/api/related/' + encodeURIComponent(seedYt)).then((d) => {
+    ((d.data || []) as any[]).forEach((x, i) => add({
+      id: x.videoId, yt: x.videoId, title: x.title || '',
+      artist: String(x.artist || '').replace(/ - Topic$/, '').replace(/\s+\d+(\.\d+)?[KMB]$/, '').trim(), album: '', art: hqArt(x.thumbnail), ms: 0,
+    }, 4 - i * 0.12 + (/ - Topic$/.test(x.artist || '') ? 0.8 : 0)));
+  }).catch(() => {}));
+  const queries: { q: string; prior: number }[] = [
+    { q: `${seedArtist} songs`, prior: 3 },                                         // more of the same artist
+    ...(seedGenre ? [{ q: `${seedGenre} hits`, prior: 2.5 }] : []),                // same genre
+    ...profile.topArtists.filter((a) => a !== seedKey).slice(0, 2).map((a) => ({ q: `${a} songs`, prior: 2.5 })), // your favourites
+  ];
+  queries.forEach(({ q, prior }) => jobs.push(tasteSongs(q, 12).then((r) => r.forEach((t, i) => add(t, prior - i * 0.08))).catch(() => {})));
+  await Promise.all(jobs);
+  if (!cands.size) return [];
 
+  // 2. features of the candidates (genre needs one catalogue lookup per distinct artist)
+  const list = [...cands.values()];
+  const genres = new Map<string, string>();
+  await Promise.all([...new Set(list.map((c) => norm(firstArtist(c.t.artist))))].slice(0, 18).map(async (a) => { genres.set(a, await artistGenre(a)); }));
+
+  // 3. score
+  const scored = list.map(({ t, prior }) => {
+    const names = (t.artists?.length ? t.artists.map((c) => c.name) : t.artist.split(/,| & /)).map(norm);
+    const g = genres.get(norm(firstArtist(t.artist))) || '';
+    const artistAff = Math.max(-1, ...names.map((n) => profile.artist.get(n) ?? 0));
+    let sc = prior;
+    sc += 2.5 * (artistAff === -1 ? 0 : artistAff);                 // your history says you like / skip this artist
+    sc += 2 * (g ? profile.genre.get(g) ?? 0 : 0);                   // ...and this genre
+    if (g && seedGenre && g === seedGenre) sc += 2.5;                // matches what is playing now
+    if (names.includes(seedKey)) sc += 1.2;
+    sc += scriptOf(t.title + t.artist) === seedScript ? 0.8 : -2.5;  // a different script/language is a likely mismatch
+    if (ctx.recent.has(t.id)) sc -= 6;
+    return { t, sc };
+  }).sort((a, b) => b.sc - a.sc);
+
+  // 4. best first, but at most two in a row from one artist
+  const out: Track[] = [];
+  const pool = scored.map((x) => x.t);
+  while (pool.length && out.length < want) {
+    const i = pool.findIndex((t) => {
+      const a = norm(firstArtist(t.artist)), l = out.slice(-2).map((o) => norm(firstArtist(o.artist)));
+      return !(l.length === 2 && l[0] === a && l[1] === a);
+    });
+    out.push(pool.splice(i < 0 ? 0 : i, 1)[0]);
+  }
+  return out;
+}
+/** Songs for a taste query (e.g. "Hindi romantic songs") from Verome; every result already has a YouTube id. */
+export async function tasteSongs(q: string, limit = 15): Promise<Track[]> {
+  const d = await verome('/api/search', { q, filter: 'songs', fallback: 0 });
+  const seen = new Set<string>();
+  return ((d.results || []) as any[])
+    .filter((x) => x.videoId && !seen.has(x.videoId) && !!seen.add(x.videoId))
+    .map((x) => veromeTrack({ ...x, artist: (x.artists || []).map((a: any) => a.name).join(', ') }))
+    .slice(0, limit);
+}
 export async function trending(): Promise<Track[]> {
-  const d = await lb('/stats/sitewide/recordings?range=week&count=50');
-  return (d.payload?.recordings || []).map((r: any) => trackFromLB(r, r));
-}
-
-export async function userListens(user: string): Promise<Track[]> {
-  const d = await lb(`/user/${encodeURIComponent(user)}/listens?count=50`);
-  return (d.payload?.listens || []).map((l: any) => trackFromLB(l.track_metadata));
+  const d = await verome('/api/trending');
+  if (d.success === false) throw new Error(d.error || 'Could not fetch trending');
+  return ((d.tracks || []) as any[]).filter((x) => x.videoId).map(veromeTrack);
 }
 
 export type Playlist = { id: string; title: string; note: string };
 
-/** The user's own playlists (private ones too when a token is given) plus ListenBrainz's "created for you" playlists. */
-export async function userPlaylists(user: string, token?: string): Promise<Playlist[]> {
-  const u = encodeURIComponent(user);
-  const [own, made] = await Promise.all([
-    lb(`/user/${u}/playlists?count=50`, { token }),
-    lb(`/user/${u}/playlists/createdfor?count=25`).catch(() => ({ playlists: [] })),
-  ]);
-  const map = (list: any[], tag: string): Playlist[] => (list || []).map((p: any) => ({
-    id: p.playlist.identifier.split('/').pop(), title: p.playlist.title,
-    note: [tag, (p.playlist.annotation || '').replace(/<[^>]*>/g, '').trim()].filter(Boolean).join(' · '),
-  }));
-  const seen = new Set<string>();
-  return [...map(made.playlists, 'Made for you'), ...map(own.playlists, '')].filter((p) => !seen.has(p.id) && !!seen.add(p.id));
-}
-
 export async function playlistTracks(id: string): Promise<Track[]> {
+  if (id.startsWith('local:')) return getPlaylist(id.slice(6))?.tracks ?? [];
   const pl = (await lb('/playlist/' + id)).playlist;
   return (pl.track || []).map((t: any): Track => ({
     id: (t.identifier?.[0] || '').split('/').pop() || `${t.creator}|${t.title}`,
@@ -558,27 +784,8 @@ export async function playlistTracks(id: string): Promise<Track[]> {
   }));
 }
 
-export const validateToken = (token: string): Promise<{ valid: boolean; user_name?: string }> =>
-  lb('/validate-token', { token });
-
-/** `startedAt` is the Unix time playback began, which the API docs require for `listened_at`. */
-export function scrobble(token: string | undefined, type: 'single' | 'playing_now', t: Track, startedAt?: number) {
-  if (!token) return Promise.resolve();
-  const item = {
-    track_metadata: {
-      artist_name: t.artist, track_name: t.title, ...(t.album ? { release_name: t.album } : {}),
-      additional_info: {
-        media_player: 'Mujik', submission_client: 'Mujik',
-        ...(/^[0-9a-f-]{36}$/.test(t.id) ? { recording_mbid: t.id } : {}),
-      },
-    },
-    ...(type === 'single' ? { listened_at: startedAt ?? Math.floor(Date.now() / 1000) } : {}),
-  };
-  return lb('/submit-listens', { token, body: { listen_type: type, payload: [item] } });
-}
-
 /* ---------- Audio sources ---------- */
-const norm = (x: string) => x.toLowerCase().replace(/\(.*?\)|\[.*?\]/g, ' ').replace(/[^a-z0-9]+/g, ' ').trim();
+export const norm = (x: string) => x.toLowerCase().replace(/\(.*?\)|\[.*?\]/g, ' ').replace(/[^a-z0-9]+/g, ' ').trim();
 
 /** Full-length, artist-uploaded music from Audius (no API key needed). */
 const AUDIUS = 'https://api.audius.co/v1';
@@ -619,44 +826,20 @@ function sameTitle(audius: string, title: string, artist: string): boolean {
 
 export let ytError = '';
 /** yt: YouTube video id to play; ytAlt: next-best ids to try if the embed refuses (e.g. embedding disabled). */
-export type Audio = { url: string; full: boolean; yt?: string; ytAlt?: string[] };
+export type Audio = { url: string; full: boolean; yt?: string; ytAlt?: string[]; /** why a full version wasn't used (shown to the listener) */ warn?: string };
 const resolved = new Map<string, Audio | null>();
 
-/* ---------- YouTube (needs the user's own free YouTube Data API v3 key) ---------- */
-let ytKey = '';
-export function setYouTubeKey(k: string) { ytKey = k.trim(); resolved.clear(); }
-export const hasYouTubeKey = () => !!ytKey;
-
-/** Find the best embeddable music video for a track. Costs 100 quota units (default quota: 10,000/day). */
-export async function youtubeFind(t: Track): Promise<string | null> {
-  const qs = new URLSearchParams({
-    part: 'snippet', type: 'video', videoCategoryId: '10', videoEmbeddable: 'true', maxResults: '5',
-    q: `${t.artist} ${t.title}`, key: ytKey,
-  });
-  const r = await fetch('https://www.googleapis.com/youtube/v3/search?' + qs);
-  const d = await r.json();
-  if (!r.ok) throw new Error(d?.error?.message || `YouTube error ${r.status}`);
-  const items: any[] = d.items || [];
-  const want = norm(t.title);
-  const best = items.find((v) => norm(v.snippet?.title || '').includes(want)) || items[0];
-  return best?.id?.videoId || null;
+/* ---------- YouTube video lookup (through Verome API, no YouTube key) ---------- */
+async function veromeVideos(q: string): Promise<YTVideo[]> {
+  // one retry: the first request after the server has been idle sometimes fails
+  const d = await verome('/api/yt_search', { q, filter: 'videos' }).catch(async () => { await sleep(500); return verome('/api/yt_search', { q, filter: 'videos' }); });
+  return ((d.results || []) as any[]).filter((v) => v.id).map((v) => ({
+    id: v.id, title: v.title || '', channel: v.channel?.name || '', secs: durSecs(v.duration),
+  }));
 }
-
-/* ---------- YouTube without a key (internal search endpoint; see ytSearch.ts) ---------- */
-// Web can't call youtube.com (no CORS), so it goes through the /api/yt Vercel function.
-// Set EXPO_PUBLIC_YT_PROXY to the deployed URL (https://<app>.vercel.app/api/yt) to use it from `expo start --web`.
-const YT_PROXY = process.env.EXPO_PUBLIC_YT_PROXY || '/api/yt';
-
-async function keylessVideos(q: string): Promise<YTVideo[]> {
-  if (Platform.OS !== 'web') return searchVideos(q);
-  const r = await fetch(`${YT_PROXY}?q=${encodeURIComponent(q)}`);
-  if (!r.ok) throw new Error(`YouTube proxy error ${r.status}`);
-  return (await r.json()).videos || [];
-}
-
 /** Rank search hits for a track: matching title, the artist's own or "- Topic" channel, similar length; avoid covers/remixes. */
-export async function youtubeFindKeyless(t: Track): Promise<string[]> {
-  const vids = await keylessVideos(`${t.artist} ${t.title}`);
+export async function youtubeFind(t: Track): Promise<string[]> {
+  const vids = await veromeVideos(`${t.artist} ${t.title}`);
   const want = norm(t.title), artist = norm(t.artist), first = artist.split(' ')[0] || artist;
   const trackNoise = isNoise(t.title);
   const score = (v: YTVideo) => {
@@ -682,20 +865,15 @@ export async function youtubeFindKeyless(t: Track): Promise<string[]> {
 export async function findAudio(t: Track): Promise<Audio | null> {
   if (t.url) return { url: t.url, full: true };
   if (resolved.has(t.id)) return resolved.get(t.id)!;
-  let out: Audio | null = null;
-  // YouTube first (official API when a key is set, else keyless search); Audius (full, indie) next; 30s preview last.
-  if (ytKey) {
-    try {
-      const id = await youtubeFind(t);
-      if (id) out = { url: '', full: true, yt: id };
-    } catch (e) { ytError = (e as Error).message; }
-  }
-  // No key (or the keyed search failed / ran out of quota): keyless search.
+  let out: Audio | null = null, ytFailed = false, ytMissed = false;
+  // YouTube first (the id Verome already gave us, else a Verome video search); Audius (full, indie) next; 30s preview last.
+  if (t.yt) out = { url: '', full: true, yt: t.yt };
   if (!out) {
     try {
-      const [id, ...alt] = await youtubeFindKeyless(t);
+      const [id, ...alt] = await youtubeFind(t);
       if (id) out = { url: '', full: true, yt: id, ytAlt: alt };
-    } catch (e) { ytError = (e as Error).message; }
+      else { ytMissed = true; console.warn(`[findAudio] no YouTube match for "${t.artist} - ${t.title}"`); }
+    } catch (e) { ytError = (e as Error).message; ytFailed = true; console.warn('[findAudio] Verome lookup failed:', ytError, 'at', VEROME); }
   }
   if (!out) {
     try {
@@ -708,9 +886,9 @@ export async function findAudio(t: Track): Promise<Audio | null> {
   }
   if (!out) {
     const preview = await findPreview(t);
-    if (preview) out = { url: preview, full: false };
+    if (preview) out = { url: preview, full: false, warn: ytFailed ? `Couldn’t reach the music server (${VEROME}), so this is a 30-second preview.` : ytMissed ? 'No full version found, so this is a 30-second preview.' : undefined };
   }
-  resolved.set(t.id, out);
+  if (out?.full) resolved.set(t.id, out); // previews are never remembered: the next play looks for the full song again
   return out;
 }
 
@@ -747,12 +925,10 @@ export async function findArtistId(name: string, o: MbOpts = {}): Promise<string
 }
 
 /** ListenBrainz popularity: an artist's most-listened recordings. */
-let lbToken = '';
-export const setLBToken = (t: string) => { lbToken = t.trim(); };
 
 export async function popularSongs(artistId: string): Promise<Track[]> {
   let rows: any[] = [];
-  try { rows = await lb(`/popularity/top-recordings-for-artist/${artistId}`, { token: lbToken || undefined }); } catch {}
+  try { rows = await lb(`/popularity/top-recordings-for-artist/${artistId}`); } catch {}
   if (!Array.isArray(rows) || !rows.length) {
     // ListenBrainz has no (public) popularity data for this artist: fall back to their MusicBrainz recordings.
     const d = await mb('recording', { query: `arid:${artistId}`, limit: 50 });
@@ -774,6 +950,18 @@ export async function popularSongs(artistId: string): Promise<Track[]> {
 export type ArtistPage = { id: string; name: string; songs: Track[]; albums: Group[] };
 
 export async function artistPage(id: string, name: string): Promise<ArtistPage> {
+  if (id.startsWith('UC')) {
+    const d = await verome('/api/artists/' + encodeURIComponent(id));
+    const nm = d.artist?.name || name;
+    const albumOf = (x: any, kind: string): Group => ({ id: x.browseId, kind: 'album', title: x.title, sub: `${nm} • ${kind} ${x.year || ''}`.trim(), art: hqArt(x.thumbnail) });
+    return {
+      id, name: nm,
+      songs: ((d.topSongs || []) as any[]).filter((x) => x.videoId).map((x): Track => ({
+        id: x.videoId, yt: x.videoId, title: x.title, artist: nm, artistId: id, artists: [{ name: nm, id }], album: '', art: hqArt(x.thumbnail), ms: durSecs(x.duration) * 1000,
+      })),
+      albums: [...((d.albums || []) as any[]).map((x) => albumOf(x, 'Album')), ...((d.singles || []) as any[]).map((x) => albumOf(x, 'Single'))].filter((g) => g.id),
+    };
+  }
   const [songs, albums] = await Promise.all([popularSongs(id).catch(() => [] as Track[]), artistAlbums(id).catch(() => [] as Group[])]);
   return { id, name, songs, albums };
 }
@@ -787,6 +975,7 @@ export function artistPhoto(id: string): Promise<string> {
   const hit = photoCache.get(id);
   if (hit) return hit;
   const p = (async () => {
+    if (id.startsWith('UC')) return hqArt((await verome('/api/artists/' + encodeURIComponent(id))).artist?.thumbnail);
     const d = await mb(`artist/${id}`, { inc: 'url-rels' }, { prio: 1 });
     const rels: any[] = d.relations || [];
     const img = rels.find((r) => r.type === 'image')?.url?.resource as string | undefined;

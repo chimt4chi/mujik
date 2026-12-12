@@ -97,7 +97,7 @@ export function StatsScreen() {
       <View style={st.head}>
         <Text style={st.sub}>Counted on this device from what you play — {stats.plays === 0 ? 'nothing yet in this period' : `${stats.plays} ${stats.plays === 1 ? 'play' : 'plays'}`}.</Text>
       </View>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0 }} contentContainerStyle={{ gap: 8, paddingHorizontal: 16, paddingBottom: 6 }}>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0, flexShrink: 0 }} contentContainerStyle={{ gap: 8, paddingHorizontal: 16, paddingBottom: 6 }}>
         {RANGES.map(([k, label]) => <Pill key={k} label={label} active={range === k} onPress={() => pickRange(k)} />)}
       </ScrollView>
 

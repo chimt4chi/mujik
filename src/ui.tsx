@@ -1,11 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  Animated, Easing, FlatList, Image, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions,
+  Animated, Easing, FlatList, Image, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
-import { UserError, Credit, artistCredits, resolveArtistId, ArtistPage, Group, Playlist, SearchAll, Track, albumTracks, artistPage, artistPhoto, releaseTracks, findArtistId, playlistTracks } from './api';
+import { UserError, Credit, artistCredits, resolveArtistId, ArtistPage, Group, Playlist, SearchAll, Track, albumTracks, artistPage, artistPhoto, releaseTracks, findArtistId, playlistTracks, getLyrics, Lyrics, artistInfo, ArtistInfo, tasteSongs } from './api';
 import { useStore } from './store';
+import { addToPlaylist, createPlaylist, deletePlaylist, getPlaylists, removeFromPlaylist, usePlaylists } from './playlists';
 
 /* ---------- Theme ---------- */
 export const C = {
@@ -145,8 +146,8 @@ export function QuickPick({ t, onPress }: { t: Track; onPress: () => void }) {
   );
 }
 
-export function Card({ title, sub, art, round, onPress, active, size = 160 }: {
-  title: string; sub: string; art?: string; round?: boolean; onPress: () => void; active?: boolean; size?: number;
+export function Card({ title, sub, art, round, onPress, active, size = 160, track }: {
+  title: string; sub: string; art?: string; round?: boolean; onPress: () => void; active?: boolean; size?: number; track?: Track;
 }) {
   const { playing } = useStore();
   return (
@@ -159,6 +160,9 @@ export function Card({ title, sub, art, round, onPress, active, size = 160 }: {
               <View style={s.cardPlay}>
                 <GreenPlay size={44} onPress={onPress} icon={active && playing ? 'pause' : 'play'} />
               </View>
+            )}
+            {!!track && (
+              <View style={{ position: 'absolute', top: 6, right: 6, borderRadius: 20, backgroundColor: 'rgba(0,0,0,0.6)', opacity: hovered || Platform.OS !== 'web' ? 1 : 0 }}><MoreButton t={track} /></View>
             )}
           </View>
           <Text numberOfLines={1} style={[s.cardTitle, active && { color: C.green }]}>{title}</Text>
@@ -182,6 +186,84 @@ export function Shelf({ title, children }: { title: string; children: React.Reac
 /** Lets any row inside a Browser open an artist page. */
 const ArtistNav = React.createContext<{ artist: (name: string, id?: string, full?: string) => void; album: (t: Track) => void }>({ artist: () => {}, album: () => {} });
 
+/* ---------- Song menu (the three dots) ---------- */
+/** Set by a page that shows one of the listener's own playlists, so rows can offer "Remove from this playlist". */
+const PlaylistCtx = React.createContext<string | null>(null);
+/** True on search results: playing a song there starts a radio (the song, then songs like it) instead of queueing the other results. */
+const RadioCtx = React.createContext(false);
+
+/** Name box that creates a playlist (optionally starting with a song). */
+export function NewPlaylistBox({ first, onCreated, autoFocus }: { first?: Track; onCreated?: (id: string) => void; autoFocus?: boolean }) {
+  const [name, setName] = useState('');
+  const go = () => { const id = createPlaylist(name, first); setName(''); onCreated?.(id); };
+  return (
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginHorizontal: 16, marginVertical: 10 }}>
+      <TextInput value={name} onChangeText={setName} onSubmitEditing={go} autoFocus={autoFocus} placeholder="New playlist name" placeholderTextColor={C.faint}
+        style={{ flex: 1, color: C.text, fontSize: 14, backgroundColor: '#2a2a2a', borderRadius: 6, paddingHorizontal: 12, paddingVertical: 9, outlineStyle: 'none' } as object} />
+      <Pressable onPress={go} style={{ backgroundColor: C.green, borderRadius: 20, paddingHorizontal: 16, paddingVertical: 9 }}>
+        <Text style={{ color: '#000', fontWeight: '800', fontSize: 13 }}>Create</Text>
+      </Pressable>
+    </View>
+  );
+}
+
+function MenuItem({ icon, label, onPress, color = C.text }: { icon: IconName; label: string; onPress: () => void; color?: string }) {
+  return (
+    <Pressable onPress={onPress} style={({ hovered }: any) => [{ flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 16, paddingVertical: 12 }, hovered && { backgroundColor: 'rgba(255,255,255,0.08)' }]}>
+      <Ionicons name={icon} size={20} color={color === C.text ? C.dim : color} />
+      <Text numberOfLines={1} style={{ color, fontSize: 15, fontWeight: '600', flex: 1 }}>{label}</Text>
+    </Pressable>
+  );
+}
+
+/** "⋯" button: add to queue, play next, add to one of your playlists (or a new one), like. */
+export function MoreButton({ t, size = 20, onRemove }: { t: Track; size?: number; onRemove?: () => void }) {
+  const { enqueue, playNext, toggleFav, isFav, notify } = useStore();
+  const inList = React.useContext(PlaylistCtx);
+  const lists = usePlaylists();
+  const [open, setOpen] = useState(false);
+  const [view, setView] = useState<'main' | 'playlists'>('main');
+  const close = () => { setOpen(false); setView('main'); };
+  const done = (msg: string) => { close(); notify(msg); };
+  return (
+    <>
+      <IconBtn name="ellipsis-horizontal" size={size} onPress={() => setOpen(true)} />
+      <Modal visible={open} transparent animationType="fade" onRequestClose={close}>
+        <Pressable onPress={close} style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.55)', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
+          <Pressable onPress={() => {}} style={{ width: '100%', maxWidth: 340, maxHeight: '80%', backgroundColor: '#282828', borderRadius: 10, overflow: 'hidden' }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, borderBottomWidth: 1, borderBottomColor: 'rgba(255,255,255,0.08)' }}>
+              {view === 'playlists' && <IconBtn name="chevron-back" size={22} color={C.text} onPress={() => setView('main')} style={{ width: 28, height: 28 }} />}
+              <Art uri={t.art} seed={t.title} size={44} />
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text numberOfLines={1} style={s.title}>{t.title}</Text>
+                <Text numberOfLines={1} style={s.sub}>{view === 'playlists' ? 'Add to playlist' : t.artist}</Text>
+              </View>
+            </View>
+            {view === 'main' ? (
+              <View style={{ paddingVertical: 6 }}>
+                <MenuItem icon="list" label="Add to queue" onPress={() => { enqueue(t); close(); }} />
+                <MenuItem icon="play-skip-forward" label="Play next" onPress={() => { playNext(t); close(); }} />
+                <MenuItem icon="add-circle-outline" label="Add to playlist" onPress={() => setView('playlists')} />
+                <MenuItem icon={isFav(t) ? 'heart' : 'heart-outline'} label={isFav(t) ? 'Remove from Liked Songs' : 'Add to Liked Songs'} onPress={() => { toggleFav(t); close(); }} color={isFav(t) ? C.green : C.text} />
+                {!!onRemove && <MenuItem icon="close-circle-outline" label="Remove from queue" onPress={() => { onRemove(); close(); }} />}
+                {!!inList && <MenuItem icon="trash-outline" label="Remove from this playlist" onPress={() => { removeFromPlaylist(inList, t.id); close(); }} />}
+              </View>
+            ) : (
+              <ScrollView style={{ maxHeight: 360 }}>
+                <NewPlaylistBox first={t} onCreated={() => done('Added to your new playlist')} />
+                {lists.map((p) => {
+                  const has = p.tracks.some((x) => x.id === t.id);
+                  return <MenuItem key={p.id} icon={has ? 'checkmark-circle' : 'musical-notes-outline'} label={`${p.name}  ·  ${p.tracks.length}`}
+                    color={has ? C.green : C.text} onPress={() => { if (!has) addToPlaylist(p.id, t); done(has ? `Already in “${p.name}”` : `Added to “${p.name}”`); }} />;
+                })}
+              </ScrollView>
+            )}
+          </Pressable>
+        </Pressable>
+      </Modal>
+    </>
+  );
+}
 function AlbumLink({ t }: { t: Track }) {
   const open = React.useContext(ArtistNav).album;
   const can = !!t.album && !!(t.rgId || t.releaseId);
@@ -216,11 +298,12 @@ function ArtistLink({ t, style }: { t: Track; style: any }) {
 }
 
 function TrackRow({ t, i, tracks, wide }: { t: Track; i: number; tracks: Track[]; wide: boolean }) {
-  const { current, playing, playList, enqueue, toggleFav, isFav } = useStore();
+  const { current, playing, playList, playRadio, toggleFav, isFav } = useStore();
+  const radio = React.useContext(RadioCtx);
   const active = current?.id === t.id;
   const fav = isFav(t);
   return (
-    <Pressable onPress={() => playList(tracks, i)} style={({ hovered }: any) => [s.trackRow, hovered && { backgroundColor: 'rgba(255,255,255,0.1)' }]}>
+    <Pressable onPress={() => (radio ? playRadio(t) : playList(tracks, i))} style={({ hovered }: any) => [s.trackRow, hovered && { backgroundColor: 'rgba(255,255,255,0.1)' }]}>
       {({ hovered }: any) => (
         <>
           {wide && (
@@ -241,9 +324,10 @@ function TrackRow({ t, i, tracks, wide }: { t: Track; i: number; tracks: Track[]
             <ArtistLink t={t} style={s.sub} />
           </View>
           {wide && <AlbumLink t={t} />}
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 2, ...(wide ? { width: 134 } : null) }}>
             {(hovered || fav || !wide) && <IconBtn name={fav ? 'heart' : 'heart-outline'} size={20} color={fav ? C.green : C.dim} onPress={() => toggleFav(t)} />}
-            {wide && hovered && <IconBtn name="add" size={22} onPress={() => enqueue(t)} />}
+            {/* always mounted, only faded: unmounting would close the menu, since opening it moves the pointer off the row */}
+            <View style={{ opacity: hovered || !wide ? 1 : 0 }}><MoreButton t={t} /></View>
             {wide && <Text style={[s.sub, { width: 46, textAlign: 'right', marginTop: 0 }]}>{t.ms ? fmt(t.ms / 1000) : ''}</Text>}
           </View>
         </>
@@ -254,7 +338,7 @@ function TrackRow({ t, i, tracks, wide }: { t: Track; i: number; tracks: Track[]
 
 /* ---------- Pages / drill-down browsing ---------- */
 export type Items = { tracks: Track[] } | { groups: Group[] } | { playlists: Playlist[] } | { all: SearchAll } | { artist: ArtistPage };
-export type Page = { title: string; load: () => Promise<Items>; label?: string };
+export type Page = { title: string; /** search results: songs start a radio */ radio?: boolean; load: () => Promise<Items>; label?: string; /** id of one of the listener's own playlists this page shows */ playlistId?: string; /** reload whenever the listener's playlists change */ live?: boolean; header?: React.ReactNode };
 
 export function Browser({ root, empty, header }: { root: Page | null; empty?: React.ReactNode; header?: React.ReactNode }) {
   // Pages drilled into on top of `root`. Tying them to the root they came from
@@ -277,12 +361,12 @@ export function Browser({ root, empty, header }: { root: Page | null; empty?: Re
   }, [page]);
 
   // Results belong to the page that asked for them; until they arrive, it's loading.
-  const ready = !!page && res.page === page;
+  const ready = !!page && (res.page === page);
   const items = ready ? res.items : null;
   const err = ready ? res.err : '';
   const loading = !!page && !ready;
 
-  const push = (title: string, load: () => Promise<Items>, label?: string) => setOver({ root, pages: [...pushed, { title, load, label }] });
+  const push = (title: string, load: () => Promise<Items>, label?: string, extra?: Partial<Page>) => setOver({ root, pages: [...pushed, { title, load, label, ...extra }] });
   const drilled = pushed.length > 0 || !!page?.label;
 
   let list: any[] = [];
@@ -337,19 +421,22 @@ export function Browser({ root, empty, header }: { root: Page | null; empty?: Re
   } else if (items && 'playlists' in items) {
     list = items.playlists;
     render = (p: Playlist) => (
-      <Pressable onPress={() => push(p.title, async () => ({ tracks: await playlistTracks(p.id) }), 'Playlist')}
+      <Pressable onPress={() => push(p.title, async () => ({ tracks: await playlistTracks(p.id) }), 'Playlist', p.id.startsWith('local:') ? { playlistId: p.id.slice(6), live: true } : undefined)}
         style={({ hovered }: any) => [s.trackRow, { paddingVertical: 8 }, hovered && { backgroundColor: 'rgba(255,255,255,0.1)' }]}>
         <Art seed={p.title} size={56} />
         <View style={{ flex: 1, minWidth: 0 }}>
           <Text numberOfLines={1} style={s.title}>{p.title}</Text>
           <Text numberOfLines={1} style={s.sub}>Playlist{p.note ? ' · ' + p.note : ''}</Text>
         </View>
+        {p.id.startsWith('local:') && <IconBtn name="trash-outline" size={20} onPress={() => deletePlaylist(p.id.slice(6))} />}
       </Pressable>
     );
   }
 
   return (
     <ArtistNav.Provider value={{ artist: openArtist, album: openAlbum }}>
+    <PlaylistCtx.Provider value={page?.playlistId ?? null}>
+    <RadioCtx.Provider value={!!page?.radio}>
     <View style={{ flex: 1 }}>
       {pushed.length > 0 && (
         <View style={s.crumb}>
@@ -363,9 +450,11 @@ export function Browser({ root, empty, header }: { root: Page | null; empty?: Re
       {!loading && !err && !page && empty}
       {!loading && !err && items && !isAll && list.length === 0 && <EmptyState icon="albums-outline" title="Nothing here yet" />}
       <FlatList data={list} keyExtractor={(x, i) => x.id + ':' + i} renderItem={({ item, index }) => render(item, index)}
-        ListHeaderComponent={<>{header}{hero}</>}
+        ListHeaderComponent={<>{header}{page?.header}{hero}</>}
         contentContainerStyle={{ paddingBottom: 24 }} showsVerticalScrollIndicator={false} />
     </View>
+    </RadioCtx.Provider>
+    </PlaylistCtx.Provider>
     </ArtistNav.Provider>
   );
 }
@@ -399,6 +488,13 @@ function ArtistView({ a, open }: { a: ArtistPage; open: (g: Group) => void }) {
   const { playList } = useStore();
   const wide = useWide();
   const photo = useArtistPhoto(a.id);
+  const [info, setInfo] = useState<ArtistInfo>({});
+  useEffect(() => {
+    let live = true;
+    setInfo({});
+    artistInfo(a.id, a.name).then((x) => live && setInfo(x));
+    return () => { live = false; };
+  }, [a.id, a.name]);
   return (
     <View>
       <LinearGradient colors={[tint(a.name), 'rgba(18,18,18,0)']} style={[s.hero, !wide && { flexDirection: 'column', alignItems: 'flex-start' }]}>
@@ -406,6 +502,7 @@ function ArtistView({ a, open }: { a: ArtistPage; open: (g: Group) => void }) {
         <View style={{ flex: 1, justifyContent: 'flex-end', gap: 6 }}>
           <Text style={{ color: C.text, fontSize: 12, fontWeight: '700' }}>ARTIST</Text>
           <Text numberOfLines={2} style={{ color: C.text, fontSize: wide ? 56 : 34, fontWeight: '900', letterSpacing: -1.5 }}>{a.name}</Text>
+          {!!info.subscribers && <Text style={{ color: C.text, fontSize: 15, fontWeight: '600', marginTop: 4 }}>{info.subscribers} subscribers</Text>}
         </View>
       </LinearGradient>
       {!!a.songs.length && (
@@ -420,13 +517,19 @@ function ArtistView({ a, open }: { a: ArtistPage; open: (g: Group) => void }) {
           {a.albums.map((g) => <Card key={g.id} title={g.title} sub={g.sub} art={g.art} onPress={() => open(g)} />)}
         </Shelf>
       )}
+      {!!info.about && (
+        <View style={{ paddingHorizontal: 20, marginTop: 8 }}>
+          <SectionTitle>About</SectionTitle>
+          <Text style={{ color: C.dim, fontSize: 15, lineHeight: 22, maxWidth: 720 }}>{info.about}</Text>
+        </View>
+      )}
       {!a.songs.length && !a.albums.length && <EmptyState icon="albums-outline" title="Nothing here yet" />}
     </View>
   );
 }
 
 function AllResults({ r, open }: { r: SearchAll; open: (g: Group) => void }) {
-  const { playList } = useStore();
+  const { playRadio } = useStore();
   const wide = useWide();
   const topT = r.top.track, topA = r.top.artist;
   const topPhoto = useArtistPhoto(topA?.id, topA?.title); // hooks must run before any early return
@@ -437,7 +540,7 @@ function AllResults({ r, open }: { r: SearchAll; open: (g: Group) => void }) {
         <View style={{ flexDirection: wide ? 'row' : 'column' }}>
           <View style={{ flex: wide ? 2 : undefined }}>
             <SectionTitle>Top result</SectionTitle>
-            <Pressable onPress={() => topA ? open(topA) : topT && playList(r.songs, 0)}
+            <Pressable onPress={() => topA ? open(topA) : topT && playRadio(topT)}
               style={({ hovered }: any) => [{ marginHorizontal: wide ? 20 : 16, padding: wide ? 20 : 14, borderRadius: 8, backgroundColor: C.card, gap: wide ? 12 : 14 }, !wide && { flexDirection: 'row', alignItems: 'center' }, hovered && { backgroundColor: C.cardHover }]}>
               <Art uri={topA ? topPhoto : topT?.art} seed={topA?.title || topT?.title || ''} size={wide ? 92 : 72} round={!!topA} />
               <View style={{ flex: wide ? undefined : 1, minWidth: 0, gap: 8 }}>
@@ -531,9 +634,214 @@ function Transport({ big }: { big?: boolean }) {
   );
 }
 
+/* ---------- Lyrics ---------- */
+const lyricOffsets = new Map<string, number>(); // manual sync nudge per song (seconds), kept for the session
+/** The lyrics themselves. Desktop shows this in place of the page content (the real player bar stays below); mobile wraps it in a modal. */
+export function LyricsView({ onClose, withControls, fullscreen, onToggleFull }: { onClose: () => void; withControls?: boolean; fullscreen?: boolean; onToggleFull?: () => void }) {
+  const { current, position, duration, seek } = useStore();
+  const [data, setData] = useState<Lyrics | null | undefined>(undefined); // undefined = loading
+  const scroll = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const ys = useRef<number[]>([]);
+  const id = current?.id;
+  useEffect(() => {
+    if (!current) return;
+    let live = true;
+    setData(undefined); ys.current = [];
+    getLyrics(current, duration).then((l) => live && setData(l)).catch(() => live && setData(null));
+    return () => { live = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id, Math.round(duration)]); // re-pick the version once the real length of the audio is known
+  const lines = data?.synced || [];
+  const offset = lyricOffsets.get(id || '') || 0;
+  const [, bump] = useState(0);
+  const nudge = (d: number) => { lyricOffsets.set(id || '', Math.round(((lyricOffsets.get(id || '') || 0) + d) * 10) / 10); bump((n) => n + 1); };
+  let active = -1;
+  for (let i = 0; i < lines.length && lines[i].t <= position + offset + 0.2; i++) active = i;
+  useEffect(() => {
+    if (active >= 0 && ys.current[active] !== undefined) scroll.current?.scrollTo({ y: Math.max(0, ys.current[active] - 140), animated: true });
+  }, [active]);
+  if (!current) return null;
+  return (
+    <LinearGradient colors={[tint(current.title), '#121212']} locations={[0, 1]} style={{ flex: 1 }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', padding: 16, gap: 12 }}>
+        <Art uri={current.art} seed={current.title} size={48} />
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Text numberOfLines={1} style={s.title}>{current.title}</Text>
+          <Text numberOfLines={1} style={s.sub}>{current.artist}</Text>
+        </View>
+        {lines.length > 0 && (
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2 }}>
+            <IconBtn name="remove" size={20} color={C.text} onPress={() => nudge(-0.5)} />
+            <Text style={{ color: C.dim, fontSize: 12, minWidth: 46, textAlign: 'center' }}>{offset ? `${offset}s` : 'Sync'}</Text>
+            <IconBtn name="add" size={20} color={C.text} onPress={() => nudge(0.5)} />
+          </View>
+        )}
+        {onToggleFull && <IconBtn name={fullscreen ? 'contract-outline' : 'expand-outline'} size={24} color={C.text} onPress={onToggleFull} />}
+        <IconBtn name="close" size={28} color={C.text} onPress={onClose} />
+      </View>
+      <View style={{ flex: 1, minHeight: 0 }}>
+        {data === undefined ? <EmptyState icon="reader-outline" title="Loading lyrics…" />
+          : !data ? <EmptyState icon="reader-outline" title="No lyrics found" text="We couldn’t find lyrics for this song." />
+          : (
+            <ScrollView ref={scroll} contentContainerStyle={{ padding: 28, paddingBottom: 140, maxWidth: 760, width: '100%', alignSelf: 'center' }} showsVerticalScrollIndicator={false}>
+              {lines.length > 0 ? lines.map((l, i) => (
+                <Pressable key={i} onPress={() => seek(Math.max(0, l.t - offset))} onLayout={(e) => { ys.current[i] = e.nativeEvent.layout.y; }}>
+                  <Text style={{ fontSize: 28, fontWeight: '800', lineHeight: 40, marginVertical: 6, color: i === active ? C.text : i < active ? 'rgba(255,255,255,0.45)' : 'rgba(255,255,255,0.3)' }}>
+                    {l.text || '♪'}
+                  </Text>
+                </Pressable>
+              )) : (
+                <>
+                  <Text style={{ color: C.dim, fontSize: 13, marginBottom: 12 }}>These lyrics aren’t time-synced for this version of the song.</Text>
+                  <Text style={{ color: C.text, fontSize: 22, fontWeight: '700', lineHeight: 36 }}>{data.plain}</Text>
+                </>
+              )}
+            </ScrollView>
+          )}
+      </View>
+      {withControls && (
+        <View style={{ backgroundColor: 'rgba(0,0,0,0.4)', paddingHorizontal: 20, paddingVertical: 12, alignItems: 'center', gap: 8 }}>
+          <Transport />
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, width: '100%', maxWidth: 640 }}>
+            <Text style={s.time}>{fmt(position)}</Text>
+            <Slider value={duration > 0 ? position / duration : 0} onChange={(v) => duration > 0 && seek(v * duration)} />
+            <Text style={s.time}>{fmt(duration)}</Text>
+          </View>
+        </View>
+      )}
+    </LinearGradient>
+  );
+}
+
+function LyricsModal({ visible, onClose }: { visible: boolean; onClose: () => void }) {
+  return (
+    <Modal visible={visible} animationType="fade" onRequestClose={onClose}>
+      {visible && <LyricsView onClose={onClose} withControls />}
+    </Modal>
+  );
+}
+/* ---------- Side queue (desktop) ---------- */
+function QueueRow({ t, onPress, active, playing, right, onRemove }: { t: Track; onPress: () => void; active: boolean; playing: boolean; right?: React.ReactNode; onRemove?: () => void }) {
+  return (
+    <Pressable onPress={onPress} style={({ hovered }: any) => [s.trackRow, { paddingHorizontal: 8 }, hovered && { backgroundColor: 'rgba(255,255,255,0.1)' }]}>
+      {({ hovered }: any) => (
+        <>
+          <View>
+            <Art uri={t.art} seed={t.title} size={44} />
+            {active && playing && <View style={s.eqOverlay}><Equalizer active /></View>}
+          </View>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Text numberOfLines={1} style={[s.title, active && { color: C.green }]}>{t.title}</Text>
+            <Text numberOfLines={1} style={s.sub}>{t.artist}</Text>
+          </View>
+          {right ?? <View style={{ opacity: hovered ? 1 : 0 }}><MoreButton t={t} onRemove={onRemove} /></View>}
+        </>
+      )}
+    </Pressable>
+  );
+}
+/** Search box at the top of the queue: find any song and add it after the ones already queued (before the automatic suggestions). */
+function QueueSearch({ onSearching }: { onSearching: (b: boolean) => void }) {
+  const { enqueue, queue } = useStore();
+  const [text, setText] = useState('');
+  const [res, setRes] = useState<Track[] | null>(null);
+  const [err, setErr] = useState('');
+  const [added, setAdded] = useState<Set<string>>(new Set());
+  const seq = useRef(0);
+  useEffect(() => {
+    const q = text.trim();
+    if (!q) { setRes(null); setErr(''); return; }
+    const n = ++seq.current;
+    const timer = setTimeout(() => {
+      tasteSongs(q, 12).then((r) => { if (n === seq.current) { setRes(r); setErr(''); } })
+        .catch(() => { if (n === seq.current) { setRes([]); setErr('Couldn’t search right now.'); } });
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [text]);
+  useEffect(() => { onSearching(res !== null); return () => onSearching(false); }, [res]);
+  const inQueue = (t: Track) => added.has(t.id) || queue.some((x) => x.id === t.id);
+  return (
+    <>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginHorizontal: 16, marginBottom: 8, paddingHorizontal: 12, height: 38, borderRadius: 19, backgroundColor: '#2a2a2a' }}>
+        <Ionicons name="search" size={16} color={C.dim} />
+        <TextInput value={text} onChangeText={setText} placeholder="Search songs to add" placeholderTextColor={C.faint} autoCapitalize="none"
+          style={{ flex: 1, color: C.text, fontSize: 14, outlineStyle: 'none' } as object} />
+        {!!text && <IconBtn name="close" size={16} onPress={() => setText('')} style={{ width: 24, height: 24 }} />}
+      </View>
+      {res !== null && (
+        <ScrollView showsVerticalScrollIndicator={false} style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: 8, paddingBottom: 16 }}>
+          {res.length === 0 && <Text style={[s.sub, { padding: 12 }]}>{err || 'No songs found.'}</Text>}
+          {res.map((t) => (
+            <QueueRow key={t.id} t={t} active={false} playing={false}
+              onPress={() => { if (!inQueue(t)) { enqueue(t); setAdded((a) => new Set(a).add(t.id)); } }}
+              right={<Ionicons name={inQueue(t) ? 'checkmark' : 'add'} size={22} color={inQueue(t) ? C.green : C.dim} />} />
+          ))}
+        </ScrollView>
+      )}
+    </>
+  );
+}
+
+/** Wraps a queue row so it can be dragged to a new place (web). `qi` is the row's index in the queue. */
+function DragRow({ qi, drag, over, setDrag, setOver, children }: { qi: number; drag: number | null; over: number | null; setDrag: (n: number | null) => void; setOver: (n: number | null) => void; children: React.ReactNode }) {
+  const { moveQueue } = useStore();
+  if (Platform.OS !== 'web') return <>{children}</>;
+  const end = () => { setDrag(null); setOver(null); };
+  return React.createElement('div', {
+    draggable: true,
+    onDragStart: (e: any) => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', String(qi)); setDrag(qi); },
+    onDragOver: (e: any) => { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; if (over !== qi) setOver(qi); },
+    onDrop: (e: any) => { e.preventDefault(); if (drag !== null) moveQueue(drag, qi); end(); },
+    onDragEnd: end,
+    style: { cursor: 'grab', opacity: drag === qi ? 0.35 : 1, boxShadow: drag !== null && over === qi && drag !== qi ? 'inset 0 2px 0 #1ed760' : 'none' },
+  }, children);
+}
+export function QueuePanel() {
+  const { queue, index, current, playing, playList, setQueueOpen, removeFromQueue } = useStore();
+  const [drag, setDrag] = useState<number | null>(null);
+  const [over, setOver] = useState<number | null>(null);
+  const dnd = { drag, over, setDrag, setOver };
+  const [adding, setAdding] = useState(false);
+  const [searching, setSearching] = useState(false); // search results are showing instead of the queue
+  const upcoming = queue.slice(index + 1);
+  const picked = upcoming.map((t, i) => ({ t, i })).filter((x) => !x.t.auto);
+  const auto = upcoming.map((t, i) => ({ t, i })).filter((x) => x.t.auto);
+  return (
+    <View style={{ width: 340, backgroundColor: C.panel, borderRadius: 8, overflow: 'hidden' }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', padding: 16, paddingBottom: 8 }}>
+        <Text style={{ color: C.text, fontSize: 18, fontWeight: '800' }}>Queue</Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+          <IconBtn name={adding ? 'checkmark' : 'add'} size={22} color={adding ? C.green : C.dim} onPress={() => setAdding((v) => !v)} />
+          <IconBtn name="close" size={22} onPress={() => setQueueOpen(false)} />
+        </View>
+      </View>
+      {adding && <QueueSearch onSearching={setSearching} />}
+      {!(adding && searching) && <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 8, paddingBottom: 16 }}>
+        {current ? (
+          <>
+            <Text style={[s.sub, { padding: 8, fontWeight: '700' }]}>Now playing</Text>
+            <QueueRow t={current} active playing={playing} onPress={() => {}} />
+            {picked.length > 0 && <Text style={[s.sub, { padding: 8, paddingTop: 16, fontWeight: '700' }]}>Next in queue</Text>}
+            {picked.map(({ t, i }) => <DragRow key={t.id + i} qi={index + 1 + i} {...dnd}><QueueRow t={t} active={false} playing={false} onPress={() => playList(queue, index + 1 + i)} onRemove={() => removeFromQueue(index + 1 + i)} /></DragRow>)}
+            {picked.length === 0 && auto.length === 0 && <Text style={[s.sub, { padding: 8 }]}>Finding songs you might like…</Text>}
+            {auto.length > 0 && (
+              <>
+                <Text style={[s.sub, { padding: 8, paddingTop: 16, fontWeight: '700' }]}>Suggested for you</Text>
+                {auto.map(({ t, i }) => <DragRow key={t.id + i} qi={index + 1 + i} {...dnd}><QueueRow t={t} active={false} playing={false} onPress={() => playList(queue, index + 1 + i)} onRemove={() => removeFromQueue(index + 1 + i)} /></DragRow>)}
+              </>
+            )}
+            {Platform.OS === 'web' && drag !== null && upcoming.length > 0 && (
+              <DragRow qi={queue.length} {...dnd}><View style={{ height: 40 }} /></DragRow>
+            )}
+          </>
+        ) : <EmptyState icon="list" title="Your queue is empty" text="Play a song to start a queue." />}
+      </ScrollView>}
+    </View>
+  );
+}
 /* ---------- Desktop bottom bar ---------- */
 export function PlayBar() {
-  const { current, position, duration, seek, volume, setVolume, toggleFav, isFav, message, preview, requestOpen } = useStore();
+  const { current, position, duration, seek, volume, setVolume, toggleFav, isFav, message, preview, requestOpen, lyricsOpen, setLyricsOpen, queueOpen, setQueueOpen } = useStore();
   return (
     <View style={s.bar}>
       <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 12, minWidth: 0 }}>
@@ -557,7 +865,8 @@ export function PlayBar() {
       <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 8 }}>
         {!!message && <Text numberOfLines={1} style={[s.sub, { marginTop: 0, flexShrink: 1 }]}>{message}</Text>}
         {current && preview && <Text style={s.tag}>PREVIEW</Text>}
-        <IconBtn name="list" onPress={() => requestOpen('queue')} />
+        <IconBtn name="reader-outline" color={lyricsOpen ? C.green : C.dim} onPress={() => current && setLyricsOpen(!lyricsOpen)} />
+        <IconBtn name="list" color={queueOpen ? C.green : C.dim} onPress={() => setQueueOpen(!queueOpen)} />
         <IconBtn name={volume === 0 ? 'volume-mute' : volume < 0.5 ? 'volume-low' : 'volume-high'} onPress={() => setVolume(volume === 0 ? 1 : 0)} />
         <View style={{ width: 100 }}><Slider value={volume} onChange={setVolume} /></View>
       </View>
@@ -604,6 +913,7 @@ function NowPlaying({ visible, onClose }: { visible: boolean; onClose: () => voi
   const { current, position, duration, seek, preview, toggleFav, isFav, requestOpen } = useStore();
   const { width } = useWindowDimensions();
   const art = Math.min(width - 48, 380);
+  const [lyrics, setLyrics] = useState(false);
   if (!current) return null;
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
@@ -612,8 +922,9 @@ function NowPlaying({ visible, onClose }: { visible: boolean; onClose: () => voi
           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
             <IconBtn name="chevron-down" size={28} color={C.text} onPress={onClose} />
             <Text style={{ color: C.text, fontWeight: '700', fontSize: 13 }}>Now playing</Text>
-            <View style={{ width: 40 }} />
+            <IconBtn name="reader-outline" size={24} color={C.text} onPress={() => setLyrics(true)} />
           </View>
+          <LyricsModal visible={lyrics} onClose={() => setLyrics(false)} />
           <View style={{ alignItems: 'center', marginTop: 28 }}>
             <View style={s.artShadow}><Art uri={current.art} seed={current.title} size={art} radius={8} /></View>
           </View>
