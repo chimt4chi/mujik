@@ -1,5 +1,5 @@
 # Builds the installable Android app (.apk) on a GitHub runner; no Expo account involved.
-# Run it from the Actions tab, or push a version tag (git tag v1.0.0 && git push --tags) to also attach the APK to a GitHub release.
+# Run it from the Actions tab, or push a version tag (git tag v1.0.0 && git push --tags). Either way the APK is published in the repository's Releases section.
 # You only need a new build for the first install or after a native change; everything else ships through the OTA update workflow.
 # Signing: with the MUJIK_KEYSTORE_BASE64 / MUJIK_KEYSTORE_PASSWORD / MUJIK_KEY_ALIAS / MUJIK_KEY_PASSWORD repository secrets the APK is
 # signed with your real release key (needed to update an installed app and for the Play Store); without them it falls back to the
@@ -79,14 +79,20 @@ jobs:
           NAME="mujik-${VERSION}-${GITHUB_SHA::7}.apk"
           cp android/app/build/outputs/apk/release/app-release.apk "$NAME"
           echo "name=$NAME" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "sha=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
 
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ steps.apk.outputs.name }}
           path: ${{ steps.apk.outputs.name }}
 
-      - name: Attach to the release
-        if: startsWith(github.ref, 'refs/tags/')
+      # Every build is published in the repository's Releases section. A pushed tag (v1.0.0) uses that tag; a manual run creates v<version>-<commit>.
+      - name: Publish to Releases
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('v{0}-{1}', steps.apk.outputs.version, steps.apk.outputs.sha) }}
+          target_commitish: ${{ github.sha }}
+          name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('Mujik {0} ({1})', steps.apk.outputs.version, steps.apk.outputs.sha) }}
           files: ${{ steps.apk.outputs.name }}
+          generate_release_notes: true
