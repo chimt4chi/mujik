@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Pressable, SafeAreaView, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Modal, Pressable, SafeAreaView, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
+import { Login } from './src/Login';
+import { signOut, useAuth, userLabel } from './src/auth';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
@@ -189,6 +191,7 @@ function SearchTab() {
 
 /* ---------- Library ---------- */
 function LibraryTab({ lib, setLib }: { lib: Lib; setLib: (l: Lib) => void }) {
+  const wide = useWide();
   const { favs, queue } = useStore();
   const root = useMemo<Page | null>(() => {
     if (lib === 'stats') return null;
@@ -200,7 +203,7 @@ function LibraryTab({ lib, setLib }: { lib: Lib; setLib: (l: Lib) => void }) {
   return (
     <View style={{ flex: 1 }}>
       <Text style={st.pageTitle}>Your Library</Text>
-      <Pills items={LIBS} value={lib} onChange={setLib} />
+      <Pills items={wide ? LIBS : [...LIBS, ['queue', 'Queue'] as const]} value={lib} onChange={setLib} />
       {lib === 'stats' ? <StatsScreen /> : (
         <Browser root={root} empty={<EmptyState icon="library-outline" title="Nothing here yet" text="Songs you like or queue will show up here." />} />
       )}
@@ -280,13 +283,32 @@ function Sidebar({ nav, go, collapsed, onToggle }: { nav: Nav; go: (n: Partial<N
 }
 
 function TopBar({ wide }: { wide: boolean }) {
+  const { auth } = useAuth();
+  const [open, setOpen] = useState(false);
+  const who = userLabel(auth?.user);
   return (
     <View style={st.topBar}>
       {!wide ? <Logo /> : <View />}
+      <Pressable onPress={() => setOpen(true)} accessibilityLabel="Account" style={st.avatar}>
+        <Text style={{ color: '#000', fontWeight: '800' }}>{(who[0] || 'M').toUpperCase()}</Text>
+      </Pressable>
+      <Modal visible={open} transparent animationType="fade" onRequestClose={() => setOpen(false)}>
+        <Pressable onPress={() => setOpen(false)} style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.4)', alignItems: 'flex-end', padding: 12 }}>
+          <Pressable onPress={() => {}} style={{ width: 280, backgroundColor: '#282828', borderRadius: 8, overflow: 'hidden' }}>
+            <View style={{ padding: 16, borderBottomWidth: 1, borderBottomColor: 'rgba(255,255,255,0.1)' }}>
+              <Text style={{ color: C.dim, fontSize: 12 }}>Signed in as</Text>
+              <Text numberOfLines={1} style={{ color: C.text, fontSize: 15, fontWeight: '700', marginTop: 2 }}>{who}</Text>
+            </View>
+            <Pressable onPress={() => { setOpen(false); void signOut(); }} style={({ hovered }: any) => [{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 16 }, hovered && { backgroundColor: 'rgba(255,255,255,0.08)' }]}>
+              <Ionicons name="log-out-outline" size={20} color={C.dim} />
+              <Text style={{ color: C.text, fontSize: 15, fontWeight: '600' }}>Sign out</Text>
+            </Pressable>
+          </Pressable>
+        </Pressable>
+      </Modal>
     </View>
   );
 }
-
 function BottomTabs({ nav, go }: { nav: Nav; go: (n: Partial<Nav>) => void }) {
   const tabs: [Tab, string, IconName, IconName][] = [
     ['home', 'Home', 'home-outline', 'home'], ['search', 'Search', 'search-outline', 'search'], ['library', 'Your Library', 'library-outline', 'library'],
@@ -438,8 +460,16 @@ function Shell() {
   );
 }
 
+/** Everything below the sign-in screen is remounted for each listener, so one listener never sees another's data. */
+function AuthGate() {
+  const { auth, ready } = useAuth();
+  if (!ready) return <View style={{ flex: 1, backgroundColor: C.bg }} />;
+  if (!auth) return <Login />;
+  return <StoreProvider key={auth.user.id}><Shell /></StoreProvider>;
+}
+
 export default function App() {
-  return <StoreProvider><Shell /><YouTubeHost /></StoreProvider>;
+  return <><AuthGate /><YouTubeHost /></>;
 }
 
 const st = StyleSheet.create({

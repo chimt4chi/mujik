@@ -1,10 +1,11 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createAudioPlayer, setAudioModeAsync, useAudioPlayerStatus } from 'expo-audio';
 import { Credit, Track, findAudio, suggestSongs } from './api';
 import { yt, YTEvent } from './yt';
 import { track as ping } from './analytics';
 import { extendListen, getHistory, loadHistory, recordListen } from './stats';
+import { loadDoc, saveDoc, flushDocs } from './persist';
+import { loadPlaylists } from './playlists';
 
 
 type Store = {
@@ -100,11 +101,12 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     setAudioModeAsync({ playsInSilentMode: true, shouldPlayInBackground: true }).catch(() => {});
     loadHistory();
-    AsyncStorage.getItem('mujik.favs').then((v) => v && setFavs(JSON.parse(v)));
-    AsyncStorage.getItem(SESSION).then((v) => {
+    void loadPlaylists();
+    loadDoc<Track[]>('favs').then((v) => Array.isArray(v) && setFavs(v));
+    loadDoc<any>('session').then((v) => {
       if (!v || queueRef.current.length) return;
       try {
-        const ss = JSON.parse(v) as { queue: Track[]; index: number; pos: number; volume?: number; shuffle?: boolean; repeat?: 'off' | 'all' | 'one' };
+        const ss = v as { queue: Track[]; index: number; pos: number; volume?: number; shuffle?: boolean; repeat?: 'off' | 'all' | 'one' };
         if (!ss.queue?.length || !ss.queue[ss.index]) return;
         queueRef.current = ss.queue; setQueue(ss.queue);
         indexRef.current = ss.index; setIndex(ss.index);
@@ -117,6 +119,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       } catch {}
     });
   }, []);
+
+  // Signing out unmounts this provider: stop whatever is playing.
+  useEffect(() => () => { try { player.pause(); } catch {} yt.send({ t: 'stop' }); }, []);
 
   const playAt = useCallback(async function run(i: number, startAt = 0): Promise<void> {
     const q = queueRef.current;
@@ -274,15 +279,17 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     if (!q.length || i < 0) return;
     lastSave.current = Date.now();
     const pos = resumeRef.current ? resumeRef.current.pos : posRef.current;
-    AsyncStorage.setItem(SESSION, JSON.stringify({ queue: q.slice(0, 200), index: i, pos, volume: volRef.current, shuffle: shuffleRef.current, repeat: repeatRef.current })).catch(() => {});
+    saveDoc('session', { queue: q.slice(0, 200), index: i, pos, volume: volRef.current, shuffle: shuffleRef.current, repeat: repeatRef.current });
   }, []);
+  /** Page closing: save the spot and send everything that is still waiting. */
+  const saveNow = useCallback(() => { save(); void flushDocs(); }, [save]);
   useEffect(() => { save(); }, [queue, index, shuffle, repeat, volume, save]);
   useEffect(() => { if (playing && Date.now() - lastSave.current > 3000) save(); }, [position, playing, save]);
   useEffect(() => {
     if (typeof window === 'undefined' || !window.addEventListener) return;
-    window.addEventListener('beforeunload', save); window.addEventListener('pagehide', save);
-    return () => { window.removeEventListener('beforeunload', save); window.removeEventListener('pagehide', save); };
-  }, [save]);
+    window.addEventListener('beforeunload', saveNow); window.addEventListener('pagehide', saveNow);
+    return () => { window.removeEventListener('beforeunload', saveNow); window.removeEventListener('pagehide', saveNow); };
+  }, [saveNow]);
 
   const value = useMemo<Store>(() => ({
     queue, index, current: queue[index] ?? null,
@@ -322,7 +329,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     toggleFav: (t) => {
       const liked = favs.some((f) => f.id === t.id);
       const nf = liked ? favs.filter((f) => f.id !== t.id) : [...favs, t];
-      setFavs(nf); AsyncStorage.setItem('mujik.favs', JSON.stringify(nf));
+      setFavs(nf); saveDoc('favs', nf);
       ping(liked ? 'unlike' : 'like', { title: t.title, artist: t.artist });
     },
     shuffle, repeat,

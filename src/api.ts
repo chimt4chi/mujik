@@ -2,6 +2,7 @@ import { Platform } from 'react-native';
 export type YTVideo = { id: string; title: string; channel: string; secs: number };
 
 import { getPlaylist } from './playlists';
+import { API_BASE } from './config';
 
 export type Track = {
   id: string;
@@ -26,9 +27,7 @@ export type Track = {
 };
 
 /** Verome API (YouTube Music search, trending, video lookup). Defaults to a local `deno task start` server; set EXPO_PUBLIC_VEROME_API_URL for a deployed one (a phone or emulator needs your PC's LAN IP, not localhost). */
-// Resolution order: EXPO_PUBLIC_VEROME_API_URL; the site's own origin when the web build is deployed (Vercel serves Verome from /api/*); else the local server.
-const onDeployedWeb = Platform.OS === 'web' && typeof location !== 'undefined' && !/^(localhost|127\.|\[::1\])/.test(location.hostname);
-const VEROME = (process.env.EXPO_PUBLIC_VEROME_API_URL || (onDeployedWeb ? location.origin : 'http://localhost:8000')).replace(/\/+$/, '');
+const VEROME = API_BASE;
 const durSecs = (s?: string) => (s || '').split(':').reduce((a, p) => a * 60 + (Number(p) || 0), 0);
 
 async function verome(path: string, params: Record<string, string | number> = {}, timeoutMs = 9000): Promise<any> {

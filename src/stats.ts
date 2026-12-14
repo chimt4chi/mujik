@@ -1,13 +1,14 @@
 /**
  * Listening history and the numbers derived from it.
  *
- * Everything here stays on the device (AsyncStorage) — it is never sent
- * anywhere, and it is what the "Your stats" screen is built from. A listen is
+ * The history belongs to the signed-in listener: it is kept in the database (with a copy on the device, see persist.ts) and is what
+ * the "Your stats" screen and the queue suggestions are built from. A listen is
  * recorded once the listener has stayed with a track past the halfway point,
  * the same moment the play is saved to their listening history.
  */
 import { useEffect, useState } from 'react';
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import { onUserChange } from './auth';
+import { loadDoc, saveDoc } from './persist';
 import { Track, artistCredits } from './api';
 
 export type Listen = {
@@ -26,7 +27,6 @@ export type Listen = {
   at: number;
 };
 
-const KEY = 'mujik.history';
 /** Plenty for stats, small enough to keep in memory and in one storage value. */
 const MAX = 1000;
 /** Seconds: a second record of the same track this soon is the same listen. */
@@ -38,18 +38,19 @@ let loading: Promise<void> | null = null;
 const subs = new Set<() => void>();
 
 const emit = () => subs.forEach((f) => f());
-const save = () => { AsyncStorage.setItem(KEY, JSON.stringify(history)).catch(() => {}); };
+const save = () => saveDoc('history', history);
 
 export function loadHistory(): Promise<void> {
   if (loaded) return Promise.resolve();
-  loading ??= AsyncStorage.getItem(KEY)
-    .then((v) => {
-      if (v) { try { const p = JSON.parse(v); if (Array.isArray(p)) history = p; } catch {} }
-    })
+  loading ??= loadDoc<Listen[]>('history')
+    .then((v) => { if (Array.isArray(v)) history = v; })
     .catch(() => {})
     .then(() => { loaded = true; emit(); });
   return loading;
 }
+
+// A different listener signed in: forget the previous one's history.
+onUserChange(() => { history = []; loaded = false; loading = null; emit(); });
 
 /** Newest first. */
 export const getHistory = (): Listen[] => history;

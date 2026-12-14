@@ -39,3 +39,9 @@ yarn-error.*
 # generated native folders
 /ios
 /android
+
+# OTA build output (published to the ota branch by CI)
+/ota-out
+
+# Release signing key: never commit
+*.keystore

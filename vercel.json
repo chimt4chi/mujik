@@ -3,6 +3,7 @@
   "installCommand": "npm install",
   "buildCommand": "npm run build:web",
   "outputDirectory": "dist",
+  "git": { "deploymentEnabled": { "ota": false } },
   "functions": {
     "api/[...path].js": { "maxDuration": 30 }
   },

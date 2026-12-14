@@ -18,3 +18,7 @@ desktop.ini
 .vscode/
 .idea/
 .kiro/
+
+# Local development database
+data/
+*.db

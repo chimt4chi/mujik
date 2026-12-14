@@ -1,0 +1,69 @@
+# Mobile app, accounts and updates
+
+Everything runs through GitHub, Vercel and a database. No Expo account or EAS is used.
+
+| Piece | Where | Notes |
+| --- | --- | --- |
+| Web app + API | Vercel | `api/[...path].js` is the Verome API: music data, accounts and the update endpoint. |
+| Database | Turso (SQLite, hosted) | Users, sessions and each listener's playlists, liked songs, history, taste and queue. |
+| Android app (`.apk`) | GitHub Actions | **Build Android app** workflow. |
+| Over-the-air updates | GitHub Actions + the `ota` branch | **OTA update** workflow, served by `/api/ota/manifest`. |
+
+## Accounts
+
+Sign in with an email address or a phone number. Nothing is verified; the account is created the first time. For now every
+account's password is `123456` (change it for the whole app with `MUJIK_DEFAULT_PASSWORD`). Each listener's data is stored
+separately in the database, with a copy kept on the device so the app opens offline.
+
+## One-time setup
+
+1. **Database.** Create a free Turso database and give Vercel its address and token, then redeploy:
+
+   ```bash
+   turso db create mujik
+   turso db show mujik --url        # -> TURSO_DATABASE_URL  (libsql://...)
+   turso db tokens create mujik     # -> TURSO_AUTH_TOKEN
+   ```
+
+   Locally nothing is needed: without `TURSO_DATABASE_URL` the API uses a SQLite file at `verome-api/data/mujik.db`.
+
+2. **One GitHub setting.** Repository > Settings > Secrets and variables > Actions > **Variables** > New repository variable:
+   `VEROME_API_URL` = your deployed site, starting with `https://` and without a trailing slash, e.g. `https://mujik.vercel.app`.
+   The phone app has no "own website" to call, so this is baked into it. It is also where the app looks for updates.
+
+3. **Let workflows write the `ota` branch.** Repository > Settings > Actions > General > Workflow permissions >
+   **Read and write permissions**. (The OTA workflow also asks for this itself; some organisations override it.)
+
+4. **Release signing key (once, before the first public build).** Create the key on your own machine and keep the file somewhere
+   safe: if it is lost or changes, installed apps can no longer be updated by a new build.
+
+   ```bash
+   keytool -genkeypair -v -keystore mujik-release.keystore -alias mujik -keyalg RSA -keysize 2048 -validity 10000
+   base64 -w0 mujik-release.keystore        # on Windows PowerShell: [Convert]::ToBase64String([IO.File]::ReadAllBytes("mujik-release.keystore"))
+   ```
+
+   Add four repository **secrets** (Settings > Secrets and variables > Actions > Secrets): `MUJIK_KEYSTORE_BASE64` (the base64 text),
+   `MUJIK_KEYSTORE_PASSWORD`, `MUJIK_KEY_ALIAS` (`mujik` above) and `MUJIK_KEY_PASSWORD`. Never commit the keystore. Without these
+   secrets the build still works but signs with the debug key and prints a warning.
+
+5. **First install.** Actions tab > **Build Android app** > Run workflow. When it finishes, download the `.apk` from the run's
+   Artifacts (or, for a version tag, from the GitHub release) and install it on the phone. The Android package is
+   `com.chimt4chi.mujik` (see `app.json`).
+
+## Everyday use
+
+- **Ship a change to phones:** merge to `main`. The **OTA update** workflow builds the JavaScript and assets, publishes them to the
+  `ota` branch, and installed apps download the update the next time they start (it takes effect on the launch after that).
+  The update endpoint reads the branch through GitHub's CDN, so it can take a few minutes to show up.
+- **New install, or after a native change** (a new native package, an Expo SDK upgrade): bump `version` in `app.json` and run
+  **Build Android app**. An update is only given to apps with the same `version`, so an older install is never sent code it can't run.
+  Updates for older versions stay on the `ota` branch until you build and publish a new version.
+- **Check an update was published:** open `https://<your site>/api/ota/manifest?platform=android&runtime-version=1.0.0`
+  (use the current `version`). It answers with an update description, or "no update" if nothing is published.
+
+## Things to know
+
+- With the signing secrets set (step 4) the APK carries your release key, so later builds install over earlier ones and it can go to the
+  Play Store. An app first installed from a debug-signed build must be uninstalled before a release-signed one can replace it.
+- Updates are not code-signed. Whoever controls the Vercel project or the `ota` branch controls what the app runs, so keep both private to you.
+- Only Android is wired up (the endpoint answers other platforms with 404).

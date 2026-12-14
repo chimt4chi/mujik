@@ -19,6 +19,8 @@ import { handleDiscoverRoutes } from "./src/routes/discover.ts";
 import { handleStream, handleProxy, handleMusicFind } from "./src/routes/stream.ts";
 import { handleInfoRoutes } from "./src/routes/info.ts";
 import { handleFeedRoutes } from "./src/routes/feed.ts";
+import { handleAccountRoutes } from "./src/routes/account.ts";
+import { handleOtaRoutes } from "./src/routes/ota.ts";
 
 // ─── Service Instances ──────────────────────────────────────
 
@@ -40,6 +42,14 @@ export async function handler(req: Request): Promise<Response> {
   }
 
   try {
+    // Over-the-air app updates
+    const otaResponse = await handleOtaRoutes(req, pathname, searchParams);
+    if (otaResponse) return otaResponse;
+
+    // Accounts (sign-in, per-user data)
+    const accountResponse = await handleAccountRoutes(req, pathname);
+    if (accountResponse) return accountResponse;
+
     // Root - UI
     if (pathname === "/") {
       return new Response(uiHtml, { headers: { "Content-Type": "text/html", ...corsHeaders } });

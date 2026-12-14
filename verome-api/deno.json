@@ -3,8 +3,8 @@
   "version": "2.0.0",
   "exports": "./main.ts",
   "tasks": {
-    "start": "deno run --allow-net --allow-env --allow-read main.ts",
-    "dev": "deno run --watch --allow-net --allow-env --allow-read main.ts",
+    "start": "deno run --allow-net --allow-env --allow-read --allow-write --allow-sys main.ts",
+    "dev": "deno run --watch --allow-net --allow-env --allow-read --allow-write --allow-sys main.ts",
     "deploy": "deno deploy"
   },
   "compilerOptions": {

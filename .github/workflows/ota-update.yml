@@ -1,0 +1,82 @@
+# Over-the-air update, entirely through GitHub: every push to main builds the app's JavaScript and assets and publishes them to the
+# "ota" branch of this repository. Installed apps ask the site's /api/ota/manifest (see verome-api/src/routes/ota.ts) which reads
+# that branch, and download the update on their next launch. No store release and no Expo account involved.
+#
+# Only changes that don't touch native code can ship this way. After adding or upgrading a native package, bump "version" in
+# app.json and build a new app (Build Android app workflow): an update is only given to apps with the same version.
+# Setup: docs/MOBILE.md
+name: OTA update
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - '**/*.md'
+      - 'docs/**'
+      - 'verome-api/**'   # the API is deployed by Vercel, not shipped to the app
+      - 'api/**'
+      - '.github/workflows/android-build.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write          # to update the ota branch
+
+concurrency:
+  group: ota-update
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      EXPO_PUBLIC_VEROME_API_URL: ${{ vars.VEROME_API_URL }}   # baked into the bundle: where the app finds its API
+      OTA_RAW_BASE: https://raw.githubusercontent.com/${{ github.repository }}/ota
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - name: Type check
+        run: npx tsc --noEmit
+
+      - name: Check settings
+        run: |
+          if [ -z "$EXPO_PUBLIC_VEROME_API_URL" ]; then
+            echo "::error::Set the repository variable VEROME_API_URL (Settings > Secrets and variables > Actions > Variables) to your deployed site, e.g. https://mujik.vercel.app"
+            exit 1
+          fi
+
+      - name: Build the update
+        run: node scripts/build-ota.mjs
+
+      - name: Publish to the ota branch
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          RUNTIME=$(node -p "require('./app.json').expo.version")
+          REMOTE="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          # Keep the updates of other app versions; replace this version's update.
+          rm -rf ota-branch
+          if git ls-remote --exit-code --heads "$REMOTE" ota >/dev/null 2>&1; then
+            git clone --quiet --depth 1 --branch ota "$REMOTE" ota-branch
+          else
+            mkdir ota-branch && git -C ota-branch init --quiet
+          fi
+          cd ota-branch
+          git checkout --quiet --orphan ota-new          # one commit only, so the branch never grows
+          rm -rf "$RUNTIME"
+          cp -r "../ota-out/$RUNTIME" "$RUNTIME"
+          git add -A
+          git commit --quiet -m "OTA update for app version $RUNTIME (${GITHUB_SHA::7})"
+          git push --quiet --force "$REMOTE" HEAD:refs/heads/ota
+          echo "Published update for app version $RUNTIME" >> "$GITHUB_STEP_SUMMARY"

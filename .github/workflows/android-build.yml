@@ -1,0 +1,92 @@
+# Builds the installable Android app (.apk) on a GitHub runner; no Expo account involved.
+# Run it from the Actions tab, or push a version tag (git tag v1.0.0 && git push --tags) to also attach the APK to a GitHub release.
+# You only need a new build for the first install or after a native change; everything else ships through the OTA update workflow.
+# Signing: with the MUJIK_KEYSTORE_BASE64 / MUJIK_KEYSTORE_PASSWORD / MUJIK_KEY_ALIAS / MUJIK_KEY_PASSWORD repository secrets the APK is
+# signed with your real release key (needed to update an installed app and for the Play Store); without them it falls back to the
+# debug key and the run says so. Setup: docs/MOBILE.md
+name: Build Android app
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write          # to attach the APK to a release
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      EXPO_PUBLIC_VEROME_API_URL: ${{ vars.VEROME_API_URL }}   # baked into the app; also the address it checks for updates
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - run: npm ci
+
+      - name: Type check
+        run: npx tsc --noEmit
+
+      - name: Check settings
+        run: |
+          case "$EXPO_PUBLIC_VEROME_API_URL" in
+            https://*) ;;
+            *) echo "::error::Set the repository variable VEROME_API_URL to your deployed site, starting with https:// (Android blocks plain http)"; exit 1 ;;
+          esac
+
+      - name: Generate the Android project
+        run: npx expo prebuild --platform android --no-install
+
+      - name: Prepare the release key
+        id: key
+        env:
+          KEYSTORE_B64: ${{ secrets.MUJIK_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/mujik-release.keystore"
+            echo "path=$RUNNER_TEMP/mujik-release.keystore" >> "$GITHUB_OUTPUT"
+            echo "Signing with the release key" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::warning::MUJIK_KEYSTORE_BASE64 is not set: signing with the debug key (cannot be updated by a differently signed build, not for the Play Store)"
+          fi
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Build the APK
+        working-directory: android
+        env:
+          MUJIK_KEYSTORE_PATH: ${{ steps.key.outputs.path }}
+          MUJIK_KEYSTORE_PASSWORD: ${{ secrets.MUJIK_KEYSTORE_PASSWORD }}
+          MUJIK_KEY_ALIAS: ${{ secrets.MUJIK_KEY_ALIAS }}
+          MUJIK_KEY_PASSWORD: ${{ secrets.MUJIK_KEY_PASSWORD }}
+        run: ./gradlew assembleRelease --no-daemon
+
+      - name: Name the APK
+        id: apk
+        run: |
+          VERSION=$(node -p "require('./app.json').expo.version")
+          NAME="mujik-${VERSION}-${GITHUB_SHA::7}.apk"
+          cp android/app/build/outputs/apk/release/app-release.apk "$NAME"
+          echo "name=$NAME" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.apk.outputs.name }}
+          path: ${{ steps.apk.outputs.name }}
+
+      - name: Attach to the release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ${{ steps.apk.outputs.name }}

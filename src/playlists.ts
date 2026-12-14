@@ -1,23 +1,31 @@
 import { useEffect, useState } from 'react';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { Track } from './api';
+import { onUserChange } from './auth';
+import { loadDoc, saveDoc } from './persist';
 
-/** The listener's own playlists, kept on this device. */
+/** The signed-in listener's own playlists: stored in the database (with a copy on the device, see persist.ts). */
 export type MyPlaylist = { id: string; name: string; tracks: Track[] };
-const KEY = 'mujik.playlists';
 let lists: MyPlaylist[] = [];
+let loaded = false;
+let loading: Promise<void> | null = null;
 const subs = new Set<() => void>();
+const emit = () => subs.forEach((f) => f());
 
 const commit = (next: MyPlaylist[]) => {
   lists = next;
-  AsyncStorage.setItem(KEY, JSON.stringify(next)).catch(() => {});
-  subs.forEach((f) => f());
+  saveDoc('playlists', next);
+  emit();
 };
 
-AsyncStorage.getItem(KEY).then((v) => {
-  try { if (v) { lists = JSON.parse(v); subs.forEach((f) => f()); } } catch {}
-}).catch(() => {});
-
+export function loadPlaylists(): Promise<void> {
+  loading ??= loadDoc<MyPlaylist[]>('playlists')
+    .then((v) => { if (Array.isArray(v)) lists = v; })
+    .catch(() => {})
+    .then(() => { loaded = true; emit(); });
+  return loading;
+}
+// A different listener signed in: forget the previous one's playlists.
+onUserChange(() => { lists = []; loaded = false; loading = null; emit(); });
 export const getPlaylists = () => lists;
 export const getPlaylist = (id: string) => lists.find((p) => p.id === id);
 
@@ -27,6 +35,7 @@ export function usePlaylists(): MyPlaylist[] {
   useEffect(() => {
     const f = () => bump((n) => n + 1);
     subs.add(f);
+    void loadPlaylists();
     return () => { subs.delete(f); };
   }, []);
   return lists;
