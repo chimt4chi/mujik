@@ -31,6 +31,11 @@ type Store = {
   playRadio: (t: Track) => void;
   /** Show a short message in the player bar. */
   notify: (m: string) => void;
+  /** Take over playback handed from another device. */
+  adopt: (s: { queue: Track[]; index: number; pos: number; shuffle?: boolean; repeat?: 'off' | 'all' | 'one' }) => void;
+  pause: () => void;
+  /** Re-read liked songs after another device changed them. */
+  reloadFavs: () => void;
   togglePlay: () => void;
   next: () => void;
   prev: () => void;
@@ -296,6 +301,14 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     playing, position, duration,
     message, preview, favs,
     playList, next, prev,
+    adopt: (ss) => {
+      if (!ss.queue?.[ss.index]) return;
+      queueRef.current = ss.queue.slice(); setQueue(queueRef.current);
+      setShuffle(!!ss.shuffle); setRepeat(ss.repeat || 'off');
+      void playAt(ss.index, ss.pos);
+    },
+    pause: () => { if (resumeRef.current) return; if (ytModeRef.current) yt.send({ t: 'pause' }); else player.pause(); },
+    reloadFavs: () => { void loadDoc<Track[]>('favs').then((v) => Array.isArray(v) && setFavs(v)); },
     enqueue: (t) => { const q = queueRef.current; const at = q.findIndex((x, i) => i > indexRef.current && x.auto); queueRef.current = at < 0 ? [...q, t] : [...q.slice(0, at), t, ...q.slice(at)]; // before the automatic suggestions
        setQueue(queueRef.current); setMessage(`Added “${t.title}” to queue`); ping('queue_add', { title: t.title, artist: t.artist }); },
     notify: (m) => setMessage(m),
@@ -339,7 +352,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     requestOpen: (kind, track, credit) => setNavReq({ kind, track, credit, n: Date.now() }),
     clearNav: () => setNavReq(null),
     lyricsOpen, setLyricsOpen, queueOpen, setQueueOpen,
-  }), [refill, lyricsOpen, queueOpen, queue, index, playing, position, duration, shuffle, repeat, navReq, message, preview, favs, volume, playList, next, prev]);
+  }), [refill, lyricsOpen, queueOpen, queue, index, playing, position, duration, shuffle, repeat, navReq, message, preview, favs, volume, playList, playAt, next, prev]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

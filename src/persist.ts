@@ -51,6 +51,9 @@ export function saveDoc(key: DocKey, value: unknown): void {
   pending.set(key, entry);
 }
 
+/** True while a change on this device has not been sent yet (so a server copy must not replace it). */
+export const hasPending = (key: DocKey) => pending.has(key);
+
 /** Sends anything still waiting (before sign-out, or when the page is closing). */
 export async function flushDocs(): Promise<void> {
   const items = [...pending.entries()];

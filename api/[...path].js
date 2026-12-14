@@ -2107,6 +2107,22 @@ var SCHEMA = [
      value TEXT NOT NULL,
      updated_at INTEGER NOT NULL,
      PRIMARY KEY (user_id, key)
+   )`,
+  // Signed-in devices and what each is playing (cross-device sync), plus commands waiting to be picked up.
+  `CREATE TABLE IF NOT EXISTS devices (
+     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+     device_id TEXT NOT NULL,
+     name TEXT NOT NULL,
+     state TEXT NOT NULL,
+     seen_at INTEGER NOT NULL,
+     PRIMARY KEY (user_id, device_id)
+   )`,
+  `CREATE TABLE IF NOT EXISTS device_commands (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+     device_id TEXT NOT NULL,
+     body TEXT NOT NULL,
+     created_at INTEGER NOT NULL
    )`
 ];
 function toTursoArg(a) {
@@ -2262,6 +2278,8 @@ async function logout(req) {
 // verome-api/src/routes/account.ts
 var KEYS = /* @__PURE__ */ new Set(["favs", "playlists", "history", "prefs", "session"]);
 var MAX_BYTES = 2e6;
+var DEVICE_ID = /^[a-z0-9]{6,40}$/;
+var ONLINE_MS = 3e4;
 var body = async (req) => {
   try {
     const v = await req.json();
@@ -2298,6 +2316,35 @@ async function handleAccountRoutes(req, pathname) {
         }
       }
       return json({ data });
+    }
+    if (pathname === "/api/me/devices" && req.method === "POST") {
+      const b = await body(req);
+      const id = String(b?.id ?? "");
+      if (!DEVICE_ID.test(id)) return error("Missing device id");
+      const state = JSON.stringify(b?.state ?? null);
+      if (state.length > 2e4) return error("Too large", 413);
+      const now = Date.now();
+      await db.run(
+        "INSERT INTO devices (user_id, device_id, name, state, seen_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(user_id, device_id) DO UPDATE SET name = excluded.name, state = excluded.state, seen_at = excluded.seen_at",
+        [user.id, id, String(b?.name ?? "Device").slice(0, 60), state, now]
+      );
+      const rows = await db.run("SELECT device_id, name, state, seen_at FROM devices WHERE user_id = ? AND device_id <> ? AND seen_at > ?", [user.id, id, now - ONLINE_MS]);
+      const commands = await db.run("DELETE FROM device_commands WHERE user_id = ? AND device_id = ? RETURNING id, body, created_at", [user.id, id]);
+      const versions = await db.run("SELECT key, updated_at FROM user_data WHERE user_id = ? AND key IN ('favs', 'playlists')", [user.id]);
+      return json({
+        devices: rows.map((r) => ({ id: r.device_id, name: r.name, state: JSON.parse(String(r.state)), age: now - Number(r.seen_at) })),
+        commands: commands.sort((x, y) => Number(x.id) - Number(y.id)).filter((c) => now - Number(c.created_at) < ONLINE_MS).map((c) => JSON.parse(String(c.body))),
+        versions: Object.fromEntries(versions.map((v) => [String(v.key), Number(v.updated_at)]))
+      });
+    }
+    if (pathname === "/api/me/command" && req.method === "POST") {
+      const b = await body(req);
+      const to = String(b?.to ?? "");
+      const cmd = JSON.stringify(b?.cmd ?? null);
+      if (!DEVICE_ID.test(to) || cmd === "null") return error("Missing device or command");
+      if (cmd.length > 2e5) return error("Too large", 413);
+      await db.run("INSERT INTO device_commands (user_id, device_id, body, created_at) VALUES (?, ?, ?, ?)", [user.id, to, cmd, Date.now()]);
+      return json({ ok: true });
     }
     const m = /^\/api\/me\/data\/([a-z]+)$/.exec(pathname);
     if (m) {

@@ -26,6 +26,11 @@ export function loadPlaylists(): Promise<void> {
 }
 // A different listener signed in: forget the previous one's playlists.
 onUserChange(() => { lists = []; loaded = false; loading = null; emit(); });
+/** Another device changed the playlists: fetch them again. */
+export async function reloadPlaylists(): Promise<void> {
+  const v = await loadDoc<MyPlaylist[]>('playlists');
+  if (Array.isArray(v)) { lists = v; emit(); }
+}
 export const getPlaylists = () => lists;
 export const getPlaylist = (id: string) => lists.find((p) => p.id === id);
 

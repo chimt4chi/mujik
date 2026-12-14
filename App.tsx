@@ -8,6 +8,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { Track, UserError, albumTracks, artistCredits, resolveArtistId, artistPage, audiusTrending, findArtistId, releaseTracks, search, searchAll, tasteSongs, trending } from './src/api';
 import { StoreProvider, useStore } from './src/store';
+import { ConnectProvider } from './src/connect';
 import { YouTubeHost } from './src/YouTubeHost';
 import { Art, Browser, IconBtn, LyricsView, NewPlaylistBox, QueuePanel, C, Card, EmptyState, GreenPlay, IconName, MiniPlayer, Page, PlayBar, Pill, QuickPick, Shelf, tint, useWide } from './src/ui';
 import { StatsScreen } from './src/StatsScreen';
@@ -465,7 +466,7 @@ function AuthGate() {
   const { auth, ready } = useAuth();
   if (!ready) return <View style={{ flex: 1, backgroundColor: C.bg }} />;
   if (!auth) return <Login />;
-  return <StoreProvider key={auth.user.id}><Shell /></StoreProvider>;
+  return <StoreProvider key={auth.user.id}><ConnectProvider><Shell /></ConnectProvider></StoreProvider>;
 }
 
 export default function App() {

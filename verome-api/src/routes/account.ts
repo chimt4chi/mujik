@@ -5,6 +5,8 @@
  *   GET  /api/auth/me
  *   GET  /api/me/data           every saved document of the signed-in user
  *   GET|PUT /api/me/data/:key   one document (liked songs, playlists, history, taste, queue)
+ *   POST /api/me/devices        heartbeat { id, name, state } -> { devices, commands, versions }
+ *   POST /api/me/command        { to, cmd } -> queue a playback command for another device
  */
 import { error, json } from "../helpers/response.ts";
 import { getDb } from "../db/index.ts";
@@ -13,6 +15,9 @@ import { login, logout, userFromRequest } from "../services/auth.ts";
 /** The documents a listener can store. */
 const KEYS = new Set(["favs", "playlists", "history", "prefs", "session"]);
 const MAX_BYTES = 2_000_000;
+const DEVICE_ID = /^[a-z0-9]{6,40}$/;
+/** A device that has not checked in for this long is treated as gone. */
+const ONLINE_MS = 30_000;
 
 const body = async (req: Request): Promise<Record<string, unknown> | null> => {
   try { const v = await req.json(); return v && typeof v === "object" ? v as Record<string, unknown> : null; } catch { return null; }
@@ -44,6 +49,37 @@ export async function handleAccountRoutes(req: Request, pathname: string): Promi
       const data: Record<string, unknown> = {};
       for (const r of rows) { try { data[String(r.key)] = JSON.parse(String(r.value)); } catch { /* skip a corrupt document */ } }
       return json({ data });
+    }
+
+    // Cross-device sync. Serverless hosting has no sockets, so each device polls: it reports itself and collects its commands.
+    if (pathname === "/api/me/devices" && req.method === "POST") {
+      const b = await body(req);
+      const id = String(b?.id ?? "");
+      if (!DEVICE_ID.test(id)) return error("Missing device id");
+      const state = JSON.stringify(b?.state ?? null);
+      if (state.length > 20_000) return error("Too large", 413);
+      const now = Date.now();
+      await db.run(
+        "INSERT INTO devices (user_id, device_id, name, state, seen_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(user_id, device_id) DO UPDATE SET name = excluded.name, state = excluded.state, seen_at = excluded.seen_at",
+        [user.id, id, String(b?.name ?? "Device").slice(0, 60), state, now],
+      );
+      const rows = await db.run("SELECT device_id, name, state, seen_at FROM devices WHERE user_id = ? AND device_id <> ? AND seen_at > ?", [user.id, id, now - ONLINE_MS]);
+      const commands = await db.run("DELETE FROM device_commands WHERE user_id = ? AND device_id = ? RETURNING id, body, created_at", [user.id, id]);
+      const versions = await db.run("SELECT key, updated_at FROM user_data WHERE user_id = ? AND key IN ('favs', 'playlists')", [user.id]);
+      return json({
+        devices: rows.map((r) => ({ id: r.device_id, name: r.name, state: JSON.parse(String(r.state)), age: now - Number(r.seen_at) })),
+        commands: commands.sort((x, y) => Number(x.id) - Number(y.id)).filter((c) => now - Number(c.created_at) < ONLINE_MS).map((c) => JSON.parse(String(c.body))),
+        versions: Object.fromEntries(versions.map((v) => [String(v.key), Number(v.updated_at)])),
+      });
+    }
+    if (pathname === "/api/me/command" && req.method === "POST") {
+      const b = await body(req);
+      const to = String(b?.to ?? "");
+      const cmd = JSON.stringify(b?.cmd ?? null);
+      if (!DEVICE_ID.test(to) || cmd === "null") return error("Missing device or command");
+      if (cmd.length > 200_000) return error("Too large", 413);
+      await db.run("INSERT INTO device_commands (user_id, device_id, body, created_at) VALUES (?, ?, ?, ?)", [user.id, to, cmd, Date.now()]);
+      return json({ ok: true });
     }
 
     const m = /^\/api\/me\/data\/([a-z]+)$/.exec(pathname);

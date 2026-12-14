@@ -42,6 +42,22 @@ const SCHEMA = [
      updated_at INTEGER NOT NULL,
      PRIMARY KEY (user_id, key)
    )`,
+  // Signed-in devices and what each is playing (cross-device sync), plus commands waiting to be picked up.
+  `CREATE TABLE IF NOT EXISTS devices (
+     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+     device_id TEXT NOT NULL,
+     name TEXT NOT NULL,
+     state TEXT NOT NULL,
+     seen_at INTEGER NOT NULL,
+     PRIMARY KEY (user_id, device_id)
+   )`,
+  `CREATE TABLE IF NOT EXISTS device_commands (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+     device_id TEXT NOT NULL,
+     body TEXT NOT NULL,
+     created_at INTEGER NOT NULL
+   )`,
 ];
 
 /* ---------- Turso over HTTP (/v2/pipeline) ---------- */

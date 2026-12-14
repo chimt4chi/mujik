@@ -6,6 +6,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { UserError, Credit, artistCredits, resolveArtistId, ArtistPage, Group, Playlist, SearchAll, Track, albumTracks, artistPage, artistPhoto, releaseTracks, findArtistId, playlistTracks, getLyrics, Lyrics, artistInfo, ArtistInfo, tasteSongs } from './api';
 import { useStore } from './store';
+import { DevicesButton } from './connect';
 import { addToPlaylist, createPlaylist, deletePlaylist, getPlaylists, removeFromPlaylist, usePlaylists } from './playlists';
 
 /* ---------- Theme ---------- */
@@ -866,6 +867,7 @@ export function PlayBar() {
         {!!message && <Text numberOfLines={1} style={[s.sub, { marginTop: 0, flexShrink: 1 }]}>{message}</Text>}
         {current && preview && <Text style={s.tag}>PREVIEW</Text>}
         <IconBtn name="reader-outline" color={lyricsOpen ? C.green : C.dim} onPress={() => current && setLyricsOpen(!lyricsOpen)} />
+        <DevicesButton />
         <IconBtn name="list" color={queueOpen ? C.green : C.dim} onPress={() => setQueueOpen(!queueOpen)} />
         <IconBtn name={volume === 0 ? 'volume-mute' : volume < 0.5 ? 'volume-low' : 'volume-high'} onPress={() => setVolume(volume === 0 ? 1 : 0)} />
         <View style={{ width: 100 }}><Slider value={volume} onChange={setVolume} /></View>
@@ -922,7 +924,10 @@ function NowPlaying({ visible, onClose }: { visible: boolean; onClose: () => voi
           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
             <IconBtn name="chevron-down" size={28} color={C.text} onPress={onClose} />
             <Text style={{ color: C.text, fontWeight: '700', fontSize: 13 }}>Now playing</Text>
-            <IconBtn name="reader-outline" size={24} color={C.text} onPress={() => setLyrics(true)} />
+            <View style={{ flexDirection: 'row', gap: 4 }}>
+              <DevicesButton size={24} />
+              <IconBtn name="reader-outline" size={24} color={C.text} onPress={() => setLyrics(true)} />
+            </View>
           </View>
           <LyricsModal visible={lyrics} onClose={() => setLyrics(false)} />
           <View style={{ alignItems: 'center', marginTop: 28 }}>
