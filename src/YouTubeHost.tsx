@@ -6,7 +6,11 @@ import { yt } from './yt';
 
 const WebView = RNWebView as any; // class-component typings don't line up with React 19 / RN 0.88 types
 
-const HTML = `<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head>
+// YouTube refuses to play (an error shown in the player) unless the embedding page identifies itself. For an app's WebView it
+// asks for https://<application id> as the page's address; claiming to be youtube.com is rejected.
+const ORIGIN = 'https://com.chimt4chi.mujik';
+
+const HTML = `<!DOCTYPE html><html><head><meta name="referrer" content="strict-origin-when-cross-origin"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
 <body style="margin:0;background:#000"><div id="p"></div><script>
 var player,ready=false,pending=[],vol=100;
 function post(o){window.ReactNativeWebView.postMessage(JSON.stringify(o));}
@@ -20,7 +24,7 @@ function run(c){
   else if(c.t==='vol'){vol=Math.round(c.v*100);player.setVolume(vol);}
 }
 function onYouTubeIframeAPIReady(){
-  player=new YT.Player('p',{height:'200',width:'200',playerVars:{playsinline:1,controls:0},events:{
+  player=new YT.Player('p',{height:'200',width:'200',playerVars:{playsinline:1,controls:0,origin:'${ORIGIN}'},events:{
     onReady:function(){ready=true;pending.splice(0).forEach(run);},
     onStateChange:function(e){var s=e.data;
       if(s===0)post({ended:true,playing:false});
@@ -41,7 +45,7 @@ export function YouTubeHost() {
     <View pointerEvents="none" style={{ position: 'absolute', width: 200, height: 200, bottom: 0, right: 0, opacity: 0.01 }}>
       <WebView
         ref={ref}
-        source={{ html: HTML, baseUrl: 'https://www.youtube.com' }}
+        source={{ html: HTML, baseUrl: ORIGIN }}
         originWhitelist={['*']}
         allowsInlineMediaPlayback
         mediaPlaybackRequiresUserAction={false}

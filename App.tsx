@@ -470,7 +470,8 @@ function AuthGate() {
 }
 
 export default function App() {
-  return <><AuthGate /><YouTubeHost /></>;
+  // The player goes first so the screens are drawn over it: Android doesn't reliably fade a WebView, and YouTube's messages can show through.
+  return <><YouTubeHost /><AuthGate /></>;
 }
 
 const st = StyleSheet.create({

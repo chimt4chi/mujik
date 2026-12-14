@@ -1,6 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { createAudioPlayer, setAudioModeAsync, useAudioPlayerStatus } from 'expo-audio';
-import { Credit, Track, findAudio, suggestSongs } from './api';
+import { Credit, Track, findAudio, suggestSongs, youtubeFind } from './api';
 import { yt, YTEvent } from './yt';
 import { track as ping } from './analytics';
 import { extendListen, getHistory, loadHistory, recordListen } from './stats';
@@ -66,6 +66,8 @@ export const useStore = () => useContext(Ctx);
 
 const player = createAudioPlayer(null);
 const SESSION = 'mujik.session';
+const MAX_FAILS = 3;
+const STOPPED = 'Several songs wouldn’t play, so playback stopped. Pick a song to try again.';
 
 export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [queue, setQueue] = useState<Track[]>([]);
@@ -86,6 +88,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const ytModeRef = useRef(false);
   const ytAltRef = useRef<string[]>([]); // fallback video ids for the current track
   const volRef = useRef(1);
+  const failsRef = useRef(0); // songs in a row that would not play; stops a broken player from racing through the queue
+  const searchedRef = useRef<Track | null>(null); // the song already searched for another upload
   const [lyricsOpen, setLyricsOpen] = useState(false);
   const [queueOpen, setQueueOpen] = useState(false);
   /** true from the moment a song is picked until its audio has been found; the bar then shows the song's own length, not the previous audio's */
@@ -138,6 +142,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     curRef.current = t;
     indexRef.current = i; setIndex(i);
     scrobbled.current = false;
+    searchedRef.current = null;
     posRef.current = 0;
     player.pause();
     yt.send({ t: 'stop' });
@@ -150,6 +155,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       if (!audio) {
         ping('play_failed', { title: t.title, artist: t.artist });
         setResolving(false);
+        if (++failsRef.current >= MAX_FAILS) { setMessage(STOPPED); return; }
         setMessage(`Couldn’t play “${t.title}” — skipping.`);
         return void run(i + 1);
       }
@@ -202,6 +208,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     return p;
   }, []);
   const playList = useCallback((list: Track[], i: number) => {
+    failsRef.current = 0;
     queueRef.current = list.slice(); setQueue(queueRef.current);
     playAt(i);
   }, [playAt]);
@@ -239,11 +246,28 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     yt.onEvent = (e: YTEvent) => {
       if (!ytModeRef.current) return;
       if (e.pos !== undefined) ytPos.current = e.pos;
+      if (e.playing) failsRef.current = 0;
       if (e.error !== undefined) {
         const alt = ytAltRef.current.shift();
         if (alt) { yt.send({ t: 'load', id: alt }); return; } // e.g. embedding disabled: try the next match
-        setMessage('Couldn’t play this song — skipping.');
-        playAt(indexRef.current + 1);
+        const i = indexRef.current, t = queueRef.current[i];
+        const giveUp = () => {
+          if (++failsRef.current >= MAX_FAILS) { setMessage(STOPPED); return; }
+          setMessage('Couldn’t play this song — skipping.');
+          playAt(i + 1);
+        };
+        // A picked song arrives with a single video id: before giving up on it, search once for other uploads of the same song.
+        if (!t?.yt || searchedRef.current === t) return giveUp();
+        searchedRef.current = t;
+        setMessage('Trying another version…');
+        void youtubeFind(t).catch(() => [] as string[]).then((ids) => {
+          if (indexRef.current !== i || queueRef.current[i] !== t) return;
+          const [first, ...rest] = ids.filter((id) => id !== t.yt);
+          if (!first) return giveUp();
+          ytAltRef.current = rest;
+          setMessage('');
+          yt.send({ t: 'load', id: first });
+        });
         return;
       }
       if (e.ended) { onEnded(); return; }
@@ -332,9 +356,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       queueRef.current = [...head, ...tail.filter((x) => !x.auto), ...tail.filter((x) => x.auto)];
       setQueue(queueRef.current);
     },
-    playRadio: (t) => { queueRef.current = [t]; setQueue(queueRef.current); void playAt(0); void refill(); },
+    playRadio: (t) => { failsRef.current = 0; queueRef.current = [t]; setQueue(queueRef.current); void playAt(0); void refill(); },
     playNext: (t) => { const q = queueRef.current, at = Math.min(q.length, indexRef.current + 1); queueRef.current = [...q.slice(0, at), t, ...q.slice(at)]; setQueue(queueRef.current); setMessage(`“${t.title}” will play next`); },
-    togglePlay: () => resumeRef.current ? void playAt(indexRef.current, resumeRef.current.pos) : (ytModeRef.current ? yt.send({ t: playing ? 'pause' : 'play' }) : playing ? player.pause() : player.play()),
+    togglePlay: () => (failsRef.current = 0, resumeRef.current) ? void playAt(indexRef.current, resumeRef.current.pos) : (ytModeRef.current ? yt.send({ t: playing ? 'pause' : 'play' }) : playing ? player.pause() : player.play()),
     seek: (s) => { if (resumeRef.current) setResume({ pos: s }); else if (ytModeRef.current) { yt.send({ t: 'seek', s }); setYtS((p) => ({ ...p, pos: s })); } else void player.seekTo(s); },
     volume,
     setVolume: (v) => { const x = Math.max(0, Math.min(1, v)); player.volume = x; volRef.current = x; yt.send({ t: 'vol', v: x }); setVolumeState(x); },
