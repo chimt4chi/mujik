@@ -46,7 +46,7 @@ separately in the database, with a copy kept on the device so the app opens offl
    `MUJIK_KEYSTORE_PASSWORD`, `MUJIK_KEY_ALIAS` (`mujik` above) and `MUJIK_KEY_PASSWORD`. Never commit the keystore. Without these
    secrets the build still works but signs with the debug key and prints a warning.
 
-5. **First install.** Actions tab > **Build Android app** > Run workflow. When it finishes, download the `.apk` from the repository's **Releases** section (also in the run's
+5. **First install.** The APK builds by itself when native things change on main (or run it: Actions tab > **Build Android app** > Run workflow). When it finishes, download the `.apk` from the repository's **Releases** section (also in the run's
    Artifacts) and install it on the phone. The Android package is
    `com.chimt4chi.mujik` (see `app.json`).
 
