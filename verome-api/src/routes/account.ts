@@ -16,8 +16,8 @@ import { login, logout, userFromRequest } from "../services/auth.ts";
 const KEYS = new Set(["favs", "playlists", "history", "prefs", "session"]);
 const MAX_BYTES = 2_000_000;
 const DEVICE_ID = /^[a-z0-9]{6,40}$/;
-/** A device that has not checked in for this long is treated as gone. */
-const ONLINE_MS = 30_000;
+/** A device that has not checked in for this long is treated as gone (a phone with the screen off checks in only now and then). */
+const ONLINE_MS = 90_000;
 
 const body = async (req: Request): Promise<Record<string, unknown> | null> => {
   try { const v = await req.json(); return v && typeof v === "object" ? v as Record<string, unknown> : null; } catch { return null; }
@@ -68,7 +68,7 @@ export async function handleAccountRoutes(req: Request, pathname: string): Promi
       const versions = await db.run("SELECT key, updated_at FROM user_data WHERE user_id = ? AND key IN ('favs', 'playlists')", [user.id]);
       return json({
         devices: rows.map((r) => ({ id: r.device_id, name: r.name, state: JSON.parse(String(r.state)), age: now - Number(r.seen_at) })),
-        commands: commands.sort((x, y) => Number(x.id) - Number(y.id)).filter((c) => now - Number(c.created_at) < ONLINE_MS).map((c) => JSON.parse(String(c.body))),
+        commands: commands.sort((x, y) => Number(x.id) - Number(y.id)).filter((c) => now - Number(c.created_at) < 30_000).map((c) => JSON.parse(String(c.body))),
         versions: Object.fromEntries(versions.map((v) => [String(v.key), Number(v.updated_at)])),
       });
     }

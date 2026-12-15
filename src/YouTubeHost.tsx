@@ -12,14 +12,14 @@ const ORIGIN = 'https://com.chimt4chi.mujik';
 
 const HTML = `<!DOCTYPE html><html><head><meta name="referrer" content="strict-origin-when-cross-origin"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
 <body style="margin:0;background:#000"><div id="p"></div><script>
-var player,ready=false,pending=[],vol=100;
+var player,ready=false,pending=[],vol=100,want=false;
 function post(o){window.ReactNativeWebView.postMessage(JSON.stringify(o));}
 function run(c){
   if(!ready){pending.push(c);return;}
-  if(c.t==='load'){if(c.start)player.loadVideoById({videoId:c.id,startSeconds:c.start});else player.loadVideoById(c.id);player.setVolume(vol);}
-  else if(c.t==='play')player.playVideo();
-  else if(c.t==='pause')player.pauseVideo();
-  else if(c.t==='stop')player.stopVideo();
+  if(c.t==='load'){want=true;if(c.start)player.loadVideoById({videoId:c.id,startSeconds:c.start});else player.loadVideoById(c.id);player.setVolume(vol);}
+  else if(c.t==='play'){want=true;player.playVideo();}
+  else if(c.t==='pause'){want=false;player.pauseVideo();}
+  else if(c.t==='stop'){want=false;player.stopVideo();}
   else if(c.t==='seek')player.seekTo(c.s,true);
   else if(c.t==='vol'){vol=Math.round(c.v*100);player.setVolume(vol);}
 }
@@ -28,6 +28,7 @@ function onYouTubeIframeAPIReady(){
     onReady:function(){ready=true;pending.splice(0).forEach(run);},
     onStateChange:function(e){var s=e.data;
       if(s===0)post({ended:true,playing:false});
+      else if(s===2&&want&&document.hidden)player.playVideo(); // the page was hidden (app in the background): keep going
       else if(s===1||s===2)post({playing:s===1,dur:player.getDuration(),pos:player.getCurrentTime()});},
     onError:function(e){post({error:e.data,playing:false});}}});
   setInterval(function(){if(ready&&player.getPlayerState()===1)post({pos:player.getCurrentTime(),dur:player.getDuration()});},500);

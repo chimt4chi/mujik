@@ -1,4 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { PermissionsAndroid, Platform } from 'react-native';
 import { createAudioPlayer, setAudioModeAsync, useAudioPlayerStatus } from 'expo-audio';
 import { Credit, Track, findAudio, suggestSongs, youtubeFind } from './api';
 import { yt, YTEvent } from './yt';
@@ -65,6 +66,13 @@ const Ctx = createContext<Store>(null as unknown as Store);
 export const useStore = () => useContext(Ctx);
 
 const player = createAudioPlayer(null);
+/**
+ * Background playback on Android. YouTube plays inside a web view, which Android stops soon after the screen turns off. A silent
+ * looping clip played by expo-audio keeps the app's media service (and its notification with play/pause) alive for as long as a
+ * YouTube song plays. Pausing from the notification pauses the song.
+ */
+const keepAlive = Platform.OS === 'web' ? null : createAudioPlayer(require('../assets/silence.wav'));
+if (keepAlive) keepAlive.loop = true;
 const SESSION = 'mujik.session';
 const MAX_FAILS = 3;
 const STOPPED = 'Several songs wouldn’t play, so playback stopped. Pick a song to try again.';
@@ -108,7 +116,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const startedAt = useRef(0); // Unix seconds when the current track began playing (ListenBrainz listened_at)
 
   useEffect(() => {
-    setAudioModeAsync({ playsInSilentMode: true, shouldPlayInBackground: true }).catch(() => {});
+    setAudioModeAsync({ playsInSilentMode: true, shouldPlayInBackground: true, interruptionMode: 'doNotMix' }).catch(() => {});
+    if (Platform.OS === 'android' && Number(Platform.Version) >= 33) PermissionsAndroid.request('android.permission.POST_NOTIFICATIONS' as never).catch(() => {}); // lets the player notification show
     loadHistory();
     void loadPlaylists();
     loadDoc<Track[]>('favs').then((v) => Array.isArray(v) && setFavs(v));
@@ -277,6 +286,32 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   }, [playAt, onEnded]);
 
   const trackSecs = (queue[index]?.ms || 0) / 1000;
+  const ytPlayingRef = useRef(false);
+  ytPlayingRef.current = ytMode && ytS.playing;
+  const ownAt = useRef(0), lockOn = useRef(false);
+  const curId = queue[index]?.id;
+  useEffect(() => {
+    if (!keepAlive) return;
+    const t = queueRef.current[indexRef.current];
+    if (ytMode && t) {
+      try { keepAlive.setActiveForLockScreen(true, { title: t.title, artist: t.artist, albumTitle: t.album, artworkUrl: t.art || undefined }); lockOn.current = true; } catch {}
+    } else if (lockOn.current) { try { keepAlive.clearLockScreenControls(); } catch {} lockOn.current = false; }
+  }, [ytMode, curId]);
+  useEffect(() => {
+    if (!keepAlive) return;
+    ownAt.current = Date.now();
+    try { if (ytMode && ytS.playing) keepAlive.play(); else keepAlive.pause(); } catch {}
+  }, [ytMode, ytS.playing]);
+  useEffect(() => {
+    if (!keepAlive) return;
+    const sub = keepAlive.addListener('playbackStatusUpdate', (st: { playing?: boolean }) => {
+      if (!ytModeRef.current || resumeRef.current || Date.now() - ownAt.current < 1500) return; // our own change, not the notification's
+      if (st.playing && !ytPlayingRef.current) yt.send({ t: 'play' });
+      else if (!st.playing && ytPlayingRef.current) yt.send({ t: 'pause' });
+    });
+    return () => sub.remove();
+  }, []);
+
   const position = resume ? resume.pos : resolving ? 0 : ytMode ? ytS.pos : status.currentTime;
   // until the player reports the real length, show the song's own: never the length of the previous audio (e.g. a 30 s preview)
   const duration = resume || resolving ? trackSecs : ytMode ? ytS.dur || trackSecs : status.duration;

@@ -1,0 +1,3 @@
+/** The web app is updated by deploying the site; nothing to do here. */
+export const updateLabel = () => 'web';
+export function AutoUpdate() { return null; }

@@ -7,6 +7,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { UserError, Credit, artistCredits, resolveArtistId, ArtistPage, Group, Playlist, SearchAll, Track, albumTracks, artistPage, artistPhoto, releaseTracks, findArtistId, playlistTracks, getLyrics, Lyrics, artistInfo, ArtistInfo, tasteSongs } from './api';
 import { useStore } from './store';
 import { DevicesButton } from './connect';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { addToPlaylist, createPlaylist, deletePlaylist, getPlaylists, removeFromPlaylist, usePlaylists } from './playlists';
 
 /* ---------- Theme ---------- */
@@ -715,9 +716,10 @@ export function LyricsView({ onClose, withControls, fullscreen, onToggleFull }: 
 }
 
 function LyricsModal({ visible, onClose }: { visible: boolean; onClose: () => void }) {
+  const i = useSafeAreaInsets();
   return (
     <Modal visible={visible} animationType="fade" onRequestClose={onClose}>
-      {visible && <LyricsView onClose={onClose} withControls />}
+      {visible && <View style={{ flex: 1, backgroundColor: C.bg, paddingTop: i.top, paddingBottom: i.bottom }}><LyricsView onClose={onClose} withControls /></View>}
     </Modal>
   );
 }
@@ -914,13 +916,14 @@ export function MiniPlayer() {
 function NowPlaying({ visible, onClose }: { visible: boolean; onClose: () => void }) {
   const { current, position, duration, seek, preview, toggleFav, isFav, requestOpen } = useStore();
   const { width } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
   const art = Math.min(width - 48, 380);
   const [lyrics, setLyrics] = useState(false);
   if (!current) return null;
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
       <LinearGradient colors={[tint(current.title), '#121212', '#121212']} locations={[0, 0.7, 1]} style={{ flex: 1, alignItems: 'center' }}>
-        <View style={{ width: '100%', maxWidth: 520, flex: 1, padding: 24, paddingTop: 40 }}>
+        <View style={{ width: '100%', maxWidth: 520, flex: 1, padding: 24, paddingTop: insets.top + 16, paddingBottom: insets.bottom + 16 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
             <IconBtn name="chevron-down" size={28} color={C.text} onPress={onClose} />
             <Text style={{ color: C.text, fontWeight: '700', fontSize: 13 }}>Now playing</Text>

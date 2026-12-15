@@ -2,7 +2,7 @@
   "expo": {
     "name": "Mujik",
     "slug": "mujik-app",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
@@ -19,14 +19,15 @@
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false,
-      "package": "com.chimt4chi.mujik"
+      "package": "com.chimt4chi.mujik",
+      "permissions": ["android.permission.POST_NOTIFICATIONS"]
     },
     "web": {
       "favicon": "./assets/favicon.png",
       "bundler": "metro"
     },
     "plugins": [
-      "expo-audio",
+      ["expo-audio", { "recordAudioAndroid": false }],
       "expo-font",
       "expo-asset",
       "./plugins/withReleaseSigning"

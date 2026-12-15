@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Modal, Pressable, SafeAreaView, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
+import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { AutoUpdate, updateLabel } from './src/updates';
 import { Login } from './src/Login';
 import { signOut, useAuth, userLabel } from './src/auth';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -8,7 +10,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { Track, UserError, albumTracks, artistCredits, resolveArtistId, artistPage, audiusTrending, findArtistId, releaseTracks, search, searchAll, tasteSongs, trending } from './src/api';
 import { StoreProvider, useStore } from './src/store';
-import { ConnectProvider } from './src/connect';
+import { ConnectProvider, RemoteBar } from './src/connect';
 import { YouTubeHost } from './src/YouTubeHost';
 import { Art, Browser, IconBtn, LyricsView, NewPlaylistBox, QueuePanel, C, Card, EmptyState, GreenPlay, IconName, MiniPlayer, Page, PlayBar, Pill, QuickPick, Shelf, tint, useWide } from './src/ui';
 import { StatsScreen } from './src/StatsScreen';
@@ -22,6 +24,7 @@ type Lib = 'stats' | 'favorites' | 'queue' | 'playlists';
 type Nav = { tab: Tab; lib: Lib };
 type Kind = 'all' | 'audius' | 'recording' | 'artist' | 'release-group';
 
+const appVersion = require('./app.json').expo.version as string;
 const KINDS: readonly (readonly [Kind, string])[] = [['all', 'All'], ['recording', 'Songs'], ['artist', 'Artists'], ['release-group', 'Albums'], ['audius', 'Indie']];
 const LIBS: readonly (readonly [Lib, string])[] = [['stats', 'Your stats'], ['favorites', 'Liked Songs'], ['playlists', 'Playlists']];
 const GENRES: [string, string][] = [
@@ -283,7 +286,14 @@ function Sidebar({ nav, go, collapsed, onToggle }: { nav: Nav; go: (n: Partial<N
   );
 }
 
+/** Keeps everything clear of the status bar, the camera cut-out and the gesture bar (Android draws the app behind them). */
+function Screen({ children, style }: { children: React.ReactNode; style?: object }) {
+  const i = useSafeAreaInsets();
+  return <View style={[{ flex: 1, backgroundColor: C.bg, paddingTop: i.top, paddingBottom: i.bottom, paddingLeft: i.left, paddingRight: i.right }, style]}>{children}</View>;
+}
+
 function TopBar({ wide }: { wide: boolean }) {
+  const insets = useSafeAreaInsets();
   const { auth } = useAuth();
   const [open, setOpen] = useState(false);
   const who = userLabel(auth?.user);
@@ -294,11 +304,12 @@ function TopBar({ wide }: { wide: boolean }) {
         <Text style={{ color: '#000', fontWeight: '800' }}>{(who[0] || 'M').toUpperCase()}</Text>
       </Pressable>
       <Modal visible={open} transparent animationType="fade" onRequestClose={() => setOpen(false)}>
-        <Pressable onPress={() => setOpen(false)} style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.4)', alignItems: 'flex-end', padding: 12 }}>
+        <Pressable onPress={() => setOpen(false)} style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.4)', alignItems: 'flex-end', padding: 12, paddingTop: insets.top + 12 }}>
           <Pressable onPress={() => {}} style={{ width: 280, backgroundColor: '#282828', borderRadius: 8, overflow: 'hidden' }}>
             <View style={{ padding: 16, borderBottomWidth: 1, borderBottomColor: 'rgba(255,255,255,0.1)' }}>
               <Text style={{ color: C.dim, fontSize: 12 }}>Signed in as</Text>
               <Text numberOfLines={1} style={{ color: C.text, fontSize: 15, fontWeight: '700', marginTop: 2 }}>{who}</Text>
+              <Text style={{ color: C.dim, fontSize: 11, marginTop: 6 }}>Mujik {appVersion} · {updateLabel()}</Text>
             </View>
             <Pressable onPress={() => { setOpen(false); void signOut(); }} style={({ hovered }: any) => [{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 16 }, hovered && { backgroundColor: 'rgba(255,255,255,0.08)' }]}>
               <Ionicons name="log-out-outline" size={20} color={C.dim} />
@@ -427,15 +438,15 @@ function Shell() {
   if (prefs === undefined) return <View style={{ flex: 1, backgroundColor: C.bg }} />;
   if (prefs === null || editing) {
     return (
-      <SafeAreaView style={{ flex: 1, backgroundColor: C.bg }}>
+      <Screen>
         <StatusBar style="light" />
         <Onboarding initial={prefs} onDone={finish} onSkip={() => finish(prefs || { languages: [], genres: [], artists: [] })} />
-      </SafeAreaView>
+      </Screen>
     );
   }
 
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: C.bg, userSelect: 'none' } as object}>
+    <Screen style={{ userSelect: 'none' } as object}>
       <StatusBar style="light" />
       {wide ? (
         <View style={{ flex: 1, padding: 8, gap: 8 }}>
@@ -448,16 +459,17 @@ function Shell() {
           {/* the bar only hides (after inactivity) while the lyrics are full screen */}
           <View style={full
             ? ({ position: 'absolute', left: 8, right: 8, bottom: 8, zIndex: 10, backgroundColor: 'rgba(0,0,0,0.55)', borderRadius: 8, transition: 'opacity 0.4s', ...(idle ? { opacity: 0, pointerEvents: 'none' } : null) } as object)
-            : undefined}><PlayBar /></View>
+            : undefined}><RemoteBar /><PlayBar /></View>
         </View>
       ) : (
         <View style={{ flex: 1 }}>
           {main}
+          <RemoteBar />
           <MiniPlayer />
           <BottomTabs nav={nav} go={go} />
         </View>
       )}
-    </SafeAreaView>
+    </Screen>
   );
 }
 
@@ -466,12 +478,12 @@ function AuthGate() {
   const { auth, ready } = useAuth();
   if (!ready) return <View style={{ flex: 1, backgroundColor: C.bg }} />;
   if (!auth) return <Login />;
-  return <StoreProvider key={auth.user.id}><ConnectProvider><Shell /></ConnectProvider></StoreProvider>;
+  return <StoreProvider key={auth.user.id}><ConnectProvider><Shell /><AutoUpdate /></ConnectProvider></StoreProvider>;
 }
 
 export default function App() {
   // The player goes first so the screens are drawn over it: Android doesn't reliably fade a WebView, and YouTube's messages can show through.
-  return <><YouTubeHost /><AuthGate /></>;
+  return <SafeAreaProvider><YouTubeHost /><AuthGate /></SafeAreaProvider>;
 }
 
 const st = StyleSheet.create({
