@@ -7,7 +7,7 @@
 import React, { useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { Art, C, Card, EmptyState, GreenPlay, Pill, Shelf, useWide } from './ui';
+import { Art, C, F, Card, EmptyState, GreenPlay, Pill, Shelf, useWide } from './ui';
 import { useStore } from './store';
 import { track } from './analytics';
 import { Bucket, Count, RANGES, Range, Stats, clearHistory, humanHour, humanMs, summarize, trackOf, useHistory } from './stats';
@@ -164,17 +164,17 @@ const st = StyleSheet.create({
   head: { paddingHorizontal: 20, paddingTop: 10 },
   sub: { color: C.dim, fontSize: 13.5, lineHeight: 19 },
   tiles: { flexDirection: 'row', flexWrap: 'wrap', paddingHorizontal: 11, paddingTop: 6 },
-  tile: { backgroundColor: C.card, borderRadius: 8, padding: 14, gap: 6, minHeight: 104, justifyContent: 'center' },
-  tileValue: { color: C.text, fontSize: 24, fontWeight: '900', letterSpacing: -0.6 },
+  tile: { backgroundColor: C.cardHover, borderRadius: 24, padding: 18, gap: 6, minHeight: 116, justifyContent: 'center' },
+  tileValue: { color: C.text, fontSize: 28, fontFamily: F.display, letterSpacing: -0.8 },
   tileLabel: { color: C.dim, fontSize: 12, fontWeight: '600' },
-  section: { color: C.text, fontSize: 22, fontWeight: '800', paddingHorizontal: 20, paddingTop: 26, letterSpacing: -0.4 },
+  section: { color: C.text, fontSize: 22, fontFamily: F.displayB, paddingHorizontal: 20, paddingTop: 26, letterSpacing: -0.4 },
   sectionRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 20, paddingTop: 26, paddingBottom: 6 },
   chart: { flexDirection: 'row', alignItems: 'flex-end', gap: 3, height: 150, paddingHorizontal: 20, paddingTop: 10 },
   barTrack: { flex: 1, width: '100%', maxWidth: 30, justifyContent: 'flex-end' },
-  bar: { width: '100%', borderRadius: 3, backgroundColor: C.green, minHeight: 2 },
+  bar: { width: '100%', borderRadius: 8, backgroundColor: C.green, minHeight: 2 },
   barLabel: { color: C.faint, fontSize: 10, fontWeight: '600' },
   caption: { color: C.faint, fontSize: 12, paddingHorizontal: 20, paddingTop: 10 },
-  row: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 6, paddingHorizontal: 12, marginHorizontal: 8, borderRadius: 6 },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 8, paddingHorizontal: 12, marginHorizontal: 8, borderRadius: 18 },
   rowTitle: { color: C.text, fontSize: 15, fontWeight: '600' },
   rowSub: { color: C.dim, fontSize: 13, marginTop: 2 },
   rowCount: { color: C.text, fontSize: 13, fontWeight: '700' },

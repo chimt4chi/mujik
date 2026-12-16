@@ -1,4 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { setVideoOpen } from './video';
 import { AppState, PermissionsAndroid, Platform } from 'react-native';
 import { createAudioPlayer, setAudioModeAsync, useAudioPlayerStatus } from 'expo-audio';
 import { Credit, Track, findAudio, suggestSongs, youtubeFind } from './api';
@@ -41,6 +42,8 @@ type Store = {
   next: () => void;
   prev: () => void;
   seek: (sec: number) => void;
+  /** the current song is playing through YouTube, so it has a video to show */
+  hasVideo: boolean;
   volume: number;
   setVolume: (v: number) => void;
   toggleFav: (t: Track) => void;
@@ -141,7 +144,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   // Signing out unmounts this provider: stop whatever is playing.
-  useEffect(() => () => { try { player.pause(); } catch {} yt.send({ t: 'stop' }); }, []);
+  useEffect(() => () => { try { player.pause(); } catch {} yt.send({ t: 'stop' }); setVideoOpen(false); }, []);
+  useEffect(() => { if (!ytMode && !resolving) setVideoOpen(false); }, [ytMode, resolving]);
 
   const playAt = useCallback(async function run(i: number, startAt = 0): Promise<void> {
     const q = queueRef.current;
@@ -438,7 +442,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     navReq,
     requestOpen: (kind, track, credit) => setNavReq({ kind, track, credit, n: Date.now() }),
     clearNav: () => setNavReq(null),
-    lyricsOpen, setLyricsOpen, queueOpen, setQueueOpen,
+    lyricsOpen, setLyricsOpen, queueOpen, setQueueOpen, hasVideo: ytMode,
   }), [refill, lyricsOpen, queueOpen, queue, index, playing, position, duration, shuffle, repeat, navReq, message, preview, favs, volume, playList, playAt, next, prev]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

@@ -11,6 +11,7 @@ import { useFonts } from 'expo-font';
 import { BricolageGrotesque_700Bold, BricolageGrotesque_800ExtraBold } from '@expo-google-fonts/bricolage-grotesque';
 import { Ionicons } from '@expo/vector-icons';
 import { Icon } from './src/icon';
+import { HomeGhost, Loader } from './src/loading';
 import { pushBack } from './src/back';
 import { Track, UserError, albumTracks, artistCredits, resolveArtistId, artistPage, audiusTrending, categorySongs, findArtistId, releaseTracks, search, searchAll, tasteSongs, trending } from './src/api';
 import { StoreProvider, useStore } from './src/store';
@@ -144,7 +145,7 @@ function HomeTab({ go, prefs, onEdit }: { go: (n: Partial<Nav>) => void; prefs: 
       {ready && shelf('Trending indie tracks', auTop)}
       {ready && shelf('Popular worldwide this week', lbTop)}
       {favs.length > 0 && shelf('Your liked songs', favs)}
-      {ready && quick.length === 0 && <EmptyState icon="musical-notes" title="Loading your mix…" text="Trending music will appear here." />}
+      {ready && quick.length === 0 && <HomeGhost />}
       <Pressable onPress={() => go({ tab: 'search' })} style={st.cta}>
         <Text style={{ color: '#1A0F14', fontWeight: '800' }}>Find something to play</Text>
       </Pressable>
@@ -209,7 +210,7 @@ function SearchTab() {
   return (
     <View style={{ flex: 1 }}>
       <View style={st.searchBox}>
-        <Icon name="search" size={22} color="#1A0F14" />
+        <Icon name="search" size={22} color={C.dim} />
         <TextInput value={text} onSubmitEditing={() => { clearTimeout(timer.current); run(text); remember(text); }}
           onChangeText={(v) => {
             setText(v);
@@ -218,8 +219,8 @@ function SearchTab() {
             // search as you type, once the pause is long enough not to flood the free APIs
             if (v.trim().length >= 2) timer.current = setTimeout(() => run(v), 400);
           }}
-          placeholder="What do you want to play?" placeholderTextColor="#6a6a6a" returnKeyType="search" style={st.input} />
-        {!!text && <Pressable onPress={() => { setText(''); setRoot(null); }}><Icon name="close" size={22} color="#1A0F14" /></Pressable>}
+          placeholder="What do you want to play?" placeholderTextColor={C.faint} returnKeyType="search" style={st.input} />
+        {!!text && <Pressable onPress={() => { setText(''); setRoot(null); }}><Icon name="close" size={22} color={C.dim} /></Pressable>}
       </View>
       {root ? <View style={{ flex: 1 }} onTouchEnd={() => root.radio && remember(root.title)} {...({ onClick: () => root.radio && remember(root.title) } as object)}><Browser root={root} /></View> : (
         <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 24 }}>
@@ -496,7 +497,7 @@ function Shell() {
   );
 
   const finish = (p: Prefs) => { setPrefs(p); savePrefs(p); setEditing(false); };
-  if (prefs === undefined) return <View style={{ flex: 1, backgroundColor: C.bg }} />;
+  if (prefs === undefined) return <View style={{ flex: 1, backgroundColor: C.bg, alignItems: 'center', justifyContent: 'center' }}><Loader size={40} /></View>;
   if (prefs === null || editing) {
     return (
       <Screen>
@@ -546,11 +547,11 @@ export default function App() {
   const [fontsReady] = useFonts({ BricolageGrotesque_700Bold, BricolageGrotesque_800ExtraBold });
   if (!fontsReady) return <View style={{ flex: 1, backgroundColor: C.bg }} />;
   // The player goes first so the screens are drawn over it: Android doesn't reliably fade a WebView, and YouTube's messages can show through.
-  return <SafeAreaProvider><YouTubeHost /><AuthGate /></SafeAreaProvider>;
+  return <SafeAreaProvider><AuthGate /><YouTubeHost /></SafeAreaProvider>;
 }
 
 const st = StyleSheet.create({
-  main: { flex: 1, backgroundColor: C.panel, borderRadius: 8, overflow: 'hidden', minHeight: 0 },
+  main: { flex: 1, backgroundColor: C.panel, borderRadius: 28, overflow: 'hidden', minHeight: 0 },
   mainGlow: { position: 'absolute', top: 0, left: 0, right: 0, height: 300 },
   pane: { flex: 1 },
   hidden: { display: 'none' },
@@ -564,8 +565,8 @@ const st = StyleSheet.create({
   greet: { color: C.text, fontSize: 34, fontFamily: F.display, paddingHorizontal: 20, paddingTop: 6, paddingBottom: 14, letterSpacing: -0.7 },
   quickGrid: { flexDirection: 'row', flexWrap: 'wrap', paddingHorizontal: 12 },
   cta: { alignSelf: 'center', backgroundColor: C.text, borderRadius: 24, paddingHorizontal: 22, paddingVertical: 12, marginTop: 30 },
-  searchBox: { flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: '#F7F1FF', borderRadius: 27, marginHorizontal: 16, marginTop: 4, paddingHorizontal: 14, height: 48 },
-  input: { flex: 1, color: '#1A0F14', fontSize: 16, fontWeight: '500', height: '100%', outlineStyle: 'none' } as object,
+  searchBox: { flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: '#2B2142', borderWidth: 1, borderColor: 'rgba(247,241,255,0.1)', borderRadius: 20, marginHorizontal: 16, marginTop: 12, paddingHorizontal: 18, height: 54 },
+  input: { flex: 1, color: '#F7F1FF', fontSize: 16, fontWeight: '500', height: '100%', outlineStyle: 'none' } as object,
   sectionTitle: { color: C.text, fontSize: 24, fontFamily: F.displayB, paddingHorizontal: 20, paddingTop: 20, paddingBottom: 10 },
   genreGrid: { flexDirection: 'row', flexWrap: 'wrap', paddingHorizontal: 12 },
   genreCell: { width: '50%', padding: 4, minWidth: 150, flexGrow: 1, maxWidth: '50%' },

@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from 'react';
-import { View } from 'react-native';
+import { useWindowDimensions, View } from 'react-native';
+import { useVideoOpen } from './video';
 import { WebView as RNWebView } from 'react-native-webview';
 
 import { yt } from './yt';
@@ -10,7 +11,8 @@ const WebView = RNWebView as any; // class-component typings don't line up with 
 // asks for https://<application id> as the page's address; claiming to be youtube.com is rejected.
 const ORIGIN = 'https://com.chimt4chi.mujik';
 
-const HTML = `<!DOCTYPE html><html><head><meta name="referrer" content="strict-origin-when-cross-origin"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
+const HTML = `<!DOCTYPE html><html><head><meta name="referrer" content="strict-origin-when-cross-origin"><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>html,body,iframe{width:100%!important;height:100%!important;overflow:hidden}</style></head>
 <body style="margin:0;background:#000"><div id="p"></div><script>
 var player,ready=false,pending=[],vol=100,want=false;
 function post(o){window.ReactNativeWebView.postMessage(JSON.stringify(o));}
@@ -41,8 +43,13 @@ export function YouTubeHost() {
     yt.send = (c) => ref.current?.injectJavaScript(`run(${JSON.stringify(c)});true;`);
     return () => { yt.send = () => {}; };
   }, []);
+  // shown above the mini player when the video is asked for; otherwise see-through. Only the style changes, so the song carries on.
+  const open = useVideoOpen();
+  const { width } = useWindowDimensions();
   return (
-    <View pointerEvents="none" style={{ position: 'absolute', width: 200, height: 200, bottom: 0, right: 0, opacity: 0.01 }}>
+    <View pointerEvents={open ? 'auto' : 'none'} style={open
+      ? { position: 'absolute', left: 12, right: 12, bottom: 200, height: Math.max(200, Math.round(((width - 24) * 9) / 16)), borderRadius: 24, overflow: 'hidden', backgroundColor: '#000', elevation: 24 }
+      : { position: 'absolute', width: 200, height: 200, bottom: 0, right: 0, opacity: 0.01 }}>
       <WebView
         ref={ref}
         source={{ html: HTML, baseUrl: ORIGIN }}

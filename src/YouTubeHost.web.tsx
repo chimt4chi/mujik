@@ -1,4 +1,6 @@
 import React, { useEffect } from 'react';
+import { useWindowDimensions } from 'react-native';
+import { useVideoOpen } from './video';
 import { yt } from './yt';
 
 export function YouTubeHost() {
@@ -21,7 +23,7 @@ export function YouTubeHost() {
 
     const create = () => {
       player = new w.YT.Player('mujik-yt', {
-        height: '200', width: '200', playerVars: { playsinline: 1, controls: 0, disablekb: 1 },
+        height: '100%', width: '100%', playerVars: { playsinline: 1, controls: 0, disablekb: 1 },
         events: {
           onReady: () => { ready = true; pending.splice(0).forEach(run); },
           onStateChange: (e: any) => {
@@ -50,8 +52,15 @@ export function YouTubeHost() {
     return () => { clearInterval(timer); player?.destroy?.(); yt.send = () => {}; };
   }, []);
 
-  // YouTube requires the embedded player to be at least 200x200; keep it on-screen but invisible.
+  // The player is always on the page (YouTube requires at least 200x200); it is see-through until the video is asked for.
+  // Only its style changes, so showing and hiding never interrupts the song.
+  const open = useVideoOpen();
+  const { width } = useWindowDimensions();
+  const wide = width >= 800;
+  const w = wide ? 420 : width - 24;
   return React.createElement('div', {
-    style: { position: 'fixed', right: 0, bottom: 0, width: 200, height: 200, opacity: 0.01, pointerEvents: 'none', zIndex: -1 },
+    style: open
+      ? { position: 'fixed', right: wide ? 20 : 12, bottom: wide ? 128 : 176, width: w, height: Math.max(200, Math.round((w * 9) / 16)), zIndex: 50, borderRadius: 24, overflow: 'hidden', background: '#000', boxShadow: '0 20px 60px rgba(0,0,0,0.55)' }
+      : { position: 'fixed', right: 0, bottom: 0, width: 200, height: 200, opacity: 0.01, pointerEvents: 'none', zIndex: -1, overflow: 'hidden' },
   }, React.createElement('div', { id: 'mujik-yt' }));
 }

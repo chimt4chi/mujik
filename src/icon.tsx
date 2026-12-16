@@ -12,7 +12,7 @@ const FEATHER: Record<string, keyof typeof Feather.glyphMap> = {
   'volume-high': 'volume-2', 'volume-low': 'volume-1', 'volume-mute': 'volume-x',
   'home-outline': 'home', home: 'home', 'heart-outline': 'heart', 'albums-outline': 'layers',
   'library-outline': 'book-open', library: 'book-open', 'stats-chart-outline': 'bar-chart-2', 'stats-chart': 'bar-chart-2',
-  close: 'x', add: 'plus', checkmark: 'check', 'chevron-back': 'chevron-left', 'chevron-forward': 'chevron-right',
+  'videocam-outline': 'video', close: 'x', add: 'plus', checkmark: 'check', 'chevron-back': 'chevron-left', 'chevron-forward': 'chevron-right',
   'chevron-down': 'chevron-down', 'expand-outline': 'maximize-2', 'contract-outline': 'minimize-2',
   'log-out-outline': 'log-out', 'cloud-download-outline': 'download-cloud',
 };
