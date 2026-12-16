@@ -3,7 +3,7 @@
  * (and Material Community where a solid shape is needed). Anything not listed falls back to Ionicons.
  */
 import React from 'react';
-import { StyleProp, TextStyle } from 'react-native';
+import { Image, StyleProp, TextStyle } from 'react-native';
 import { Feather, Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 
 const FEATHER: Record<string, keyof typeof Feather.glyphMap> = {
@@ -17,14 +17,15 @@ const FEATHER: Record<string, keyof typeof Feather.glyphMap> = {
   'log-out-outline': 'log-out', 'cloud-download-outline': 'download-cloud',
 };
 const SOLID: Record<string, keyof typeof MaterialCommunityIcons.glyphMap> = {
-  'reader-outline': 'microphone-variant', // a handheld stage mic, the usual sign for sing-along lyrics
   play: 'play', pause: 'pause', 'play-skip-back': 'skip-previous', 'play-skip-forward': 'skip-next', heart: 'heart',
 };
 /** Material's solid glyphs sit small inside their box, so they are drawn a little larger. */
 const SOLID_SCALE = 1.2;
 
 export function Icon({ name, size = 22, color, style }: { name: keyof typeof Ionicons.glyphMap; size?: number; color?: string; style?: StyleProp<TextStyle> }) {
+  // lyrics: a tilted handheld mic, drawn for the app (assets/lyrics-mic.png)
+  if (name === 'reader-outline') return <Image source={require('../assets/lyrics-mic.png')} tintColor={color} style={{ width: size, height: size }} />;
   if (FEATHER[name]) return <Feather name={FEATHER[name]} size={size * 0.95} color={color} style={style} />;
-  if (SOLID[name]) return <MaterialCommunityIcons name={SOLID[name]} size={name === 'heart' || name === 'reader-outline' ? size : size * SOLID_SCALE} color={color} style={style} />;
+  if (SOLID[name]) return <MaterialCommunityIcons name={SOLID[name]} size={name === 'heart' ? size : size * SOLID_SCALE} color={color} style={style} />;
   return <Ionicons name={name} size={size} color={color} style={style} />;
 }
