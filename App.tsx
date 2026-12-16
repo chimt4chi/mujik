@@ -14,7 +14,7 @@ import { Track, UserError, albumTracks, artistCredits, resolveArtistId, artistPa
 import { StoreProvider, useStore } from './src/store';
 import { ConnectProvider, RemoteBar } from './src/connect';
 import { YouTubeHost } from './src/YouTubeHost';
-import { Art, Browser, IconBtn, LyricsView, NewPlaylistBox, QueuePanel, C, F, duskPair, softPair, Card, EmptyState, GreenPlay, IconName, MiniPlayer, NowPanel, Page, PlayBar, Pill, QuickPick, Shelf, tint, useWide } from './src/ui';
+import { Art, Browser, IconBtn, LyricsView, NewPlaylistBox, QueuePanel, C, F, duskPair, softPair, Card, EmptyState, GreenPlay, IconName, MiniPlayer, Page, PlayBar, Pill, QuickPick, Shelf, tint, useWide } from './src/ui';
 import { StatsScreen } from './src/StatsScreen';
 import { Onboarding } from './src/Onboarding';
 import { getPlaylists, usePlaylists } from './src/playlists';
@@ -500,13 +500,12 @@ function Shell() {
             <Sidebar nav={nav} go={go} />
             {main}
             {store.queueOpen && <QueuePanel />}
-            <NowPanel />
           </View>
           {full && <View style={[StyleSheet.absoluteFill, { zIndex: 5 }]}><LyricsView onClose={() => store.setLyricsOpen(false)} fullscreen onToggleFull={toggleFull} /></View>}
           {/* the bar only hides (after inactivity) while the lyrics are full screen */}
           <View style={full
             ? ({ position: 'absolute', left: 8, right: 8, bottom: 8, zIndex: 10, backgroundColor: 'rgba(0,0,0,0.55)', borderRadius: 8, transition: 'opacity 0.4s', ...(idle ? { opacity: 0, pointerEvents: 'none' } : null) } as object)
-            : undefined}></View>
+            : undefined}><PlayBar /></View>
         </View>
       ) : (
         <View style={{ flex: 1 }}>

@@ -869,7 +869,7 @@ export function QueuePanel() {
     </View>
   );
 }
-/* ---------- Desktop bottom bar ---------- */
+/* ---------- Desktop: the player docked along the bottom ---------- */
 export function PlayBar() {
   const { current, position, duration, seek, volume, setVolume, toggleFav, isFav, message, preview, requestOpen, lyricsOpen, setLyricsOpen, queueOpen, setQueueOpen } = useStore();
   return (
@@ -888,7 +888,7 @@ export function PlayBar() {
         <Transport />
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, width: '100%' }}>
           <Text style={s.time}>{fmt(position)}</Text>
-          <Slider value={duration > 0 ? position / duration : 0} onChange={(v) => duration > 0 && seek(v * duration)} />
+          <Slider wave value={duration > 0 ? position / duration : 0} onChange={(v) => duration > 0 && seek(v * duration)} height={4} />
           <Text style={s.time}>{fmt(duration)}</Text>
         </View>
       </View>
@@ -901,80 +901,6 @@ export function PlayBar() {
         <IconBtn name={volume === 0 ? 'volume-mute' : volume < 0.5 ? 'volume-low' : 'volume-high'} onPress={() => setVolume(volume === 0 ? 1 : 0)} />
         <View style={{ width: 100 }}><Slider value={volume} onChange={setVolume} /></View>
       </View>
-    </View>
-  );
-}
-
-/* ---------- Desktop: the right-hand "now spinning" panel with Rooms ---------- */
-export function NowPanel() {
-  const { current, playing, position, duration, seek, volume, setVolume, toggleFav, isFav, requestOpen, lyricsOpen, setLyricsOpen, queueOpen, setQueueOpen, queue, index, playList } = useStore();
-  const { devices, send, playOn, me } = useConnect();
-  const { height } = useWindowDimensions();
-  // a bigger cover on tall windows, smaller on short ones so the list below still fits
-  const art = Math.max(150, Math.min(230, height - 620));
-  const upNext = queue.slice(index + 1, index + 21);
-  const remote = devices.find((d) => d.state?.playing);
-  const rooms = [
-    { id: 'me', name: 'This computer', sub: playing ? 'Playing' : 'Paused', on: playing || !remote, act: () => remote && send(remote.id, { type: 'handoff', to: me }) },
-    ...devices.map((d) => ({ id: d.id, name: d.name, sub: d.state?.playing ? 'Playing' : 'Play here', on: !!d.state?.playing, act: () => (d.state?.playing ? send(d.id, { type: 'handoff', to: me }) : current && playOn(d.id)) })),
-  ];
-  return (
-    <View style={{ width: 372, margin: 8, marginLeft: 0, borderRadius: 40, backgroundColor: C.panel, overflow: 'hidden', padding: 26 }}>
-      {current && <View pointerEvents="none" style={{ position: 'absolute', left: -80, top: -70, width: 320, height: 320, borderRadius: 160, backgroundColor: duskPair(current.title)[0], opacity: 0.22 }} />}
-      <Text style={{ color: C.dim, fontSize: 11, fontWeight: '800', letterSpacing: 1.4 }}>NOW SPINNING · <Text style={{ color: playing || !remote ? C.amber : C.mint }}>{(playing || !remote ? 'THIS COMPUTER' : remote.name).toUpperCase()}</Text></Text>
-      {current ? (
-        <>
-          <View style={{ height: art + 24, marginTop: 18 }}>
-            <Vinyl size={art * 0.95} seed={current.title} spinning={playing} />
-            <View style={[s.artShadow, { position: 'absolute', left: 0, top: 0, borderRadius: Math.round(art * 0.22) }]}><Art uri={current.art} seed={current.title} size={art} radius={Math.round(art * 0.22)} /></View>
-          </View>
-          <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 4 }}>
-            <View style={{ flex: 1, minWidth: 0 }}>
-              <Text numberOfLines={2} style={{ color: C.text, fontSize: 26, fontFamily: F.display, letterSpacing: -0.8, lineHeight: 28 }}>{current.title}</Text>
-              <View style={{ marginTop: 4 }}><ArtistLinks t={current} style={{ color: C.dim, fontSize: 15 }} onOpen={(c) => requestOpen('artist', current, c)} /></View>
-            </View>
-            <IconBtn name={isFav(current) ? 'heart' : 'heart-outline'} size={24} color={isFav(current) ? C.green : C.dim} onPress={() => toggleFav(current)} />
-          </View>
-          <View style={{ marginTop: 14 }}>
-            <Slider wave value={duration > 0 ? position / duration : 0} onChange={(v) => duration > 0 && seek(v * duration)} height={4} />
-            <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}><Text style={s.time}>{fmt(position)}</Text><Text style={s.time}>{fmt(duration)}</Text></View>
-          </View>
-          <View style={{ alignItems: 'center', marginTop: 6 }}><Transport big /></View>
-          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, marginTop: 10 }}>
-            <IconBtn name="reader-outline" color={lyricsOpen ? C.green : C.dim} onPress={() => setLyricsOpen(!lyricsOpen)} />
-            <IconBtn name="list" color={queueOpen ? C.green : C.dim} onPress={() => setQueueOpen(!queueOpen)} />
-            <IconBtn name={volume === 0 ? 'volume-mute' : 'volume-high'} onPress={() => setVolume(volume === 0 ? 1 : 0)} />
-            <View style={{ width: 90 }}><Slider value={volume} onChange={setVolume} /></View>
-          </View>
-        </>
-      ) : (
-        <Text style={{ color: C.dim, fontSize: 16, lineHeight: 24, marginTop: 24 }}>Nothing spinning yet. Pick a song and the needle drops here.</Text>
-      )}
-      {/* the space under the controls shows what's coming, unless the full queue is already open beside it */}
-      {!queueOpen && upNext.length > 0 ? (
-        <View style={{ flex: 1, minHeight: 0, marginTop: 14 }}>
-          <Text style={{ color: C.dim, fontSize: 11, fontWeight: '800', letterSpacing: 1.4, marginBottom: 6 }}>UP NEXT</Text>
-          <ScrollView showsVerticalScrollIndicator={false}>
-            {upNext.map((t, i) => (
-              <Pressable key={t.id + i} onPress={() => playList(queue, index + 1 + i)} style={({ hovered }: any) => [{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 6, borderRadius: 18 }, hovered && { backgroundColor: 'rgba(247,241,255,0.08)' }]}>
-                <Art uri={t.art} seed={t.title} size={40} />
-                <View style={{ flex: 1, minWidth: 0 }}>
-                  <Text numberOfLines={1} style={{ color: C.text, fontSize: 14, fontWeight: '700' }}>{t.title}</Text>
-                  <Text numberOfLines={1} style={{ color: C.dim, fontSize: 12 }}>{t.artist}</Text>
-                </View>
-              </Pressable>
-            ))}
-          </ScrollView>
-        </View>
-      ) : <View style={{ flex: 1 }} />}
-      <Text style={{ color: C.dim, fontSize: 11, fontWeight: '800', letterSpacing: 1.4, marginBottom: 8, marginTop: 14 }}>ROOMS</Text>
-      {rooms.map((r) => (
-        <Pressable key={r.id} onPress={r.act} style={({ hovered }: any) => [{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14, paddingVertical: 11, marginBottom: 6, borderRadius: 20, backgroundColor: r.on ? 'rgba(92,224,192,0.14)' : hovered ? '#3A2E57' : 'rgba(247,241,255,0.06)' }]}>
-          <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: r.on ? C.mint : '#4A3D6B' }} />
-          <Text numberOfLines={1} style={{ flex: 1, color: C.text, fontWeight: '700', fontSize: 14 }}>{r.name}</Text>
-          <Text style={{ color: r.on ? C.mint : C.dim, fontSize: 12 }}>{r.sub}</Text>
-        </Pressable>
-      ))}
     </View>
   );
 }
@@ -1099,7 +1025,7 @@ export const s = StyleSheet.create({
   cardTitle: { color: C.text, fontWeight: '700', fontSize: 15, marginTop: 12 },
   cardSub: { color: C.dim, fontSize: 13, marginTop: 4, lineHeight: 18 },
   shelfTitle: { color: C.text, fontSize: 24, fontWeight: '800', paddingHorizontal: 20, marginBottom: 10, letterSpacing: -0.4 },
-  bar: { height: 84, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, gap: 16, backgroundColor: C.bg },
+  bar: { height: 100, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 20, gap: 20, backgroundColor: C.panel, borderRadius: 28 },
   time: { color: C.dim, fontSize: 11.5, width: 40, textAlign: 'center', fontVariant: ['tabular-nums'] },
   tag: { color: C.green, fontSize: 11, fontWeight: '800', letterSpacing: 1, borderWidth: 1, borderColor: C.green, borderRadius: 4, paddingHorizontal: 6, paddingVertical: 2, overflow: 'hidden' },
   toast: { color: '#1A0F14', alignSelf: 'center', backgroundColor: '#fff', borderRadius: 6, paddingHorizontal: 12, paddingVertical: 6, fontSize: 12.5, fontWeight: '600', marginBottom: 6, overflow: 'hidden' },
