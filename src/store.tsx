@@ -267,7 +267,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       if (e.playing) failsRef.current = 0;
       // The page can be paused by Android when the app goes to the background. If nobody asked for that, start it again.
       if (e.playing === false && !e.ended && e.error === undefined && !userPaused.current && AppState.currentState !== 'active' && allowResume()) {
-        setTimeout(() => { if (ytModeRef.current && !userPaused.current) yt.send({ t: 'play' }); }, 300);
+        yt.send({ t: 'play' }); // straight away: Android holds back JS timers while the screen is locked
         return;
       }
       if (e.error !== undefined) {
@@ -313,13 +313,15 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     try {
       if (ytMode && ytS.playing) {
         keepAlive.play();
-        // the notification can only be attached to a player that is already running
-        timer = setTimeout(() => {
+        const show = () => {
           try {
             keepAlive.setActiveForLockScreen(true, { title: t?.title || 'Mujik', artist: t?.artist, albumTitle: t?.album, artworkUrl: t?.art || undefined });
             lockOn.current = true;
           } catch {}
-        }, 400);
+        };
+        // The notification can only be attached to a player that is already running, hence the short wait the first time
+        // (the app is on screen then). Later changes, possibly made while locked, are applied at once.
+        if (lockOn.current) show(); else timer = setTimeout(show, 400);
       } else {
         keepAlive.pause();
         if (!ytMode && lockOn.current) { keepAlive.clearLockScreenControls(); lockOn.current = false; }
@@ -329,16 +331,13 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   }, [ytMode, ytS.playing, curId]);
   useEffect(() => {
     if (!keepAlive) return;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const sub = keepAlive.addListener('playbackStatusUpdate', () => {
-      clearTimeout(timer);
-      timer = setTimeout(() => {
-        if (!ytModeRef.current || resumeRef.current || Date.now() - ownAt.current < 1500) return; // our own change, not the notification's
-        if (keepAlive.playing && !ytPlayingRef.current) { userPaused.current = false; yt.send({ t: 'play' }); }
-        else if (!keepAlive.playing && ytPlayingRef.current) { userPaused.current = true; yt.send({ t: 'pause' }); }
-      }, 700);
+    // Pause and play on the lock screen act on this silent player; pass them on to the song.
+    const sub = keepAlive.addListener('playbackStatusUpdate', (st) => {
+      if (!ytModeRef.current || resumeRef.current || st.isBuffering || Date.now() - ownAt.current < 800) return; // our own change, not the notification's
+      if (st.playing && !ytPlayingRef.current) { userPaused.current = false; yt.send({ t: 'play' }); }
+      else if (!st.playing && ytPlayingRef.current) { userPaused.current = true; yt.send({ t: 'pause' }); }
     });
-    return () => { clearTimeout(timer); sub.remove(); };
+    return () => sub.remove();
   }, []);
 
   const position = resume ? resume.pos : resolving ? 0 : ytMode ? ytS.pos : status.currentTime;
