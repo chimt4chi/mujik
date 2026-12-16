@@ -950,6 +950,28 @@ export async function findMusicVideo(t: Track): Promise<string> {
   return id;
 }
 
+export type SongStats = { /** YouTube views of the song's own upload, e.g. "729M" */ views: string; /** length in ms (0 when unknown) */ ms: number };
+const statsCache = new Map<string, Promise<SongStats>>();
+export function songStats(t: Track): Promise<SongStats> {
+  let hit = statsCache.get(t.id);
+  if (!hit) {
+    hit = (async () => {
+      const q = `${t.artist.split(',')[0]} ${t.title}`, want = norm(t.title.replace(/\s*[([].*$/, '')), by = norm(t.artist);
+      const [videos, songs] = await Promise.all([verome('/api/yt_search', { q, filter: 'videos' }), t.ms ? Promise.resolve([] as YTVideo[]) : veromeSongHits(q).catch(() => [] as YTVideo[])]);
+      // the artist's own upload of this song has by far the most views
+      const counts = ((videos.results || []) as any[])
+        .filter((v) => { const ch = norm(v.channel?.name || '').replace(/ ?(vevo|official)$/, ''); return norm(v.title || '').includes(want) && !!ch && (by.includes(ch) || ch.includes(by.split(' ')[0])); })
+        .map((v) => Number(String(v.viewCount?.text || '').replace(/\D/g, '')) || 0);
+      const n = Math.max(0, ...counts);
+      const views = !n ? '' : n >= 1e9 ? `${(n / 1e9).toFixed(1)}B` : n >= 1e6 ? `${Math.round(n / 1e6)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}K` : String(n);
+      return { views, ms: t.ms || (songs.find((v) => v.id === t.yt)?.secs || 0) * 1000 };
+    })();
+    statsCache.set(t.id, hit);
+    hit.catch(() => statsCache.delete(t.id));
+  }
+  return hit;
+}
+
 /** Prefer a full-length match on Audius (same title + artist), else a 30s iTunes preview. */
 export async function findAudio(t: Track): Promise<Audio | null> {
   if (t.url) return { url: t.url, full: true };

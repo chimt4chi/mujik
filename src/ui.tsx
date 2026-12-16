@@ -9,7 +9,7 @@ import { Icon } from './icon';
 import { setVideoOpen, useVideoOpen } from './video';
 import { LinesGhost, Loader } from './loading';
 import { pushBack } from './back';
-import { UserError, Credit, artistCredits, resolveArtistId, ArtistPage, Group, Playlist, SearchAll, Track, albumTracks, artistPage, artistPhoto, releaseTracks, findArtistId, playlistTracks, findCover, getLyrics, Lyrics, artistInfo, ArtistInfo, tasteSongs } from './api';
+import { UserError, Credit, artistCredits, resolveArtistId, ArtistPage, Group, Playlist, SearchAll, Track, albumTracks, artistPage, artistPhoto, releaseTracks, findArtistId, playlistTracks, findCover, getLyrics, Lyrics, artistInfo, ArtistInfo, tasteSongs , SongStats, songStats } from './api';
 import { useStore } from './store';
 import { DevicesButton, deviceName, useConnect } from './connect';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -334,7 +334,19 @@ function ArtistLink({ t, style }: { t: Track; style: any }) {
   return <ArtistLinks t={t} style={style} onOpen={(c) => open(c.name, c.id, t.artist)} />;
 }
 
-function TrackRow({ t, i, tracks, wide }: { t: Track; i: number; tracks: Track[]; wide: boolean }) {
+function useSongStats(t: Track, on: boolean) {
+  const [stats, setStats] = useState<SongStats | null>(null);
+  useEffect(() => {
+    let live = true;
+    setStats(null);
+    if (on) songStats(t).then((x) => { if (!live) return; if (!t.ms) t.ms = x.ms; setStats(x); }).catch(() => {});
+    return () => { live = false; };
+  }, [t, on]);
+  return stats;
+}
+
+function TrackRow({ t, i, tracks, wide, withStats }: { t: Track; i: number; tracks: Track[]; wide: boolean; withStats?: boolean }) {
+  const stats = useSongStats(t, !!withStats);
   const { current, playing, playList, playRadio, toggleFav, isFav } = useStore();
   const radio = React.useContext(RadioCtx);
   const active = current?.id === t.id;
@@ -361,6 +373,7 @@ function TrackRow({ t, i, tracks, wide }: { t: Track; i: number; tracks: Track[]
             <ArtistLink t={t} style={s.sub} />
           </View>
           {wide && <AlbumLink t={t} />}
+          {withStats && <Text style={[s.sub, { marginTop: 0, minWidth: wide ? 110 : 44, textAlign: 'right', fontVariant: ['tabular-nums'] }]}>{stats?.views ? `${stats.views}${wide ? ' views' : ''}` : ''}</Text>}
           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 2, ...(wide ? { width: 134 } : null) }}>
             {(hovered || fav || !wide) && <IconBtn name={fav ? 'heart' : 'heart-outline'} size={20} color={fav ? C.green : C.dim} onPress={() => toggleFav(t)} />}
             {/* always mounted, only faded: unmounting would close the menu, since opening it moves the pointer off the row */}
@@ -552,7 +565,7 @@ function ArtistView({ a, open }: { a: ArtistPage; open: (g: Group) => void }) {
         <>
           <View style={{ paddingHorizontal: 20, paddingBottom: 4 }}><GreenPlay size={56} onPress={() => playList(a.songs, 0)} /></View>
           <SectionTitle>Popular</SectionTitle>
-          {a.songs.slice(0, 10).map((t, i) => <TrackRow key={t.id + i} t={t} i={i} tracks={a.songs} wide={wide} />)}
+          {a.songs.slice(0, 10).map((t, i) => <TrackRow key={t.id + i} t={t} i={i} tracks={a.songs} wide={wide} withStats />)}
         </>
       )}
       {!!a.albums.length && (
