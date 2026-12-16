@@ -310,9 +310,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   }, [playAt, onEnded]);
 
   const trackSecs = (queue[index]?.ms || 0) / 1000;
-  const ytPlayingRef = useRef(false);
-  ytPlayingRef.current = ytMode && ytS.playing;
   const ownAt = useRef(0), lockOn = useRef(false);
+  const wanted = useRef(false); // what the app itself last asked the silent player to do
+  const heard = useRef(false); // what it last reported
   const curId = queue[index]?.id;
   useEffect(() => {
     if (!keepAlive) return;
@@ -322,6 +322,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       if (ytMode && ytS.playing) {
+        wanted.current = true;
         keepAlive.play();
         const show = () => {
           try {
@@ -333,6 +334,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         // (the app is on screen then). Later changes, possibly made while locked, are applied at once.
         if (lockOn.current) show(); else timer = setTimeout(show, 400);
       } else {
+        wanted.current = false;
         keepAlive.pause();
         if (!ytMode && lockOn.current) { keepAlive.clearLockScreenControls(); lockOn.current = false; }
       }
@@ -343,9 +345,15 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     if (!keepAlive) return;
     // Pause and play on the lock screen act on this silent player; pass them on to the song.
     const sub = keepAlive.addListener('playbackStatusUpdate', (st) => {
-      if (!ytModeRef.current || resumeRef.current || st.isBuffering || Date.now() - ownAt.current < 800) return; // our own change, not the notification's
-      if (st.playing && !ytPlayingRef.current) { userPaused.current = false; yt.send({ t: 'play' }); }
-      else if (!st.playing && ytPlayingRef.current) { userPaused.current = true; yt.send({ t: 'pause' }); }
+      if (st.isBuffering) return;
+      // Only a change counts (the player repeats its state while playing), and only one the app did not ask for itself.
+      // A press is reported once, so it must not be dropped for arriving soon after one of our own changes.
+      const changed = st.playing !== heard.current;
+      heard.current = st.playing;
+      if (!changed || st.playing === wanted.current || !ytModeRef.current || resumeRef.current || Date.now() - ownAt.current < 150) return;
+      wanted.current = st.playing;
+      userPaused.current = !st.playing;
+      yt.send({ t: st.playing ? 'play' : 'pause' });
     });
     return () => sub.remove();
   }, []);
