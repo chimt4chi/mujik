@@ -28,6 +28,8 @@
     "esbuild": "^0.28.2",
     "eslint": "^9.0.0",
     "eslint-config-expo": "~58.0.4",
+    "patch-package": "^8.0.1",
+    "postinstall-postinstall": "^2.1.0",
     "typescript": "~6.0.3"
   },
   "scripts": {
@@ -38,7 +40,8 @@
     "lint": "expo lint",
     "build:api": "node scripts/build-verome.mjs",
     "build:web": "npm run build:api && expo export --platform web",
-    "verome": "deno task --cwd verome-api start"
+    "verome": "deno task --cwd verome-api start",
+    "postinstall": "patch-package"
   },
   "private": true
 }
