@@ -925,6 +925,29 @@ export async function youtubeFind(t: Track): Promise<string[]> {
   return pick.slice(0, 5).map((x) => x.v.id);
 }
 
+const musicVideos = new Map<string, string>();
+/** The song's official music video ('' when none is found). Playback itself uses the audio upload, which only shows the cover. */
+export async function findMusicVideo(t: Track): Promise<string> {
+  const known = musicVideos.get(t.id);
+  if (known !== undefined) return known;
+  const name = t.title.replace(/\s*[([].*$/, ''); // drop "(feat. …)" / "(From …)"
+  const vids = await veromeVideos(`${t.artist.split(',')[0]} ${name} official music video`);
+  const want = norm(name), by = norm(t.artist);
+  const score = (v: YTVideo) => {
+    const title = norm(v.title), ch = norm(v.channel).replace(/ ?(vevo|official)$/, '');
+    if (!title.includes(want) || / - Topic$/.test(v.channel) || /\b(audio|lyrics?|lyrical|visuali[sz]er|jukebox|cover|karaoke|reaction|remix|slowed|reverb|8d)\b/i.test(v.title) || v.secs > 720) return 0;
+    let n = 0;
+    if (/official (music )?video|full (video )?song|video song/i.test(v.title)) n += 3;
+    if (ch && (by.includes(ch) || ch.includes(by.split(' ')[0]))) n += 2;
+    if (/vevo|t series|sony|zee music|yrf|saregama|tips|records/i.test(v.channel.replace(/-/g, ' '))) n += 2;
+    return n;
+  };
+  const best = vids.map((v, i) => ({ v, n: score(v) - i * 0.1 })).sort((a, b) => b.n - a.n)[0];
+  const id = best && best.n > 1 ? best.v.id : '';
+  musicVideos.set(t.id, id);
+  return id;
+}
+
 /** Prefer a full-length match on Audius (same title + artist), else a 30s iTunes preview. */
 export async function findAudio(t: Track): Promise<Audio | null> {
   if (t.url) return { url: t.url, full: true };

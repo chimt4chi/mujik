@@ -1,8 +1,8 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { setVideoOpen } from './video';
+import { setVideoOpen, useVideoOpen } from './video';
 import { AppState, PermissionsAndroid, Platform } from 'react-native';
 import { createAudioPlayer, setAudioModeAsync, useAudioPlayerStatus } from 'expo-audio';
-import { Credit, Track, findAudio, suggestSongs, youtubeFind } from './api';
+import { Credit, Track, findAudio, findMusicVideo, suggestSongs, youtubeFind } from './api';
 import { yt, YTEvent } from './yt';
 import { track as ping } from './analytics';
 import { extendListen, getHistory, loadHistory, recordListen } from './stats';
@@ -97,6 +97,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [ytMode, setYtMode] = useState(false); // true while the current track plays through the YouTube player
   const [ytS, setYtS] = useState({ playing: false, pos: 0, dur: 0 });
   const ytModeRef = useRef(false);
+  const ytIdRef = useRef(''); // the audio upload loaded for the current song
+  const videoFor = useRef(''); // song already switched to its music video
   const ytAltRef = useRef<string[]>([]); // fallback video ids for the current track
   const volRef = useRef(1);
   const userPaused = useRef(false); // the listener (not the system) paused the song
@@ -163,6 +165,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     player.pause();
     yt.send({ t: 'stop' });
     ytModeRef.current = false; setYtMode(false); setYtS({ playing: false, pos: 0, dur: 0 });
+    videoFor.current = '';
     setPreview(false);
     setMessage('Loading…');
     try {
@@ -182,6 +185,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         yt.send({ t: 'vol', v: volRef.current });
         ytAltRef.current = audio.ytAlt?.slice() || [];
         yt.send({ t: 'load', id: audio.yt, ...(startAt > 1 ? { start: startAt } : {}) });
+        ytIdRef.current = audio.yt;
         setResolving(false);
         setMessage('');
         ping('play', { title: t.title, artist: t.artist, source: 'youtube', full: true });
@@ -343,6 +347,21 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     });
     return () => sub.remove();
   }, []);
+
+  // While the video is on screen, swap the audio upload (just the cover art) for the official music video.
+  const videoOpen = useVideoOpen();
+  useEffect(() => {
+    const t = queueRef.current[indexRef.current];
+    if (!videoOpen || !ytMode || !ytS.playing || !t || videoFor.current === t.id) return;
+    videoFor.current = t.id;
+    void findMusicVideo(t).catch(() => '').then((id) => {
+      if (queueRef.current[indexRef.current] !== t || !ytModeRef.current) return;
+      if (!id) { setMessage('No music video found for this song.'); setTimeout(() => setMessage(''), 4000); return; }
+      if (id === ytIdRef.current) return;
+      ytAltRef.current = [ytIdRef.current, ...ytAltRef.current]; // if the video refuses to embed, go back to the audio
+      yt.send({ t: 'load', id, ...(ytPos.current > 1 ? { start: ytPos.current } : {}) });
+    });
+  }, [videoOpen, ytMode, ytS.playing, curId]);
 
   const position = resume ? resume.pos : resolving ? 0 : ytMode ? ytS.pos : status.currentTime;
   // until the player reports the real length, show the song's own: never the length of the previous audio (e.g. a 30 s preview)
