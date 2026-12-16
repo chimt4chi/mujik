@@ -850,8 +850,6 @@ export function QueuePanel() {
       {!(adding && searching) && <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 8, paddingBottom: 16 }}>
         {current ? (
           <>
-            <Text style={[s.sub, { padding: 8, fontWeight: '700' }]}>Now playing</Text>
-            <QueueRow t={current} active playing={playing} onPress={() => {}} />
             {picked.length > 0 && <Text style={[s.sub, { padding: 8, paddingTop: 16, fontWeight: '700' }]}>Next in queue</Text>}
             {picked.map(({ t, i }) => <DragRow key={t.id + i} qi={index + 1 + i} {...dnd}><QueueRow t={t} active={false} playing={false} onPress={() => playList(queue, index + 1 + i)} onRemove={() => removeFromQueue(index + 1 + i)} /></DragRow>)}
             {picked.length === 0 && auto.length === 0 && <Text style={[s.sub, { padding: 8 }]}>Finding songs you might like…</Text>}

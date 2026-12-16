@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AutoUpdate, checkNow, updateLabel } from './src/updates';
@@ -97,7 +97,8 @@ function HomeTab({ go, prefs, onEdit }: { go: (n: Partial<Nav>) => void; prefs: 
         <Pressable onPress={onEdit}><Text style={{ color: C.dim, fontWeight: '700' }}>Edit tastes</Text></Pressable>
       </View>
       {(() => {
-        const hero = current ?? quick[0];
+        // the song playing is already in the player: the card only suggests something while nothing is loaded
+        const hero = current ? null : quick[0];
         if (!hero) return null;
         const [c1, c2] = softPair(hero.title);
         return (
@@ -109,11 +110,11 @@ function HomeTab({ go, prefs, onEdit }: { go: (n: Partial<Nav>) => void; prefs: 
             </View>
             <LinearGradient colors={[c1, c2]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ borderRadius: 36, overflow: 'hidden', padding: 22, minHeight: 200 }}>
               <View pointerEvents="none" style={{ position: 'absolute', right: -60, top: -60, width: 230, height: 230, borderRadius: 115, borderWidth: 40, borderColor: 'rgba(255,255,255,0.08)' }} />
-              <Text style={{ color: C.amber, fontSize: 12, fontWeight: '800', letterSpacing: 1.4 }}>{current ? 'PICK UP THE THREAD' : 'TONIGHT’S PICK'}</Text>
+              <Text style={{ color: C.amber, fontSize: 12, fontWeight: '800', letterSpacing: 1.4 }}>TONIGHT’S PICK</Text>
               <Text numberOfLines={2} style={{ color: C.text, fontSize: wide ? 48 : 30, fontFamily: F.display, letterSpacing: -1.2, lineHeight: wide ? 50 : 32, marginTop: 36, maxWidth: '75%' }}>{hero.title}</Text>
               <Text numberOfLines={1} style={{ color: 'rgba(247,241,255,0.75)', fontSize: 15, fontWeight: '500', marginTop: 6 }}>{hero.artist}</Text>
-              <Pressable accessibilityLabel="Play" onPress={() => (current ? store.togglePlay() : playList(quick, 0))} style={{ position: 'absolute', right: 18, bottom: 18, width: 56, height: 56, borderRadius: 28, backgroundColor: '#15101E', alignItems: 'center', justifyContent: 'center' }}>
-                <Ionicons name={current && store.playing ? 'pause' : 'play'} size={24} color={C.amber} />
+              <Pressable accessibilityLabel="Play" onPress={() => playList(quick, 0)} style={{ position: 'absolute', right: 18, bottom: 18, width: 56, height: 56, borderRadius: 28, backgroundColor: '#15101E', alignItems: 'center', justifyContent: 'center' }}>
+                <Ionicons name="play" size={24} color={C.amber} />
               </Pressable>
             </LinearGradient>
           </View>
@@ -284,6 +285,8 @@ function Sidebar({ nav, go }: { nav: Nav; go: (n: Partial<Nav>) => void; collaps
           <Text style={{ color: it.on ? C.amber : C.dim, fontSize: 11, fontWeight: '700' }}>{it.label}</Text>
         </Pressable>
       ))}
+      <View style={{ flex: 1 }} />
+      <TopBar rail />
     </View>
   );
 }
@@ -294,7 +297,8 @@ function Screen({ children, style }: { children: React.ReactNode; style?: object
   return <View style={[{ flex: 1, backgroundColor: C.bg, paddingTop: i.top, paddingBottom: i.bottom, paddingLeft: i.left, paddingRight: i.right }, style]}>{children}</View>;
 }
 
-function TopBar({ wide }: { wide: boolean }) {
+/** Phone: logo and account button on top. Desktop (`rail`): the account sits at the foot of the left rail. */
+function TopBar({ rail }: { rail?: boolean }) {
   const insets = useSafeAreaInsets();
   const { auth } = useAuth();
   const [open, setOpen] = useState(false);
@@ -302,23 +306,26 @@ function TopBar({ wide }: { wide: boolean }) {
   const { notify } = useStore();
   const [checking, setChecking] = useState(false);
   return (
-    <View style={st.topBar}>
-      {!wide ? <Logo /> : <View />}
-      <Pressable onPress={() => setOpen(true)} accessibilityLabel="Account" style={st.avatar}>
-        <Text style={{ color: '#1A0F14', fontWeight: '800' }}>{(who[0] || 'M').toUpperCase()}</Text>
+    <View style={rail ? { alignItems: 'center', paddingBottom: 12 } : st.topBar}>
+      {!rail && <Logo />}
+      <Pressable onPress={() => setOpen(true)} accessibilityLabel="Account" style={{ alignItems: 'center', gap: 6 }}>
+        <View style={st.avatar}><Text style={{ color: '#1A0F14', fontWeight: '800' }}>{(who[0] || 'M').toUpperCase()}</Text></View>
+        {rail && <Text numberOfLines={1} style={{ color: C.dim, fontSize: 11, fontWeight: '700', maxWidth: 80 }}>{who}</Text>}
       </Pressable>
       <Modal visible={open} transparent animationType="fade" onRequestClose={() => setOpen(false)}>
-        <Pressable onPress={() => setOpen(false)} style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.4)', alignItems: 'flex-end', padding: 12, paddingTop: insets.top + 12 }}>
+        <Pressable onPress={() => setOpen(false)} style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.4)', alignItems: rail ? 'flex-start' : 'flex-end', justifyContent: rail ? 'flex-end' : 'flex-start', padding: 12, paddingTop: insets.top + 12 }}>
           <Pressable onPress={() => {}} style={{ width: 280, backgroundColor: '#2B2142', borderRadius: 8, overflow: 'hidden' }}>
             <View style={{ padding: 16, borderBottomWidth: 1, borderBottomColor: 'rgba(255,255,255,0.1)' }}>
               <Text style={{ color: C.dim, fontSize: 12 }}>Signed in as</Text>
               <Text numberOfLines={1} style={{ color: C.text, fontSize: 15, fontWeight: '700', marginTop: 2 }}>{who}</Text>
               <Text style={{ color: C.dim, fontSize: 11, marginTop: 6 }}>Mujik {appVersion} · {updateLabel()}</Text>
             </View>
-            <Pressable disabled={checking} onPress={async () => { setChecking(true); const m = await checkNow(); setChecking(false); setOpen(false); notify(m); }} style={({ hovered }: any) => [{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 16 }, hovered && { backgroundColor: 'rgba(255,255,255,0.08)' }]}>
-              <Ionicons name="cloud-download-outline" size={20} color={C.dim} />
-              <Text style={{ color: C.text, fontSize: 15, fontWeight: '600' }}>{checking ? 'Checking…' : 'Check for updates'}</Text>
-            </Pressable>
+            {Platform.OS !== 'web' && (
+              <Pressable disabled={checking} onPress={async () => { setChecking(true); const m = await checkNow(); setChecking(false); setOpen(false); notify(m); }} style={({ hovered }: any) => [{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 16 }, hovered && { backgroundColor: 'rgba(255,255,255,0.08)' }]}>
+                <Ionicons name="cloud-download-outline" size={20} color={C.dim} />
+                <Text style={{ color: C.text, fontSize: 15, fontWeight: '600' }}>{checking ? 'Checking…' : 'Check for updates'}</Text>
+              </Pressable>
+            )}
             <Pressable onPress={() => { setOpen(false); void signOut(); }} style={({ hovered }: any) => [{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 16 }, hovered && { backgroundColor: 'rgba(255,255,255,0.08)' }]}>
               <Ionicons name="log-out-outline" size={20} color={C.dim} />
               <Text style={{ color: C.text, fontSize: 15, fontWeight: '600' }}>Sign out</Text>
@@ -431,7 +438,7 @@ function Shell() {
   const main = (
     <View style={[st.main, !wide && { borderRadius: 0 }]}>
       <LinearGradient colors={[glow + '40', 'rgba(21,16,30,0)']} style={st.mainGlow} pointerEvents="none" />
-      <TopBar wide={wide} />
+      {!wide && <TopBar />}
       <View style={{ flex: 1 }}>
         {/* keep tabs mounted so results survive tab switches */}
         <View style={[st.pane, nav.tab !== 'home' && st.hidden]}><HomeTab go={go} prefs={prefs ?? { languages: [], genres: [], artists: [] }} onEdit={onEditTastes} /></View>
