@@ -61,6 +61,22 @@ const LB = 'https://api.listenbrainz.org/1'; // only for artist popularity
 const CONTACT = 'https://example.com/mujik';
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+const covers = new Map<string, Promise<string>>();
+/** A cover found by song name, for tracks whose own artwork is missing (the Cover Art Archive has many gaps). */
+export function findCover(title: string, artist: string): Promise<string> {
+  const main = artist.split(/,| & | feat\.? | ft\.? | w\/ /i)[0];
+  const term = `${main} ${title}`.trim();
+  let hit = covers.get(term);
+  if (!hit) {
+    hit = fetch('https://itunes.apple.com/search?' + new URLSearchParams({ term, entity: 'song', limit: '1' }))
+      .then((r) => r.json())
+      .then((d) => String(d.results?.[0]?.artworkUrl100 || '').replace('100x100', '400x400'))
+      .catch(() => { covers.delete(term); return ''; });
+    covers.set(term, hit);
+  }
+  return hit;
+}
+
 export const artUrl = (type: 'release' | 'release-group', id: string) =>
   `https://coverartarchive.org/${type}/${id}/front-250`;
 

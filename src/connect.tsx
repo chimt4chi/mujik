@@ -6,6 +6,7 @@ import React, { createContext, useCallback, useContext, useEffect, useRef, useSt
 import { Modal, Platform, Pressable, Text, View } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Ionicons } from '@expo/vector-icons';
+import { Icon } from './icon';
 import type { Track } from './api';
 import { authFetch } from './auth';
 import { hasPending } from './persist';
@@ -134,7 +135,7 @@ export function ConnectProvider({ children }: { children: React.ReactNode }) {
             {!devices.length && <Text style={{ color: C.dim, lineHeight: 20 }}>Open Mujik on another phone or computer and sign in to the same account to see it here.</Text>}
             {devices.map((d) => (
               <View key={d.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 12, marginBottom: 10, borderRadius: 26, backgroundColor: d.state?.playing ? 'rgba(92,224,192,0.14)' : '#3A2E57' }}>
-                {d.state ? <Art uri={d.state.art} seed={d.state.title} size={44} /> : <Ionicons name={/Android|iPhone/.test(d.name) ? 'phone-portrait-outline' : 'desktop-outline'} size={44} color={C.dim} />}
+                {d.state ? <Art uri={d.state.art} seed={d.state.title} size={44} /> : <Icon name={/Android|iPhone/.test(d.name) ? 'phone-portrait-outline' : 'desktop-outline'} size={44} color={C.dim} />}
                 <View style={{ flex: 1, minWidth: 0 }}>
                   <Text numberOfLines={1} style={{ color: d.state?.playing ? C.mint : C.text, fontWeight: '700' }}>{d.name}</Text>
                   <Text numberOfLines={1} style={{ color: C.dim, fontSize: 13 }}>{d.state ? `${d.state.playing ? 'Playing' : 'Paused'}: ${d.state.title} · ${d.state.artist}` : 'Nothing playing'}</Text>

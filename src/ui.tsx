@@ -5,7 +5,9 @@ import {
 import { LinearGradient } from 'expo-linear-gradient';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Ionicons } from '@expo/vector-icons';
-import { UserError, Credit, artistCredits, resolveArtistId, ArtistPage, Group, Playlist, SearchAll, Track, albumTracks, artistPage, artistPhoto, releaseTracks, findArtistId, playlistTracks, getLyrics, Lyrics, artistInfo, ArtistInfo, tasteSongs } from './api';
+import { Icon } from './icon';
+import { pushBack } from './back';
+import { UserError, Credit, artistCredits, resolveArtistId, ArtistPage, Group, Playlist, SearchAll, Track, albumTracks, artistPage, artistPhoto, releaseTracks, findArtistId, playlistTracks, findCover, getLyrics, Lyrics, artistInfo, ArtistInfo, tasteSongs } from './api';
 import { useStore } from './store';
 import { DevicesButton, deviceName, useConnect } from './connect';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -42,9 +44,22 @@ export const tint = (seed: string) => duskPair(seed)[0];
 const fmt = (s: number) => (isFinite(s) && s > 0 ? `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}` : '0:00');
 
 /* ---------- Artwork (generated tile when there is no cover) ---------- */
-export function Art({ uri, size, seed = '', round, radius }: { uri?: string; size: number; seed?: string; round?: boolean; radius?: number }) {
+export function Art({ uri: own, size, seed = '', by, round, radius }: { uri?: string; size: number; seed?: string; round?: boolean; radius?: number;
+  /** The artist, for a song: lets a missing cover be looked up by name. */
+  by?: string }) {
   // Which uri failed to load, so a new uri is tried again without an effect.
   const [failed, setFailed] = useState('');
+  const missing = !!by && (!own || failed === own);
+  const [found, setFound] = useState({ key: '', uri: '' });
+  const key = `${seed}|${by}`;
+  useEffect(() => {
+    if (!missing) return;
+    let live = true;
+    findCover(seed, by!).then((u) => live && u && setFound({ key, uri: u }));
+    return () => { live = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [missing, key]);
+  const uri = missing && found.key === key ? found.uri : own;
   const r = round ? size / 2 : (radius ?? Math.round(size * 0.22));
   if (uri && failed !== uri) {
     return <Image source={{ uri }} onError={() => setFailed(uri)} style={{ width: size, height: size, borderRadius: r, backgroundColor: C.cardHover }} />;
@@ -53,7 +68,7 @@ export function Art({ uri, size, seed = '', round, radius }: { uri?: string; siz
     <LinearGradient colors={softPair(seed, 0.65)} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}
       style={{ width: size, height: size, borderRadius: r, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
       <View style={{ position: 'absolute', right: -size * 0.28, top: -size * 0.28, width: size * 0.8, height: size * 0.8, borderRadius: size * 0.4, borderWidth: size * 0.14, borderColor: 'rgba(255,255,255,0.1)' }} />
-      <Ionicons name={round ? 'person' : 'musical-notes'} size={size * 0.36} color="rgba(247,241,255,0.7)" />
+      <Icon name={round ? 'person' : 'musical-notes'} size={size * 0.36} color="rgba(247,241,255,0.7)" />
     </LinearGradient>
   );
 }
@@ -62,7 +77,7 @@ export function Art({ uri, size, seed = '', round, radius }: { uri?: string; siz
 export function IconBtn({ name, onPress, size = 22, color = C.dim, style }: { name: IconName; onPress: () => void; size?: number; color?: string; style?: object }) {
   return (
     <Pressable onPress={onPress} hitSlop={8} style={({ hovered, pressed }: any) => [s.iconBtn, { opacity: pressed ? 0.6 : 1 }, style]}>
-      {({ hovered }: any) => <Ionicons name={name} size={size} color={hovered ? C.text : color} />}
+      {({ hovered }: any) => <Icon name={name} size={size} color={hovered ? C.text : color} />}
     </Pressable>
   );
 }
@@ -81,7 +96,7 @@ export function GreenPlay({ onPress, size = 48, icon = 'play' }: { onPress: () =
       { width: size, height: size, borderRadius: size / 2, backgroundColor: C.green, alignItems: 'center', justifyContent: 'center' },
       hovered && { transform: [{ scale: 1.06 }] }, pressed && { transform: [{ scale: 0.96 }] },
     ]}>
-      <Ionicons name={icon} size={size * 0.5} color="#1A0F14" style={icon === 'play' ? { marginLeft: size * 0.05 } : undefined} />
+      <Icon name={icon} size={size * 0.5} color="#1A0F14" style={icon === 'play' ? { marginLeft: size * 0.05 } : undefined} />
     </Pressable>
   );
 }
@@ -132,7 +147,7 @@ function Skeleton() {
 export function EmptyState({ icon, title, text }: { icon: IconName; title: string; text?: string }) {
   return (
     <View style={{ alignItems: 'center', padding: 40, gap: 10 }}>
-      <Ionicons name={icon} size={56} color={C.faint} />
+      <Icon name={icon} size={56} color={C.faint} />
       <Text style={{ color: C.text, fontSize: 22, fontWeight: '800', textAlign: 'center' }}>{title}</Text>
       {!!text && <Text style={{ color: C.dim, textAlign: 'center', lineHeight: 21, maxWidth: 360 }}>{text}</Text>}
     </View>
@@ -147,7 +162,7 @@ export function QuickPick({ t, onPress }: { t: Track; onPress: () => void }) {
     <Pressable onPress={onPress} style={({ hovered }: any) => [s.quick, hovered && { backgroundColor: 'rgba(255,255,255,0.2)' }]}>
       {({ hovered }: any) => (
         <>
-          <Art uri={t.art} seed={t.title} size={56} radius={0} />
+          <Art uri={t.art} seed={t.title} by={t.artist} size={56} radius={0} />
           <Text numberOfLines={2} style={[s.quickTitle, active && { color: C.green }]}>{t.title}</Text>
           {active && playing ? <View style={{ marginRight: 14 }}><Equalizer active /></View>
             : hovered ? <View style={{ marginRight: 8 }}><GreenPlay size={36} onPress={onPress} /></View> : null}
@@ -166,7 +181,7 @@ export function Card({ title, sub, art, round, onPress, active, size = 160, trac
       {({ hovered }: any) => (
         <>
           <View>
-            <Art uri={art} seed={title} size={size} round={round} radius={8} />
+            <Art uri={art} seed={title} by={track?.artist} size={size} round={round} radius={8} />
             {(hovered || active) && (
               <View style={s.cardPlay}>
                 <GreenPlay size={44} onPress={onPress} icon={active && playing ? 'pause' : 'play'} />
@@ -221,7 +236,7 @@ export function NewPlaylistBox({ first, onCreated, autoFocus }: { first?: Track;
 function MenuItem({ icon, label, onPress, color = C.text }: { icon: IconName; label: string; onPress: () => void; color?: string }) {
   return (
     <Pressable onPress={onPress} style={({ hovered }: any) => [{ flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 16, paddingVertical: 12 }, hovered && { backgroundColor: 'rgba(255,255,255,0.08)' }]}>
-      <Ionicons name={icon} size={20} color={color === C.text ? C.dim : color} />
+      <Icon name={icon} size={20} color={color === C.text ? C.dim : color} />
       <Text numberOfLines={1} style={{ color, fontSize: 15, fontWeight: '600', flex: 1 }}>{label}</Text>
     </Pressable>
   );
@@ -244,7 +259,7 @@ export function MoreButton({ t, size = 20, onRemove }: { t: Track; size?: number
           <Pressable onPress={() => {}} style={{ width: '100%', maxWidth: 340, maxHeight: '80%', backgroundColor: '#2B2142', borderRadius: 10, overflow: 'hidden' }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, borderBottomWidth: 1, borderBottomColor: 'rgba(255,255,255,0.08)' }}>
               {view === 'playlists' && <IconBtn name="chevron-back" size={22} color={C.text} onPress={() => setView('main')} style={{ width: 28, height: 28 }} />}
-              <Art uri={t.art} seed={t.title} size={44} />
+              <Art uri={t.art} seed={t.title} by={t.artist} size={44} />
               <View style={{ flex: 1, minWidth: 0 }}>
                 <Text numberOfLines={1} style={s.title}>{t.title}</Text>
                 <Text numberOfLines={1} style={s.sub}>{view === 'playlists' ? 'Add to playlist' : t.artist}</Text>
@@ -319,13 +334,13 @@ function TrackRow({ t, i, tracks, wide }: { t: Track; i: number; tracks: Track[]
         <>
           {wide && (
             <View style={{ width: 28, alignItems: 'center' }}>
-              {hovered ? <Ionicons name="play" size={16} color={C.text} />
+              {hovered ? <Icon name="play" size={16} color={C.text} />
                 : active && playing ? <Equalizer active />
                 : <Text style={{ color: active ? C.green : C.dim, fontSize: 15 }}>{i + 1}</Text>}
             </View>
           )}
           <View>
-            <Art uri={t.art} seed={t.title} size={44} />
+            <Art uri={t.art} seed={t.title} by={t.artist} size={44} />
             {!wide && active && playing && (
               <View style={s.eqOverlay}><Equalizer active /></View>
             )}
@@ -377,7 +392,13 @@ export function Browser({ root, empty, header }: { root: Page | null; empty?: Re
   const err = ready ? res.err : '';
   const loading = !!page && !ready;
 
-  const push = (title: string, load: () => Promise<Items>, label?: string, extra?: Partial<Page>) => setOver({ root, pages: [...pushed, { title, load, label, ...extra }] });
+  const steps = useRef<(() => void)[]>([]);
+  useEffect(() => () => { steps.current.splice(0).forEach((drop) => drop()); }, [root?.title]);
+  const push = (title: string, load: () => Promise<Items>, label?: string, extra?: Partial<Page>) => {
+    setOver({ root, pages: [...pushed, { title, load, label, ...extra }] });
+    steps.current.push(pushBack(() => { steps.current.pop(); setOver((o) => ({ root: o.root, pages: o.pages.slice(0, -1) })); }));
+  };
+  const goBack = () => { steps.current.pop()?.(); setOver({ root, pages: pushed.slice(0, -1) }); };
   const drilled = pushed.length > 0 || !!page?.label;
 
   let list: any[] = [];
@@ -426,7 +447,7 @@ export function Browser({ root, empty, header }: { root: Page | null; empty?: Re
           <Text numberOfLines={1} style={s.title}>{g.title}</Text>
           <Text numberOfLines={1} style={s.sub}>{g.kind === 'artist' ? `Artist${g.sub !== 'Artist' ? ' · ' + g.sub : ''}` : g.sub}</Text>
         </View>
-        <Ionicons name="chevron-forward" size={20} color={C.faint} />
+        <Icon name="chevron-forward" size={20} color={C.faint} />
       </Pressable>
     );
   } else if (items && 'playlists' in items) {
@@ -451,8 +472,8 @@ export function Browser({ root, empty, header }: { root: Page | null; empty?: Re
     <View style={{ flex: 1 }}>
       {pushed.length > 0 && (
         <View style={s.crumb}>
-          <Pressable onPress={() => setOver({ root, pages: pushed.slice(0, -1) })} style={s.back}>
-            <Ionicons name="chevron-back" size={22} color={C.text} />
+          <Pressable onPress={goBack} style={s.back}>
+            <Icon name="chevron-back" size={22} color={C.text} />
           </Pressable>
         </View>
       )}
@@ -595,29 +616,57 @@ function AllResults({ r, open }: { r: SearchAll; open: (g: Group) => void }) {
 }
 
 /* ---------- Sliders ---------- */
-function Slider({ value, onChange, height = 4, knob = true, wave = false }: { value: number; onChange: (v: number) => void; height?: number; knob?: boolean; wave?: boolean }) {
+function Slider({ value, onChange, height = 4, knob = true, wave = false, label }: { value: number; onChange: (v: number) => void; height?: number; knob?: boolean; wave?: boolean;
+  /** Seek bar: text for a position, shown above the pointer. When set, the value is applied on release, not on every move. */
+  label?: (v: number) => string }) {
   const [w, setW] = useState(1);
   const [drag, setDrag] = useState<number | null>(null);
+  const [hover, setHover] = useState<number | null>(null);
+  const live = (v: number) => { setDrag(v); if (!label) onChange(v); };
+  
+  const aim = drag ?? hover; // where the pointer is
   const box = useRef<any>(null);
   const left = useRef(0);
   const pct = Math.max(0, Math.min(1, drag ?? value));
   // locationX is relative to whichever child was hit, so use page coordinates against the track's measured left edge.
   const at = (e: any) => Math.max(0, Math.min(1, (e.nativeEvent.pageX - left.current) / w));
+  const release = () => { if (label && held.current.v !== null) onChange(held.current.v); held.current = { down: false, v: null }; setDrag(null); };
+  const held = useRef<{ down: boolean; v: number | null }>({ down: false, v: null });
+  const move = (v: number) => { held.current.v = v; live(v); };
   const start = (e: any) => {
-    box.current?.measureInWindow((x: number) => { left.current = x; const v = at(e); setDrag(v); onChange(v); });
+    const pageX = e.nativeEvent.pageX;
+    held.current = { down: true, v: null };
+    box.current?.measureInWindow((x: number) => {
+      left.current = x;
+      const v = Math.max(0, Math.min(1, (pageX - x) / w));
+      if (held.current.down) move(v); else onChange(v); // a quick click is already over
+    });
   };
+  const under = (e: any) => { const r = e.currentTarget.getBoundingClientRect(); return Math.max(0, Math.min(1, (e.nativeEvent.clientX - r.left) / r.width)); };
   return (
-    <View ref={box} style={{ height: 20, justifyContent: 'center', flex: 1 }} onLayout={(e) => setW(e.nativeEvent.layout.width)}
-      onStartShouldSetResponder={() => true} onMoveShouldSetResponder={() => true}
-      onResponderTerminationRequest={() => false}
-      onResponderGrant={start}
-      onResponderMove={(e) => { const v = at(e); setDrag(v); onChange(v); }}
-      onResponderRelease={() => setDrag(null)} onResponderTerminate={() => setDrag(null)}>
+    <View ref={box} style={[{ height: wave ? 44 : 20, justifyContent: 'center', flex: 1 }, { cursor: 'pointer' } as object]}
+      // the browser has real pointer events; the touch responder is only for phones
+      {...(Platform.OS === 'web' ? ({
+        onPointerDown: (e: any) => { e.currentTarget.setPointerCapture?.(e.pointerId); held.current = { down: true, v: null }; move(under(e)); },
+        onPointerMove: (e: any) => { const v = under(e); setHover(v); if (held.current.down) move(v); },
+        onPointerUp: release,
+        onPointerCancel: () => { held.current = { down: false, v: null }; setDrag(null); },
+        onPointerLeave: () => setHover(null),
+      } as object) : {
+        onStartShouldSetResponder: () => true, onMoveShouldSetResponder: () => true, onResponderTerminationRequest: () => false,
+        onResponderGrant: start, onResponderMove: (e: any) => move(at(e)), onResponderRelease: release, onResponderTerminate: () => setDrag(null),
+      })}>
+      {label && aim !== null && (
+        <View pointerEvents="none" style={{ position: 'absolute', left: `${Math.max(5, Math.min(95, aim * 100))}%`, marginLeft: -22, top: -20, width: 44, paddingVertical: 2, borderRadius: 8, backgroundColor: C.text, alignItems: 'center', zIndex: 2 }}>
+          <Text style={{ color: C.bg, fontSize: 11, fontWeight: '800' }}>{label(aim)}</Text>
+        </View>
+      )}
       {wave ? (
         <View style={{ height: 44, flexDirection: 'row', alignItems: 'center', gap: 3 }}>
           {Array.from({ length: 44 }, (_, i) => (
-            <View key={i} style={{ flex: 1, height: 8 + Math.abs(Math.sin(i * 1.7) * 20 + Math.sin(i * 0.55) * 12), borderRadius: 3, backgroundColor: i / 44 < pct ? C.green : '#4A3D6B' }} />
+            <View key={i} style={{ flex: 1, height: 8 + Math.abs(Math.sin(i * 1.7) * 20 + Math.sin(i * 0.55) * 12), borderRadius: 3, backgroundColor: i / 44 < pct ? C.green : aim !== null && i / 44 < aim ? '#8A74B8' : '#4A3D6B' }} />
           ))}
+          <View pointerEvents="none" style={{ position: 'absolute', left: `${pct * 100}%`, marginLeft: -2, top: 2, width: 4, height: 40, borderRadius: 2, backgroundColor: C.text }} />
         </View>
       ) : (() => { const hovered = drag !== null; return (
         <View>
@@ -641,7 +690,7 @@ function Transport({ big }: { big?: boolean }) {
       <Pressable onPress={togglePlay} style={({ hovered }: any) => [{
         width: big ? 68 : 36, height: big ? 68 : 36, borderRadius: big ? 28 : 18, backgroundColor: C.green, alignItems: 'center', justifyContent: 'center',
       }, hovered && { transform: [{ scale: 1.06 }] }]}>
-        <Ionicons name={playing ? 'pause' : 'play'} size={big ? 34 : 20} color="#1A0F14" style={playing ? undefined : { marginLeft: big ? 4 : 2 }} />
+        <Icon name={playing ? 'pause' : 'play'} size={big ? 34 : 20} color="#1A0F14" style={playing ? undefined : { marginLeft: big ? 4 : 2 }} />
       </Pressable>
       <IconBtn name="play-skip-forward" size={sz} color={big ? C.text : C.dim} onPress={next} />
       <View>
@@ -759,7 +808,7 @@ function QueueRow({ t, onPress, active, playing, right, onRemove }: { t: Track; 
       {({ hovered }: any) => (
         <>
           <View>
-            <Art uri={t.art} seed={t.title} size={44} />
+            <Art uri={t.art} seed={t.title} by={t.artist} size={44} />
             {active && playing && <View style={s.eqOverlay}><Equalizer active /></View>}
           </View>
           <View style={{ flex: 1, minWidth: 0 }}>
@@ -795,7 +844,7 @@ function QueueSearch({ onSearching }: { onSearching: (b: boolean) => void }) {
   return (
     <>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginHorizontal: 16, marginBottom: 8, paddingHorizontal: 12, height: 38, borderRadius: 19, backgroundColor: '#2B2142' }}>
-        <Ionicons name="search" size={16} color={C.dim} />
+        <Icon name="search" size={16} color={C.dim} />
         <TextInput value={text} onChangeText={setText} placeholder="Search songs to add" placeholderTextColor={C.faint} autoCapitalize="none"
           style={{ flex: 1, color: C.text, fontSize: 14, outlineStyle: 'none' } as object} />
         {!!text && <IconBtn name="close" size={16} onPress={() => setText('')} style={{ width: 24, height: 24 }} />}
@@ -806,7 +855,7 @@ function QueueSearch({ onSearching }: { onSearching: (b: boolean) => void }) {
           {res.map((t) => (
             <QueueRow key={t.id} t={t} active={false} playing={false}
               onPress={() => { if (!inQueue(t)) { enqueue(t); setAdded((a) => new Set(a).add(t.id)); } }}
-              right={<Ionicons name={inQueue(t) ? 'checkmark' : 'add'} size={22} color={inQueue(t) ? C.green : C.dim} />} />
+              right={<Icon name={inQueue(t) ? 'checkmark' : 'add'} size={22} color={inQueue(t) ? C.green : C.dim} />} />
           ))}
         </ScrollView>
       )}
@@ -875,7 +924,7 @@ export function PlayBar() {
   return (
     <View style={s.bar}>
       <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 12, minWidth: 0 }}>
-        {current && <Art uri={current.art} seed={current.title} size={56} />}
+        {current && <Art uri={current.art} seed={current.title} by={current.artist} size={56} />}
         <View style={{ minWidth: 0, flexShrink: 1 }}>
           <Pressable disabled={!current || !(current.rgId || current.releaseId)} onPress={() => current && requestOpen('album', current)} style={{ alignSelf: 'flex-start', maxWidth: '100%' }}>
             {({ hovered }: any) => <Text numberOfLines={1} style={[s.title, hovered && current && (current.rgId || current.releaseId) ? { textDecorationLine: 'underline' } : null]}>{current?.title ?? ''}</Text>}
@@ -888,15 +937,15 @@ export function PlayBar() {
         <Transport />
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, width: '100%' }}>
           <Text style={s.time}>{fmt(position)}</Text>
-          <Slider wave value={duration > 0 ? position / duration : 0} onChange={(v) => duration > 0 && seek(v * duration)} height={4} />
+          <Slider wave label={(v) => fmt(v * duration)} value={duration > 0 ? position / duration : 0} onChange={(v) => duration > 0 && seek(v * duration)} height={4} />
           <Text style={s.time}>{fmt(duration)}</Text>
         </View>
       </View>
       <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 8 }}>
         {!!message && <Text numberOfLines={1} style={[s.sub, { marginTop: 0, flexShrink: 1 }]}>{message}</Text>}
         {current && preview && <Text style={s.tag}>PREVIEW</Text>}
-        <IconBtn name="reader-outline" color={lyricsOpen ? C.green : C.dim} onPress={() => current && setLyricsOpen(!lyricsOpen)} />
         <DevicesButton />
+        <IconBtn name="reader-outline" color={lyricsOpen ? C.green : C.dim} onPress={() => current && setLyricsOpen(!lyricsOpen)} />
         <IconBtn name="list" color={queueOpen ? C.green : C.dim} onPress={() => setQueueOpen(!queueOpen)} />
         <IconBtn name={volume === 0 ? 'volume-mute' : volume < 0.5 ? 'volume-low' : 'volume-high'} onPress={() => setVolume(volume === 0 ? 1 : 0)} />
         <View style={{ width: 100 }}><Slider value={volume} onChange={setVolume} /></View>
@@ -917,7 +966,7 @@ export function MiniPlayer() {
       <Pressable onPress={() => setOpen(true)} style={[s.mini, { backgroundColor: '#2B2142', overflow: 'hidden' }]}>
         <View pointerEvents="none" style={{ position: 'absolute', left: -40, top: -40, width: 140, height: 140, borderRadius: 70, backgroundColor: bg, opacity: 0.2 }} />
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-          <Art uri={current.art} seed={current.title} size={44} round />
+          <Art uri={current.art} seed={current.title} by={current.artist} size={44} round />
           <View style={{ flex: 1, minWidth: 0 }}>
             <Text numberOfLines={1} style={s.title}>{current.title}</Text>
             <Text numberOfLines={1} style={[s.sub, { color: 'rgba(255,255,255,0.7)' }]}>{current.artist}</Text>
@@ -983,7 +1032,7 @@ function NowPlaying({ visible, onClose }: { visible: boolean; onClose: () => voi
           <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
             <View style={{ width: art + art * 0.38, height: art, alignItems: 'flex-start' }}>
               <Vinyl size={art * 0.9} seed={current.title} spinning={playing} />
-              <View style={[s.artShadow, { position: 'absolute', left: 0, top: 0, borderRadius: Math.round(art * 0.2) }]}><Art uri={current.art} seed={current.title} size={art} radius={Math.round(art * 0.2)} /></View>
+              <View style={[s.artShadow, { position: 'absolute', left: 0, top: 0, borderRadius: Math.round(art * 0.2) }]}><Art uri={current.art} seed={current.title} by={current.artist} size={art} radius={Math.round(art * 0.2)} /></View>
             </View>
           </View>
           <View style={{ flexDirection: 'row', alignItems: 'center' }}>
@@ -994,7 +1043,7 @@ function NowPlaying({ visible, onClose }: { visible: boolean; onClose: () => voi
             <IconBtn name={isFav(current) ? 'heart' : 'heart-outline'} size={28} color={isFav(current) ? C.green : C.text} onPress={() => toggleFav(current)} />
           </View>
           <View style={{ marginTop: 18 }}>
-            <Slider wave value={duration > 0 ? position / duration : 0} onChange={(v) => duration > 0 && seek(v * duration)} height={4} />
+            <Slider wave label={(v) => fmt(v * duration)} value={duration > 0 ? position / duration : 0} onChange={(v) => duration > 0 && seek(v * duration)} height={4} />
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 2 }}>
               <Text style={s.time}>{fmt(position)}</Text>
               <Text style={s.time}>{fmt(duration)}</Text>

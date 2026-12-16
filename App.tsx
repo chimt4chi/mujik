@@ -10,6 +10,8 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { useFonts } from 'expo-font';
 import { BricolageGrotesque_700Bold, BricolageGrotesque_800ExtraBold } from '@expo-google-fonts/bricolage-grotesque';
 import { Ionicons } from '@expo/vector-icons';
+import { Icon } from './src/icon';
+import { pushBack } from './src/back';
 import { Track, UserError, albumTracks, artistCredits, resolveArtistId, artistPage, audiusTrending, categorySongs, findArtistId, releaseTracks, search, searchAll, tasteSongs, trending } from './src/api';
 import { StoreProvider, useStore } from './src/store';
 import { ConnectProvider, RemoteBar } from './src/connect';
@@ -114,7 +116,7 @@ function HomeTab({ go, prefs, onEdit }: { go: (n: Partial<Nav>) => void; prefs: 
               <Text numberOfLines={2} style={{ color: C.text, fontSize: wide ? 48 : 30, fontFamily: F.display, letterSpacing: -1.2, lineHeight: wide ? 50 : 32, marginTop: 36, maxWidth: '75%' }}>{hero.title}</Text>
               <Text numberOfLines={1} style={{ color: 'rgba(247,241,255,0.75)', fontSize: 15, fontWeight: '500', marginTop: 6 }}>{hero.artist}</Text>
               <Pressable accessibilityLabel="Play" onPress={() => playList(quick, 0)} style={{ position: 'absolute', right: 18, bottom: 18, width: 56, height: 56, borderRadius: 28, backgroundColor: '#15101E', alignItems: 'center', justifyContent: 'center' }}>
-                <Ionicons name="play" size={24} color={C.amber} />
+                <Icon name="play" size={24} color={C.amber} />
               </Pressable>
             </LinearGradient>
           </View>
@@ -154,6 +156,11 @@ function HomeTab({ go, prefs, onEdit }: { go: (n: Partial<Nav>) => void; prefs: 
 function SearchTab() {
   const [text, setText] = useState('');
   const [root, setRoot] = useState<Page | null>(null);
+  const hasRoot = !!root;
+  useEffect(() => {
+    if (!hasRoot) return;
+    return pushBack(() => { setText(''); setRoot(null); });
+  }, [hasRoot]);
   const timer = useRef<any>(null);
   const { navReq, clearNav } = useStore();
   // Recent searches, kept on this device separately for each account.
@@ -202,7 +209,7 @@ function SearchTab() {
   return (
     <View style={{ flex: 1 }}>
       <View style={st.searchBox}>
-        <Ionicons name="search" size={22} color="#1A0F14" />
+        <Icon name="search" size={22} color="#1A0F14" />
         <TextInput value={text} onSubmitEditing={() => { clearTimeout(timer.current); run(text); remember(text); }}
           onChangeText={(v) => {
             setText(v);
@@ -212,7 +219,7 @@ function SearchTab() {
             if (v.trim().length >= 2) timer.current = setTimeout(() => run(v), 400);
           }}
           placeholder="What do you want to play?" placeholderTextColor="#6a6a6a" returnKeyType="search" style={st.input} />
-        {!!text && <Pressable onPress={() => { setText(''); setRoot(null); }}><Ionicons name="close" size={22} color="#1A0F14" /></Pressable>}
+        {!!text && <Pressable onPress={() => { setText(''); setRoot(null); }}><Icon name="close" size={22} color="#1A0F14" /></Pressable>}
       </View>
       {root ? <View style={{ flex: 1 }} onTouchEnd={() => root.radio && remember(root.title)} {...({ onClick: () => root.radio && remember(root.title) } as object)}><Browser root={root} /></View> : (
         <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 24 }}>
@@ -226,7 +233,7 @@ function SearchTab() {
                 {history.map((q) => (
                   <View key={q} style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingLeft: 16, paddingRight: 8, paddingVertical: 8, borderRadius: 999, backgroundColor: C.cardHover }}>
                     <Pressable onPress={() => { setText(q); run(q); remember(q); }}><Text style={{ color: C.text, fontWeight: '700', fontSize: 14 }}>{q}</Text></Pressable>
-                    <Pressable accessibilityLabel={`Remove ${q}`} hitSlop={8} onPress={() => saveHistory((h) => h.filter((x) => x !== q))}><Ionicons name="close" size={16} color={C.dim} /></Pressable>
+                    <Pressable accessibilityLabel={`Remove ${q}`} hitSlop={8} onPress={() => saveHistory((h) => h.filter((x) => x !== q))}><Icon name="close" size={16} color={C.dim} /></Pressable>
                   </View>
                 ))}
               </View>
@@ -264,8 +271,8 @@ function LibraryTab({ lib, setLib }: { lib: Lib; setLib: (l: Lib) => void }) {
   }, [lib, favs, queue]);
   return (
     <View style={{ flex: 1 }}>
-      <Text style={st.pageTitle}>Your Library</Text>
-      <Pills items={wide ? LIBS : [...LIBS, ['queue', 'Queue'] as const]} value={lib} onChange={setLib} />
+      <Text style={st.pageTitle}>{wide ? LIBS.find(([k]) => k === lib)?.[1] ?? 'Your Library' : 'Your Library'}</Text>
+      {!wide && <Pills items={[...LIBS, ['queue', 'Queue'] as const]} value={lib} onChange={setLib} />}
       {lib === 'stats' ? <StatsScreen /> : (
         <Browser root={root} empty={<EmptyState icon="library-outline" title="Nothing here yet" text="Songs you like or queue will show up here." />} />
       )}
@@ -277,7 +284,7 @@ function LibraryTab({ lib, setLib }: { lib: Lib; setLib: (l: Lib) => void }) {
 function Logo({ compact }: { compact?: boolean }) {
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: compact ? 'center' : undefined, gap: 10 }}>
-      <View style={st.logo}><Ionicons name="musical-notes" size={20} color="#1A0F14" /></View>
+      <View style={st.logo}><Icon name="musical-notes" size={20} color="#1A0F14" /></View>
       {!compact && <Text style={{ color: C.text, fontSize: 22, fontWeight: '900', letterSpacing: -0.5 }}>Mujik</Text>}
     </View>
   );
@@ -288,7 +295,7 @@ function NavItem({ icon, active, label, onPress, compact }: { icon: IconName; ac
     <Pressable onPress={onPress} style={[st.navItem, compact && { justifyContent: 'center', paddingHorizontal: 0 }]}>
       {({ hovered }: any) => (
         <>
-          <Ionicons name={icon} size={26} color={active || hovered ? C.text : C.dim} />
+          <Icon name={icon} size={26} color={active || hovered ? C.text : C.dim} />
           {!compact && <Text style={{ color: active || hovered ? C.text : C.dim, fontSize: 16, fontWeight: '700' }}>{label}</Text>}
         </>
       )}
@@ -312,7 +319,7 @@ function Sidebar({ nav, go }: { nav: Nav; go: (n: Partial<Nav>) => void; collaps
       {items.map((it) => (
         <Pressable key={it.label} accessibilityLabel={it.label} onPress={it.press}
           style={({ hovered }: any) => ({ width: 66, paddingTop: 11, paddingBottom: 8, borderRadius: 22, alignItems: 'center', gap: 4, backgroundColor: it.on ? C.cardHover : hovered ? 'rgba(247,241,255,0.06)' : 'transparent' })}>
-          <Ionicons name={it.icon} size={24} color={it.on ? C.amber : C.dim} />
+          <Icon name={it.icon} size={24} color={it.on ? C.amber : C.dim} />
           <Text style={{ color: it.on ? C.amber : C.dim, fontSize: 11, fontWeight: '700' }}>{it.label}</Text>
         </Pressable>
       ))}
@@ -353,12 +360,12 @@ function TopBar({ rail }: { rail?: boolean }) {
             </View>
             {Platform.OS !== 'web' && (
               <Pressable disabled={checking} onPress={async () => { setChecking(true); const m = await checkNow(); setChecking(false); setOpen(false); notify(m); }} style={({ hovered }: any) => [{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 16 }, hovered && { backgroundColor: 'rgba(255,255,255,0.08)' }]}>
-                <Ionicons name="cloud-download-outline" size={20} color={C.dim} />
+                <Icon name="cloud-download-outline" size={20} color={C.dim} />
                 <Text style={{ color: C.text, fontSize: 15, fontWeight: '600' }}>{checking ? 'Checking…' : 'Check for updates'}</Text>
               </Pressable>
             )}
             <Pressable onPress={() => { setOpen(false); void signOut(); }} style={({ hovered }: any) => [{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 16 }, hovered && { backgroundColor: 'rgba(255,255,255,0.08)' }]}>
-              <Ionicons name="log-out-outline" size={20} color={C.dim} />
+              <Icon name="log-out-outline" size={20} color={C.dim} />
               <Text style={{ color: C.text, fontSize: 15, fontWeight: '600' }}>Sign out</Text>
             </Pressable>
           </Pressable>
@@ -377,7 +384,7 @@ function BottomTabs({ nav, go }: { nav: Nav; go: (n: Partial<Nav>) => void }) {
         const active = nav.tab === k;
         return (
           <Pressable key={k} onPress={() => go({ tab: k })} style={[st.tab, active && { backgroundColor: 'rgba(255,181,71,0.14)' }]}>
-            <Ionicons name={active ? on : off} size={23} color={active ? C.amber : C.dim} />
+            <Icon name={active ? on : off} size={23} color={active ? C.amber : C.dim} />
             <Text style={{ color: active ? C.amber : C.dim, fontSize: 11, marginTop: 2, fontWeight: '700' }}>{label === 'Your Library' ? 'Shelf' : label}</Text>
           </Pressable>
         );
@@ -424,7 +431,15 @@ function Shell() {
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
   }, []);
-  const go = (n: Partial<Nav>) => { setNav((p) => ({ ...p, ...n })); store.setLyricsOpen(false); };
+  const navRef = useRef(nav); navRef.current = nav;
+  const go = (n: Partial<Nav>) => {
+    const from = navRef.current;
+    const to = { ...from, ...n };
+    if (to.tab !== from.tab || (to.tab === 'library' && to.lib !== from.lib)) pushBack(() => setNav(from));
+    navRef.current = to;
+    setNav(to);
+    store.setLyricsOpen(false);
+  };
   // On the lyrics page the player bar fades out after a few seconds without input and returns on movement.
   const [idle, setIdle] = useState(false);
   const [lyricsFull, setLyricsFull] = useState(false);
