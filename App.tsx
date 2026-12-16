@@ -156,6 +156,20 @@ function SearchTab() {
   const [root, setRoot] = useState<Page | null>(null);
   const timer = useRef<any>(null);
   const { navReq, clearNav } = useStore();
+  // Recent searches, kept on this device separately for each account.
+  const { auth } = useAuth();
+  const historyKey = `mujik.searches.${auth?.user.id ?? ''}`;
+  const [history, setHistory] = useState<string[]>([]);
+  useEffect(() => { AsyncStorage.getItem(historyKey).then((v) => setHistory(JSON.parse(v || '[]'))).catch(() => {}); }, [historyKey]);
+  const saveHistory = (next: (h: string[]) => string[]) => setHistory((h) => {
+    const n = next(h);
+    AsyncStorage.setItem(historyKey, JSON.stringify(n)).catch(() => {});
+    return n;
+  });
+  const remember = (q: string) => {
+    q = q.trim();
+    if (q.length >= 2) saveHistory((h) => [q, ...h.filter((x) => x.toLowerCase() !== q.toLowerCase())].slice(0, 12));
+  };
   // Open an artist/album requested from elsewhere (player bar).
   useEffect(() => {
     if (!navReq || navReq.kind === 'queue' || !navReq.track) return;
@@ -189,7 +203,7 @@ function SearchTab() {
     <View style={{ flex: 1 }}>
       <View style={st.searchBox}>
         <Ionicons name="search" size={22} color="#1A0F14" />
-        <TextInput value={text} onSubmitEditing={() => { clearTimeout(timer.current); run(text); }}
+        <TextInput value={text} onSubmitEditing={() => { clearTimeout(timer.current); run(text); remember(text); }}
           onChangeText={(v) => {
             setText(v);
             clearTimeout(timer.current);
@@ -200,8 +214,24 @@ function SearchTab() {
           placeholder="What do you want to play?" placeholderTextColor="#6a6a6a" returnKeyType="search" style={st.input} />
         {!!text && <Pressable onPress={() => { setText(''); setRoot(null); }}><Ionicons name="close" size={22} color="#1A0F14" /></Pressable>}
       </View>
-      {root ? <Browser root={root} /> : (
+      {root ? <View style={{ flex: 1 }} onTouchEnd={() => root.radio && remember(root.title)} {...({ onClick: () => root.radio && remember(root.title) } as object)}><Browser root={root} /></View> : (
         <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 24 }}>
+          {history.length > 0 && (
+            <>
+              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingRight: 20 }}>
+                <Text style={st.sectionTitle}>Recent searches</Text>
+                <Pressable onPress={() => saveHistory(() => [])}><Text style={{ color: C.dim, fontWeight: '700' }}>Clear</Text></Pressable>
+              </View>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingHorizontal: 16 }}>
+                {history.map((q) => (
+                  <View key={q} style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingLeft: 16, paddingRight: 8, paddingVertical: 8, borderRadius: 999, backgroundColor: C.cardHover }}>
+                    <Pressable onPress={() => { setText(q); run(q); remember(q); }}><Text style={{ color: C.text, fontWeight: '700', fontSize: 14 }}>{q}</Text></Pressable>
+                    <Pressable accessibilityLabel={`Remove ${q}`} hitSlop={8} onPress={() => saveHistory((h) => h.filter((x) => x !== q))}><Ionicons name="close" size={16} color={C.dim} /></Pressable>
+                  </View>
+                ))}
+              </View>
+            </>
+          )}
           <Text style={st.sectionTitle}>Browse all</Text>
           <View style={st.genreGrid}>
             {GENRES.map(([name, color]) => (
