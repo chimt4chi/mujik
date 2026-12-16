@@ -17,7 +17,7 @@ const FEATHER: Record<string, keyof typeof Feather.glyphMap> = {
   'log-out-outline': 'log-out', 'cloud-download-outline': 'download-cloud',
 };
 const SOLID: Record<string, keyof typeof MaterialCommunityIcons.glyphMap> = {
-  'reader-outline': 'comment-quote-outline',
+  'reader-outline': 'microphone-variant', // a handheld stage mic, the usual sign for sing-along lyrics
   play: 'play', pause: 'pause', 'play-skip-back': 'skip-previous', 'play-skip-forward': 'skip-next', heart: 'heart',
 };
 /** Material's solid glyphs sit small inside their box, so they are drawn a little larger. */
