@@ -880,7 +880,7 @@ export function PlayBar() {
 
 /* ---------- Mobile mini player + full-screen Now Playing ---------- */
 export function MiniPlayer() {
-  const { current, playing, togglePlay, position, duration, toggleFav, isFav, message, shuffle, repeat, toggleShuffle, cycleRepeat } = useStore();
+  const { current, playing, togglePlay, position, duration, seek, toggleFav, isFav, message, shuffle, repeat, toggleShuffle, cycleRepeat } = useStore();
   const [open, setOpen] = useState(false);
   if (!current) return !!message ? <Text style={s.toast}>{message}</Text> : null;
   const bg = tint(current.title);
@@ -899,9 +899,9 @@ export function MiniPlayer() {
         </View>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 4 }}>
           <IconBtn name="shuffle" size={18} color={shuffle ? C.green : 'rgba(255,255,255,0.8)'} onPress={toggleShuffle} />
-          <View style={{ flex: 1, height: 2, borderRadius: 1, backgroundColor: 'rgba(255,255,255,0.3)' }}>
-            <View style={{ height: 2, borderRadius: 1, backgroundColor: '#fff', width: `${duration > 0 ? Math.min(100, (position / duration) * 100) : 0}%` }} />
-          </View>
+          <Text style={[s.time, { color: 'rgba(255,255,255,0.85)', width: 36 }]}>{fmt(position)}</Text>
+          <Slider value={duration > 0 ? position / duration : 0} onChange={(v) => duration > 0 && seek(v * duration)} height={3} />
+          <Text style={[s.time, { color: 'rgba(255,255,255,0.85)', width: 36, textAlign: 'right' }]}>{fmt(duration)}</Text>
           <View>
             <IconBtn name="repeat" size={18} color={repeat === 'off' ? 'rgba(255,255,255,0.8)' : C.green} onPress={cycleRepeat} />
             {repeat === 'one' && <Text style={{ position: 'absolute', right: -2, top: -2, color: C.green, fontSize: 9, fontWeight: '900' }}>1</Text>}
