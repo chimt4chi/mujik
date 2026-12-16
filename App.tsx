@@ -300,7 +300,8 @@ function Sidebar({ nav, go }: { nav: Nav; go: (n: Partial<Nav>) => void; collaps
   const items: { label: string; icon: IconName; on: boolean; press: () => void }[] = [
     { label: 'Tonight', icon: 'home-outline', on: nav.tab === 'home', press: () => go({ tab: 'home' }) },
     { label: 'Find', icon: 'search-outline', on: nav.tab === 'search', press: () => go({ tab: 'search' }) },
-    { label: 'Shelf', icon: 'library-outline', on: nav.tab === 'library' && nav.lib !== 'stats', press: () => go({ tab: 'library', lib: nav.lib === 'stats' ? 'favorites' : nav.lib }) },
+    { label: 'Liked', icon: 'heart-outline', on: nav.tab === 'library' && nav.lib === 'favorites', press: () => go({ tab: 'library', lib: 'favorites' }) },
+    { label: 'Playlists', icon: 'albums-outline', on: nav.tab === 'library' && nav.lib === 'playlists', press: () => go({ tab: 'library', lib: 'playlists' }) },
     { label: 'Pulse', icon: 'stats-chart-outline', on: nav.tab === 'library' && nav.lib === 'stats', press: () => go({ tab: 'library', lib: 'stats' }) },
   ];
   return (
