@@ -14,7 +14,7 @@ import { Track, UserError, albumTracks, artistCredits, resolveArtistId, artistPa
 import { StoreProvider, useStore } from './src/store';
 import { ConnectProvider, RemoteBar } from './src/connect';
 import { YouTubeHost } from './src/YouTubeHost';
-import { Art, Browser, IconBtn, LyricsView, NewPlaylistBox, QueuePanel, C, F, duskPair, Card, EmptyState, GreenPlay, IconName, MiniPlayer, NowPanel, Page, PlayBar, Pill, QuickPick, Shelf, tint, useWide } from './src/ui';
+import { Art, Browser, IconBtn, LyricsView, NewPlaylistBox, QueuePanel, C, F, duskPair, softPair, Card, EmptyState, GreenPlay, IconName, MiniPlayer, NowPanel, Page, PlayBar, Pill, QuickPick, Shelf, tint, useWide } from './src/ui';
 import { StatsScreen } from './src/StatsScreen';
 import { Onboarding } from './src/Onboarding';
 import { getPlaylists, usePlaylists } from './src/playlists';
@@ -99,7 +99,7 @@ function HomeTab({ go, prefs, onEdit }: { go: (n: Partial<Nav>) => void; prefs: 
       {(() => {
         const hero = current ?? quick[0];
         if (!hero) return null;
-        const [c1, c2] = duskPair(hero.title);
+        const [c1, c2] = softPair(hero.title);
         return (
           <View style={{ marginHorizontal: 16, marginBottom: 14 }}>
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 14 }}>
@@ -108,10 +108,10 @@ function HomeTab({ go, prefs, onEdit }: { go: (n: Partial<Nav>) => void; prefs: 
               ))}
             </View>
             <LinearGradient colors={[c1, c2]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ borderRadius: 36, overflow: 'hidden', padding: 22, minHeight: 200 }}>
-              <View pointerEvents="none" style={{ position: 'absolute', right: -60, top: -60, width: 230, height: 230, borderRadius: 115, borderWidth: 40, borderColor: 'rgba(255,255,255,0.22)' }} />
-              <Text style={{ color: 'rgba(26,15,20,0.75)', fontSize: 12, fontWeight: '800', letterSpacing: 1.4 }}>{current ? 'PICK UP THE THREAD' : 'TONIGHT’S PICK'}</Text>
-              <Text numberOfLines={2} style={{ color: '#1A0F14', fontSize: wide ? 48 : 30, fontFamily: F.display, letterSpacing: -1.2, lineHeight: wide ? 50 : 32, marginTop: 36, maxWidth: '75%' }}>{hero.title}</Text>
-              <Text numberOfLines={1} style={{ color: 'rgba(26,15,20,0.8)', fontSize: 15, fontWeight: '500', marginTop: 6 }}>{hero.artist}</Text>
+              <View pointerEvents="none" style={{ position: 'absolute', right: -60, top: -60, width: 230, height: 230, borderRadius: 115, borderWidth: 40, borderColor: 'rgba(255,255,255,0.08)' }} />
+              <Text style={{ color: C.amber, fontSize: 12, fontWeight: '800', letterSpacing: 1.4 }}>{current ? 'PICK UP THE THREAD' : 'TONIGHT’S PICK'}</Text>
+              <Text numberOfLines={2} style={{ color: C.text, fontSize: wide ? 48 : 30, fontFamily: F.display, letterSpacing: -1.2, lineHeight: wide ? 50 : 32, marginTop: 36, maxWidth: '75%' }}>{hero.title}</Text>
+              <Text numberOfLines={1} style={{ color: 'rgba(247,241,255,0.75)', fontSize: 15, fontWeight: '500', marginTop: 6 }}>{hero.artist}</Text>
               <Pressable accessibilityLabel="Play" onPress={() => (current ? store.togglePlay() : playList(quick, 0))} style={{ position: 'absolute', right: 18, bottom: 18, width: 56, height: 56, borderRadius: 28, backgroundColor: '#15101E', alignItems: 'center', justifyContent: 'center' }}>
                 <Ionicons name={current && store.playing ? 'pause' : 'play'} size={24} color={C.amber} />
               </Pressable>
@@ -207,8 +207,8 @@ function SearchTab() {
               <View key={name} style={st.genreCell}>
                 <Pressable onPress={() => { clearTimeout(timer.current); track('search', { kind: 'category', category: name }); setText(name); setRoot({ title: `${name} songs`, load: async () => ({ tracks: await categorySongs(name) }) }); }}
                   style={({ hovered }: any) => [st.genre, hovered && { transform: [{ scale: 1.02 }] }]}>
-                  <LinearGradient colors={duskPair(name)} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={StyleSheet.absoluteFill} />
-                  <View style={{ position: 'absolute', right: -26, bottom: -26, width: 100, height: 100, borderRadius: 50, backgroundColor: 'rgba(255,255,255,0.25)' }} />
+                  <LinearGradient colors={softPair(name)} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={StyleSheet.absoluteFill} />
+                  <View style={{ position: 'absolute', right: -26, bottom: -26, width: 100, height: 100, borderRadius: 50, backgroundColor: 'rgba(255,255,255,0.08)' }} />
                   <Text style={st.genreText}>{name}</Text>
                 </Pressable>
               </View>
@@ -430,7 +430,7 @@ function Shell() {
 
   const main = (
     <View style={[st.main, !wide && { borderRadius: 0 }]}>
-      <LinearGradient colors={[glow, 'rgba(21,16,30,0)']} style={st.mainGlow} pointerEvents="none" />
+      <LinearGradient colors={[glow + '40', 'rgba(21,16,30,0)']} style={st.mainGlow} pointerEvents="none" />
       <TopBar wide={wide} />
       <View style={{ flex: 1 }}>
         {/* keep tabs mounted so results survive tab switches */}
@@ -518,7 +518,7 @@ const st = StyleSheet.create({
   genreGrid: { flexDirection: 'row', flexWrap: 'wrap', paddingHorizontal: 12 },
   genreCell: { width: '50%', padding: 4, minWidth: 150, flexGrow: 1, maxWidth: '50%' },
   genre: { height: 104, borderRadius: 28, padding: 14, overflow: 'hidden' },
-  genreText: { color: '#1A0F14', fontSize: 21, fontFamily: F.display, letterSpacing: -0.5 },
+  genreText: { color: '#F7F1FF', fontSize: 21, fontFamily: F.display, letterSpacing: -0.5 },
   genreIcon: { position: 'absolute', right: -6, bottom: -6, transform: [{ rotate: '22deg' }] },
   pageTitle: { color: C.text, fontSize: 32, fontFamily: F.display, paddingHorizontal: 20, paddingTop: 4, letterSpacing: -0.6 },
   panelCard: { marginHorizontal: 16, marginTop: 16, padding: 20, borderRadius: 28, backgroundColor: C.card },

@@ -28,6 +28,9 @@ export const C = {
 export const F = { display: 'BricolageGrotesque_800ExtraBold', displayB: 'BricolageGrotesque_700Bold' };
 const DUSK: [string, string][] = [['#FF6B5B', '#7A3BFF'], ['#FFB547', '#FF6B5B'], ['#6FB6FF', '#B79CFF'], ['#5CE0C0', '#2A6BFF'], ['#FF7EB6', '#FFB547'], ['#B79CFF', '#FF7EB6'], ['#6FB6FF', '#5CE0C0'], ['#FF6B5B', '#FFB547']];
 export const duskPair = (seed: string) => DUSK[hash(seed) % DUSK.length];
+/** The same two colours sunk into the background, for large surfaces (cards, tiles, covers) that would glare at full strength. */
+const sink = (hex: string, keep: number) => '#' + [1, 3, 5].map((i) => Math.round(parseInt(hex.slice(i, i + 2), 16) * keep + parseInt(['15', '10', '1E'][(i - 1) / 2], 16) * (1 - keep)).toString(16).padStart(2, '0')).join('');
+export const softPair = (seed: string, keep = 0.45): [string, string] => { const [a, b] = duskPair(seed); return [sink(a, keep), sink(b, keep * 0.7)]; };
 const NATIVE = Platform.OS !== 'web';
 export const useWide = () => useWindowDimensions().width >= 900;
 export type IconName = keyof typeof Ionicons.glyphMap;
@@ -46,10 +49,10 @@ export function Art({ uri, size, seed = '', round, radius }: { uri?: string; siz
     return <Image source={{ uri }} onError={() => setFailed(uri)} style={{ width: size, height: size, borderRadius: r, backgroundColor: C.cardHover }} />;
   }
   return (
-    <LinearGradient colors={duskPair(seed)} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}
+    <LinearGradient colors={softPair(seed, 0.65)} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}
       style={{ width: size, height: size, borderRadius: r, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
-      <View style={{ position: 'absolute', right: -size * 0.28, top: -size * 0.28, width: size * 0.8, height: size * 0.8, borderRadius: size * 0.4, borderWidth: size * 0.14, borderColor: 'rgba(255,255,255,0.22)' }} />
-      <Ionicons name={round ? 'person' : 'musical-notes'} size={size * 0.36} color="rgba(26,15,20,0.7)" />
+      <View style={{ position: 'absolute', right: -size * 0.28, top: -size * 0.28, width: size * 0.8, height: size * 0.8, borderRadius: size * 0.4, borderWidth: size * 0.14, borderColor: 'rgba(255,255,255,0.1)' }} />
+      <Ionicons name={round ? 'person' : 'musical-notes'} size={size * 0.36} color="rgba(247,241,255,0.7)" />
     </LinearGradient>
   );
 }
