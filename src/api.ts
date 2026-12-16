@@ -950,7 +950,7 @@ export async function findMusicVideo(t: Track): Promise<string> {
   return id;
 }
 
-export type SongStats = { /** YouTube views of the song's own upload, e.g. "729M" */ views: string; /** length in ms (0 when unknown) */ ms: number };
+export type SongStats = { /** YouTube views of the song's own upload, e.g. "729M" */ views: string; /** the same as a number, for sorting */ count: number; /** length in ms (0 when unknown) */ ms: number };
 const statsCache = new Map<string, Promise<SongStats>>();
 export function songStats(t: Track): Promise<SongStats> {
   let hit = statsCache.get(t.id);
@@ -964,7 +964,7 @@ export function songStats(t: Track): Promise<SongStats> {
         .map((v) => Number(String(v.viewCount?.text || '').replace(/\D/g, '')) || 0);
       const n = Math.max(0, ...counts);
       const views = !n ? '' : n >= 1e9 ? `${(n / 1e9).toFixed(1)}B` : n >= 1e6 ? `${Math.round(n / 1e6)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}K` : String(n);
-      return { views, ms: t.ms || (songs.find((v) => v.id === t.yt)?.secs || 0) * 1000 };
+      return { views, count: n, ms: t.ms || (songs.find((v) => v.id === t.yt)?.secs || 0) * 1000 };
     })();
     statsCache.set(t.id, hit);
     hit.catch(() => statsCache.delete(t.id));
@@ -1060,6 +1060,18 @@ export async function popularSongs(artistId: string): Promise<Track[]> {
 
 export type ArtistPage = { id: string; name: string; songs: Track[]; albums: Group[] };
 
+function topSongs(d: any, id: string, name: string): Track[] {
+  return ((d.topSongs || []) as any[]).filter((x) => x.videoId).map((x): Track => ({
+    id: x.videoId, yt: x.videoId, title: x.title, artist: name, artistId: id, artists: [{ name, id }], album: '', art: hqArt(x.thumbnail), ms: durSecs(x.duration) * 1000,
+  }));
+}
+/** The top songs of the YouTube Music artist with exactly this name. */
+async function youtubeTopSongs(name: string): Promise<Track[]> {
+  const r = (await verome('/api/search', { q: name, filter: 'artists' })).results as any[] | undefined;
+  const ch = (r || []).find((x) => x.browseId && norm(x.title || '') === norm(name))?.browseId;
+  return ch ? topSongs(await verome('/api/artists/' + encodeURIComponent(ch)), ch, name) : [];
+}
+
 export async function artistPage(id: string, name: string): Promise<ArtistPage> {
   if (id.startsWith('UC')) {
     const d = await verome('/api/artists/' + encodeURIComponent(id));
@@ -1067,13 +1079,14 @@ export async function artistPage(id: string, name: string): Promise<ArtistPage> 
     const albumOf = (x: any, kind: string): Group => ({ id: x.browseId, kind: 'album', title: x.title, sub: `${nm} • ${kind} ${x.year || ''}`.trim(), art: hqArt(x.thumbnail) });
     return {
       id, name: nm,
-      songs: ((d.topSongs || []) as any[]).filter((x) => x.videoId).map((x): Track => ({
-        id: x.videoId, yt: x.videoId, title: x.title, artist: nm, artistId: id, artists: [{ name: nm, id }], album: '', art: hqArt(x.thumbnail), ms: durSecs(x.duration) * 1000,
-      })),
+      songs: topSongs(d, id, nm),
       albums: [...((d.albums || []) as any[]).map((x) => albumOf(x, 'Album')), ...((d.singles || []) as any[]).map((x) => albumOf(x, 'Single'))].filter((g) => g.id),
     };
   }
-  const [songs, albums] = await Promise.all([popularSongs(id).catch(() => [] as Track[]), artistAlbums(id).catch(() => [] as Group[])]);
+  const [hits, others, albums] = await Promise.all([youtubeTopSongs(name).catch(() => [] as Track[]), popularSongs(id).catch(() => [] as Track[]), artistAlbums(id).catch(() => [] as Group[])]);
+  // MusicBrainz often lacks an artist's hits, so YouTube Music's top songs lead
+  const seen = new Set<string>();
+  const songs = [...hits, ...others].filter((t) => !seen.has(norm(t.title)) && !!seen.add(norm(t.title)));
   return { id, name, songs, albums };
 }
 

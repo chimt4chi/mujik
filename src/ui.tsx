@@ -540,9 +540,23 @@ function SectionTitle({ children }: { children: string }) {
   return <Text style={{ color: C.text, fontSize: 22, fontFamily: F.displayB, letterSpacing: -0.4, marginTop: 24, marginBottom: 8, paddingHorizontal: 20 }}>{children}</Text>;
 }
 
+/** The songs, most viewed first. They keep their own order until every count is in, so rows don't jump about one by one. */
+function useByPopularity(songs: Track[]) {
+  const [sorted, setSorted] = useState<{ of: Track[]; list: Track[] } | null>(null);
+  useEffect(() => {
+    let live = true;
+    void Promise.all(songs.slice(0, 20).map((t) => songStats(t).then((x) => ({ t, n: x.count }), () => ({ t, n: 0 })))).then((all) => {
+      if (live) setSorted({ of: songs, list: all.sort((a, b) => b.n - a.n).map((x) => x.t) });
+    });
+    return () => { live = false; };
+  }, [songs]);
+  return sorted?.of === songs ? sorted.list : songs;
+}
+
 function ArtistView({ a, open }: { a: ArtistPage; open: (g: Group) => void }) {
   const { playList } = useStore();
   const wide = useWide();
+  const songs = useByPopularity(a.songs);
   const photo = useArtistPhoto(a.id);
   const [info, setInfo] = useState<ArtistInfo>({});
   useEffect(() => {
@@ -563,9 +577,9 @@ function ArtistView({ a, open }: { a: ArtistPage; open: (g: Group) => void }) {
       </LinearGradient>
       {!!a.songs.length && (
         <>
-          <View style={{ paddingHorizontal: 20, paddingBottom: 4 }}><GreenPlay size={56} onPress={() => playList(a.songs, 0)} /></View>
+          <View style={{ paddingHorizontal: 20, paddingBottom: 4 }}><GreenPlay size={56} onPress={() => playList(songs, 0)} /></View>
           <SectionTitle>Popular</SectionTitle>
-          {a.songs.slice(0, 10).map((t, i) => <TrackRow key={t.id + i} t={t} i={i} tracks={a.songs} wide={wide} withStats />)}
+          {songs.slice(0, 10).map((t, i) => <TrackRow key={t.id + i} t={t} i={i} tracks={songs} wide={wide} withStats />)}
         </>
       )}
       {!!a.albums.length && (
