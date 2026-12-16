@@ -358,6 +358,12 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     return () => sub.remove();
   }, []);
 
+  // Look the music video up as soon as a song plays, so that pressing the video button switches to it without a search.
+  useEffect(() => {
+    const t = queueRef.current[indexRef.current];
+    if (ytMode && ytS.playing && t) void findMusicVideo(t).catch(() => {});
+  }, [ytMode, ytS.playing, curId]);
+
   // While the video is on screen, swap the audio upload (just the cover art) for the official music video.
   const videoOpen = useVideoOpen();
   // Closing the video goes back to the audio upload: the video is a different cut, so lyrics timing would not match it.

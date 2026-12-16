@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { useVideoOpen, useVideoRect, useVideoVeil } from './video';
 import { yt } from './yt';
 
@@ -56,12 +56,14 @@ export function YouTubeHost() {
   const open = useVideoOpen();
   const at = useVideoRect();
   const veil = useVideoVeil();
+  const art = useRef(''); // kept while fading out
+  if (veil !== null) art.current = veil;
   return React.createElement('div', {
     style: open && at
       ? { position: 'fixed', left: at.x, top: at.y, width: at.w, height: at.h, zIndex: 50, pointerEvents: 'none', borderRadius: 24, overflow: 'hidden', background: '#000' }
       : { position: 'fixed', right: 0, bottom: 0, width: 200, height: 200, opacity: 0.01, pointerEvents: 'none', zIndex: -1, overflow: 'hidden' },
   }, React.createElement('div', { id: 'mujik-yt' }),
-  open && at && veil !== null ? React.createElement('div', {
-    style: { position: 'absolute', inset: 0, background: veil ? `#000 url("${veil}") center / contain no-repeat` : '#000' },
+  open && at ? React.createElement('div', {
+    style: { position: 'absolute', inset: 0, opacity: veil === null ? 0 : 1, transition: 'opacity 0.5s', background: art.current ? `#000 url("${art.current}") center / contain no-repeat` : '#000' },
   }) : null);
 }

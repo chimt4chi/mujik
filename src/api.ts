@@ -926,11 +926,18 @@ export async function youtubeFind(t: Track): Promise<string[]> {
   return pick.slice(0, 5).map((x) => x.v.id);
 }
 
-const musicVideos = new Map<string, string>();
+const musicVideos = new Map<string, Promise<string>>();
 /** The song's official music video ('' when none is found). Playback itself uses the audio upload, which only shows the cover. */
-export async function findMusicVideo(t: Track): Promise<string> {
-  const known = musicVideos.get(t.id);
-  if (known !== undefined) return known;
+export function findMusicVideo(t: Track): Promise<string> {
+  let hit = musicVideos.get(t.id);
+  if (!hit) {
+    hit = searchMusicVideo(t);
+    musicVideos.set(t.id, hit);
+    hit.catch(() => musicVideos.delete(t.id));
+  }
+  return hit;
+}
+async function searchMusicVideo(t: Track): Promise<string> {
   const name = t.title.replace(/\s*[([].*$/, ''); // drop "(feat. …)" / "(From …)"
   const vids = await veromeVideos(`${t.artist.split(',')[0]} ${name} official music video`);
   const want = norm(name), by = norm(t.artist);
@@ -946,9 +953,7 @@ export async function findMusicVideo(t: Track): Promise<string> {
     return n;
   };
   const best = vids.map((v, i) => ({ v, n: score(v) - i * 0.1 })).sort((a, b) => b.n - a.n)[0];
-  const id = best && best.n > 1 ? best.v.id : '';
-  musicVideos.set(t.id, id);
-  return id;
+  return best && best.n > 1 ? best.v.id : '';
 }
 
 export type SongStats = { /** YouTube views of the song's own upload, e.g. "729M" */ views: string; /** the same as a number, for sorting */ count: number; /** length in ms (0 when unknown) */ ms: number };
