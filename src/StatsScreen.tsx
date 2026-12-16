@@ -30,7 +30,7 @@ function Bars({ data, caption }: { data: Bucket[]; caption: string }) {
         {data.map((d, i) => (
           <View key={i} style={{ flex: 1, alignItems: 'center', gap: 6, minWidth: 0 }}>
             <View style={st.barTrack}>
-              <View style={[st.bar, { height: `${d.plays ? Math.max(8, (d.plays / max) * 100) : 2}%` }, !d.plays && { backgroundColor: '#2e2e2e' }]} />
+              <View style={[st.bar, { height: `${d.plays ? Math.max(8, (d.plays / max) * 100) : 2}%` }, !d.plays && { backgroundColor: '#2B2142' }]} />
             </View>
             <Text numberOfLines={1} style={st.barLabel}>{d.label}</Text>
           </View>

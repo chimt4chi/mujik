@@ -29,12 +29,12 @@ export function Onboarding({ initial, onDone, onSkip }: { initial?: Prefs | null
       <View style={{ marginTop: 28 }}>
         <Text style={{ color: C.text, fontSize: 18, fontWeight: '800', marginBottom: 12 }}>Favourite artists</Text>
         <TextInput value={artists} onChangeText={setArtists} placeholder="e.g. Arijit Singh, The Weeknd, Diljit Dosanjh" placeholderTextColor={C.faint}
-          style={{ color: C.text, fontSize: 16, backgroundColor: '#2a2a2a', borderRadius: 6, paddingHorizontal: 14, paddingVertical: 12, outlineStyle: 'none' } as object} />
+          style={{ color: C.text, fontSize: 16, backgroundColor: '#2B2142', borderRadius: 6, paddingHorizontal: 14, paddingVertical: 12, outlineStyle: 'none' } as object} />
       </View>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 20, marginTop: 32 }}>
         <Pressable disabled={!ready} onPress={() => onDone({ languages, genres, artists: names })}
           style={{ backgroundColor: C.green, opacity: ready ? 1 : 0.4, borderRadius: 24, paddingHorizontal: 28, paddingVertical: 13 }}>
-          <Text style={{ color: '#000', fontWeight: '800' }}>Build my Home</Text>
+          <Text style={{ color: '#1A0F14', fontWeight: '800' }}>Build my Home</Text>
         </Pressable>
         {onSkip && <Pressable onPress={onSkip}><Text style={{ color: C.dim, fontWeight: '700' }}>Skip</Text></Pressable>}
       </View>

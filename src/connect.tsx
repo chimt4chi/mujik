@@ -126,7 +126,7 @@ export function ConnectProvider({ children }: { children: React.ReactNode }) {
       {children}
       <Modal visible={open} transparent animationType="fade" onRequestClose={() => setOpen(false)}>
         <Pressable onPress={() => setOpen(false)} style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.6)', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
-          <Pressable onPress={() => {}} style={{ width: '100%', maxWidth: 420, backgroundColor: '#282828', borderRadius: 12, padding: 20, cursor: 'auto' }}>
+          <Pressable onPress={() => {}} style={{ width: '100%', maxWidth: 420, backgroundColor: '#2B2142', borderRadius: 12, padding: 20, cursor: 'auto' }}>
             <Text style={{ color: C.text, fontSize: 20, fontWeight: '800', marginBottom: 4 }}>Devices</Text>
             <Text style={{ color: C.dim, fontSize: 13, marginBottom: 12 }}>This device: {deviceName()}</Text>
             {!devices.length && <Text style={{ color: C.dim, lineHeight: 20 }}>Open Mujik on another phone or computer and sign in to the same account to see it here.</Text>}
@@ -177,7 +177,7 @@ export function RemoteBar() {
       <IconBtn name={d.state.playing ? 'pause' : 'play'} size={26} color={C.text} onPress={() => send(d.id, { type: 'toggle' })} />
       <IconBtn name="play-skip-forward" size={20} color={C.text} onPress={() => send(d.id, { type: 'next' })} />
       <Pressable onPress={() => send(d.id, { type: 'handoff', to: me })} style={{ paddingHorizontal: 10, paddingVertical: 6, borderRadius: 14, backgroundColor: C.green }}>
-        <Text style={{ color: '#000', fontWeight: '800', fontSize: 12 }}>Listen here</Text>
+        <Text style={{ color: '#1A0F14', fontWeight: '800', fontSize: 12 }}>Listen here</Text>
       </Pressable>
     </View>
   );

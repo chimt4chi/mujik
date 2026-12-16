@@ -12,39 +12,44 @@ import { addToPlaylist, createPlaylist, deletePlaylist, getPlaylists, removeFrom
 
 /* ---------- Theme ---------- */
 export const C = {
-  bg: '#000000',
-  panel: '#121212',
-  card: '#181818',
-  cardHover: '#282828',
-  row: '#1f1f1f',
-  text: '#ffffff',
-  dim: '#b3b3b3',
-  faint: '#727272',
-  green: '#1ed760',
-  pink: '#f573a0',
+  bg: '#15101E',
+  panel: '#1F1830',
+  card: '#1F1830',
+  cardHover: '#2B2142',
+  row: '#2B2142',
+  text: '#F7F1FF',
+  dim: '#A99DC4',
+  faint: '#7F7399',
+  green: '#FF6B5B', // coral: the main accent (name kept so every screen follows)
+  amber: '#FFB547',
+  mint: '#5CE0C0',
+  pink: '#FF7EB6',
 };
+export const F = { display: 'BricolageGrotesque_800ExtraBold', displayB: 'BricolageGrotesque_700Bold' };
+const DUSK: [string, string][] = [['#FF6B5B', '#7A3BFF'], ['#FFB547', '#FF6B5B'], ['#6FB6FF', '#B79CFF'], ['#5CE0C0', '#2A6BFF'], ['#FF7EB6', '#FFB547'], ['#B79CFF', '#FF7EB6'], ['#6FB6FF', '#5CE0C0'], ['#FF6B5B', '#FFB547']];
+export const duskPair = (seed: string) => DUSK[hash(seed) % DUSK.length];
 const NATIVE = Platform.OS !== 'web';
 export const useWide = () => useWindowDimensions().width >= 900;
 export type IconName = keyof typeof Ionicons.glyphMap;
 
-const PALETTES = ['#503750', '#2a6b4f', '#1e3264', '#8d3b2e', '#477d95', '#5b3a8c', '#af2896', '#7d4b32', '#a07a1e', '#1e6e82'];
 const hash = (s: string) => [...s].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7);
-export const tint = (seed: string) => PALETTES[hash(seed) % PALETTES.length];
+export const tint = (seed: string) => duskPair(seed)[0];
 
 const fmt = (s: number) => (isFinite(s) && s > 0 ? `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}` : '0:00');
 
 /* ---------- Artwork (generated tile when there is no cover) ---------- */
-export function Art({ uri, size, seed = '', round, radius = 4 }: { uri?: string; size: number; seed?: string; round?: boolean; radius?: number }) {
+export function Art({ uri, size, seed = '', round, radius }: { uri?: string; size: number; seed?: string; round?: boolean; radius?: number }) {
   // Which uri failed to load, so a new uri is tried again without an effect.
   const [failed, setFailed] = useState('');
-  const r = round ? size / 2 : radius;
+  const r = round ? size / 2 : (radius ?? Math.round(size * 0.22));
   if (uri && failed !== uri) {
     return <Image source={{ uri }} onError={() => setFailed(uri)} style={{ width: size, height: size, borderRadius: r, backgroundColor: C.cardHover }} />;
   }
   return (
-    <LinearGradient colors={[tint(seed), '#121212']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}
-      style={{ width: size, height: size, borderRadius: r, alignItems: 'center', justifyContent: 'center' }}>
-      <Ionicons name={round ? 'person' : 'musical-notes'} size={size * 0.4} color="rgba(255,255,255,0.7)" />
+    <LinearGradient colors={duskPair(seed)} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}
+      style={{ width: size, height: size, borderRadius: r, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
+      <View style={{ position: 'absolute', right: -size * 0.28, top: -size * 0.28, width: size * 0.8, height: size * 0.8, borderRadius: size * 0.4, borderWidth: size * 0.14, borderColor: 'rgba(255,255,255,0.22)' }} />
+      <Ionicons name={round ? 'person' : 'musical-notes'} size={size * 0.36} color="rgba(26,15,20,0.7)" />
     </LinearGradient>
   );
 }
@@ -60,8 +65,8 @@ export function IconBtn({ name, onPress, size = 22, color = C.dim, style }: { na
 
 export function Pill({ label, active, onPress }: { label: string; active: boolean; onPress: () => void }) {
   return (
-    <Pressable onPress={onPress} style={({ hovered }: any) => [s.pill, active ? { backgroundColor: C.green } : { backgroundColor: hovered ? '#3a3a3a' : '#2a2a2a' }]}>
-      <Text style={{ color: active ? '#000' : C.text, fontWeight: '600', fontSize: 14 }}>{label}</Text>
+    <Pressable onPress={onPress} style={({ hovered }: any) => [s.pill, active ? { backgroundColor: C.green } : { backgroundColor: hovered ? '#3A2E57' : '#2B2142' }]}>
+      <Text style={{ color: active ? '#1A0F14' : C.text, fontWeight: '600', fontSize: 14 }}>{label}</Text>
     </Pressable>
   );
 }
@@ -72,7 +77,7 @@ export function GreenPlay({ onPress, size = 48, icon = 'play' }: { onPress: () =
       { width: size, height: size, borderRadius: size / 2, backgroundColor: C.green, alignItems: 'center', justifyContent: 'center' },
       hovered && { transform: [{ scale: 1.06 }] }, pressed && { transform: [{ scale: 0.96 }] },
     ]}>
-      <Ionicons name={icon} size={size * 0.5} color="#000" style={icon === 'play' ? { marginLeft: size * 0.05 } : undefined} />
+      <Ionicons name={icon} size={size * 0.5} color="#1A0F14" style={icon === 'play' ? { marginLeft: size * 0.05 } : undefined} />
     </Pressable>
   );
 }
@@ -109,9 +114,9 @@ function Skeleton() {
     <View style={{ paddingTop: 8 }}>
       {Array.from({ length: 8 }).map((_, i) => (
         <Animated.View key={i} style={[s.trackRow, { opacity: o }]}>
-          <View style={{ width: 44, height: 44, borderRadius: 4, backgroundColor: '#2a2a2a' }} />
+          <View style={{ width: 44, height: 44, borderRadius: 4, backgroundColor: '#2B2142' }} />
           <View style={{ flex: 1, gap: 8 }}>
-            <View style={{ height: 12, width: `${50 + ((i * 13) % 35)}%`, borderRadius: 6, backgroundColor: '#2a2a2a' }} />
+            <View style={{ height: 12, width: `${50 + ((i * 13) % 35)}%`, borderRadius: 6, backgroundColor: '#2B2142' }} />
             <View style={{ height: 10, width: '30%', borderRadius: 5, backgroundColor: '#222' }} />
           </View>
         </Animated.View>
@@ -201,9 +206,9 @@ export function NewPlaylistBox({ first, onCreated, autoFocus }: { first?: Track;
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginHorizontal: 16, marginVertical: 10 }}>
       <TextInput value={name} onChangeText={setName} onSubmitEditing={go} autoFocus={autoFocus} placeholder="New playlist name" placeholderTextColor={C.faint}
-        style={{ flex: 1, color: C.text, fontSize: 14, backgroundColor: '#2a2a2a', borderRadius: 6, paddingHorizontal: 12, paddingVertical: 9, outlineStyle: 'none' } as object} />
+        style={{ flex: 1, color: C.text, fontSize: 14, backgroundColor: '#2B2142', borderRadius: 6, paddingHorizontal: 12, paddingVertical: 9, outlineStyle: 'none' } as object} />
       <Pressable onPress={go} style={{ backgroundColor: C.green, borderRadius: 20, paddingHorizontal: 16, paddingVertical: 9 }}>
-        <Text style={{ color: '#000', fontWeight: '800', fontSize: 13 }}>Create</Text>
+        <Text style={{ color: '#1A0F14', fontWeight: '800', fontSize: 13 }}>Create</Text>
       </Pressable>
     </View>
   );
@@ -232,7 +237,7 @@ export function MoreButton({ t, size = 20, onRemove }: { t: Track; size?: number
       <IconBtn name="ellipsis-horizontal" size={size} onPress={() => setOpen(true)} />
       <Modal visible={open} transparent animationType="fade" onRequestClose={close}>
         <Pressable onPress={close} style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.55)', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
-          <Pressable onPress={() => {}} style={{ width: '100%', maxWidth: 340, maxHeight: '80%', backgroundColor: '#282828', borderRadius: 10, overflow: 'hidden' }}>
+          <Pressable onPress={() => {}} style={{ width: '100%', maxWidth: 340, maxHeight: '80%', backgroundColor: '#2B2142', borderRadius: 10, overflow: 'hidden' }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, borderBottomWidth: 1, borderBottomColor: 'rgba(255,255,255,0.08)' }}>
               {view === 'playlists' && <IconBtn name="chevron-back" size={22} color={C.text} onPress={() => setView('main')} style={{ width: 28, height: 28 }} />}
               <Art uri={t.art} seed={t.title} size={44} />
@@ -395,7 +400,7 @@ export function Browser({ root, empty, header }: { root: Page | null; empty?: Re
     if (drilled && tracks.length && page) {
       hero = (
         <View>
-          <LinearGradient colors={[tint(page.title), 'rgba(18,18,18,0)']} style={[s.hero, !wide && { flexDirection: 'column', alignItems: 'flex-start' }]}>
+          <LinearGradient colors={[tint(page.title), 'rgba(21,16,30,0)']} style={[s.hero, !wide && { flexDirection: 'column', alignItems: 'flex-start' }]}>
             <Art uri={tracks[0].art} seed={page.title} size={wide ? 190 : 150} radius={6} />
             <View style={{ flex: 1, justifyContent: 'flex-end', gap: 6 }}>
               <Text style={{ color: C.text, fontSize: 12, fontWeight: '700' }}>{(page.label || 'ALBUM').toUpperCase()}</Text>
@@ -499,7 +504,7 @@ function ArtistView({ a, open }: { a: ArtistPage; open: (g: Group) => void }) {
   }, [a.id, a.name]);
   return (
     <View>
-      <LinearGradient colors={[tint(a.name), 'rgba(18,18,18,0)']} style={[s.hero, !wide && { flexDirection: 'column', alignItems: 'flex-start' }]}>
+      <LinearGradient colors={[tint(a.name), 'rgba(21,16,30,0)']} style={[s.hero, !wide && { flexDirection: 'column', alignItems: 'flex-start' }]}>
         <Art uri={photo} seed={a.name} size={wide ? 190 : 130} round />
         <View style={{ flex: 1, justifyContent: 'flex-end', gap: 6 }}>
           <Text style={{ color: C.text, fontSize: 12, fontWeight: '700' }}>ARTIST</Text>
@@ -585,7 +590,7 @@ function AllResults({ r, open }: { r: SearchAll; open: (g: Group) => void }) {
 }
 
 /* ---------- Sliders ---------- */
-function Slider({ value, onChange, height = 4, knob = true }: { value: number; onChange: (v: number) => void; height?: number; knob?: boolean }) {
+function Slider({ value, onChange, height = 4, knob = true, wave = false }: { value: number; onChange: (v: number) => void; height?: number; knob?: boolean; wave?: boolean }) {
   const [w, setW] = useState(1);
   const [drag, setDrag] = useState<number | null>(null);
   const box = useRef<any>(null);
@@ -603,9 +608,15 @@ function Slider({ value, onChange, height = 4, knob = true }: { value: number; o
       onResponderGrant={start}
       onResponderMove={(e) => { const v = at(e); setDrag(v); onChange(v); }}
       onResponderRelease={() => setDrag(null)} onResponderTerminate={() => setDrag(null)}>
-      {(() => { const hovered = drag !== null; return (
+      {wave ? (
+        <View style={{ height: 44, flexDirection: 'row', alignItems: 'center', gap: 3 }}>
+          {Array.from({ length: 44 }, (_, i) => (
+            <View key={i} style={{ flex: 1, height: 8 + Math.abs(Math.sin(i * 1.7) * 20 + Math.sin(i * 0.55) * 12), borderRadius: 3, backgroundColor: i / 44 < pct ? C.green : '#4A3D6B' }} />
+          ))}
+        </View>
+      ) : (() => { const hovered = drag !== null; return (
         <View>
-          <View style={{ height, borderRadius: height, backgroundColor: '#4d4d4d', overflow: 'hidden' }}>
+          <View style={{ height, borderRadius: height, backgroundColor: '#4A3D6B', overflow: 'hidden' }}>
             <View style={{ height, width: `${pct * 100}%`, backgroundColor: hovered ? C.green : C.text }} />
           </View>
           {knob && hovered && <View style={{ position: 'absolute', left: Math.max(0, pct * w - 6), top: (height - 12) / 2, width: 12, height: 12, borderRadius: 6, backgroundColor: '#fff' }} />}
@@ -623,9 +634,9 @@ function Transport({ big }: { big?: boolean }) {
       <IconBtn name="shuffle" size={big ? 26 : 20} color={shuffle ? C.green : C.dim} onPress={toggleShuffle} />
       <IconBtn name="play-skip-back" size={sz} color={big ? C.text : C.dim} onPress={prev} />
       <Pressable onPress={togglePlay} style={({ hovered }: any) => [{
-        width: big ? 68 : 36, height: big ? 68 : 36, borderRadius: 34, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center',
+        width: big ? 68 : 36, height: big ? 68 : 36, borderRadius: big ? 28 : 18, backgroundColor: C.green, alignItems: 'center', justifyContent: 'center',
       }, hovered && { transform: [{ scale: 1.06 }] }]}>
-        <Ionicons name={playing ? 'pause' : 'play'} size={big ? 34 : 20} color="#000" style={playing ? undefined : { marginLeft: big ? 4 : 2 }} />
+        <Ionicons name={playing ? 'pause' : 'play'} size={big ? 34 : 20} color="#1A0F14" style={playing ? undefined : { marginLeft: big ? 4 : 2 }} />
       </Pressable>
       <IconBtn name="play-skip-forward" size={sz} color={big ? C.text : C.dim} onPress={next} />
       <View>
@@ -664,7 +675,7 @@ export function LyricsView({ onClose, withControls, fullscreen, onToggleFull }: 
   }, [active]);
   if (!current) return null;
   return (
-    <LinearGradient colors={[tint(current.title), '#121212']} locations={[0, 1]} style={{ flex: 1 }}>
+    <LinearGradient colors={[tint(current.title), '#15101E']} locations={[0, 1]} style={{ flex: 1 }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', padding: 16, gap: 12 }}>
         <Art uri={current.art} seed={current.title} size={48} />
         <View style={{ flex: 1, minWidth: 0 }}>
@@ -765,7 +776,7 @@ function QueueSearch({ onSearching }: { onSearching: (b: boolean) => void }) {
   const inQueue = (t: Track) => added.has(t.id) || queue.some((x) => x.id === t.id);
   return (
     <>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginHorizontal: 16, marginBottom: 8, paddingHorizontal: 12, height: 38, borderRadius: 19, backgroundColor: '#2a2a2a' }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginHorizontal: 16, marginBottom: 8, paddingHorizontal: 12, height: 38, borderRadius: 19, backgroundColor: '#2B2142' }}>
         <Ionicons name="search" size={16} color={C.dim} />
         <TextInput value={text} onChangeText={setText} placeholder="Search songs to add" placeholderTextColor={C.faint} autoCapitalize="none"
           style={{ flex: 1, color: C.text, fontSize: 14, outlineStyle: 'none' } as object} />
@@ -887,9 +898,10 @@ export function MiniPlayer() {
   return (
     <>
       {!!message && <Text style={s.toast} numberOfLines={1}>{message}</Text>}
-      <Pressable onPress={() => setOpen(true)} style={[s.mini, { backgroundColor: bg }]}>
+      <Pressable onPress={() => setOpen(true)} style={[s.mini, { backgroundColor: '#2B2142', overflow: 'hidden' }]}>
+        <View pointerEvents="none" style={{ position: 'absolute', left: -40, top: -40, width: 140, height: 140, borderRadius: 70, backgroundColor: bg, opacity: 0.2 }} />
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-          <Art uri={current.art} seed={current.title} size={40} />
+          <Art uri={current.art} seed={current.title} size={44} round />
           <View style={{ flex: 1, minWidth: 0 }}>
             <Text numberOfLines={1} style={s.title}>{current.title}</Text>
             <Text numberOfLines={1} style={[s.sub, { color: 'rgba(255,255,255,0.7)' }]}>{current.artist}</Text>
@@ -913,21 +925,39 @@ export function MiniPlayer() {
   );
 }
 
+function Vinyl({ size, seed, spinning }: { size: number; seed: string; spinning: boolean }) {
+  const rot = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    if (!spinning) return;
+    const a = Animated.loop(Animated.timing(rot, { toValue: 1, duration: 6000, easing: Easing.linear, useNativeDriver: true }));
+    a.start();
+    return () => a.stop();
+  }, [spinning]);
+  const spin = rot.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '360deg'] });
+  return (
+    <Animated.View style={{ position: 'absolute', right: 0, top: size * 0.05, width: size, height: size, borderRadius: size / 2, backgroundColor: '#0D0914', borderWidth: size * 0.04, borderColor: '#1C1429', alignItems: 'center', justifyContent: 'center', transform: [{ rotate: spin }] }}>
+      <LinearGradient colors={duskPair(seed)} style={{ width: size * 0.34, height: size * 0.34, borderRadius: size * 0.17, alignItems: 'center', justifyContent: 'center' }}>
+        <View style={{ width: size * 0.05, height: size * 0.05, borderRadius: size * 0.025, backgroundColor: '#15101E' }} />
+      </LinearGradient>
+    </Animated.View>
+  );
+}
+
 function NowPlaying({ visible, onClose }: { visible: boolean; onClose: () => void }) {
-  const { current, position, duration, seek, preview, toggleFav, isFav, requestOpen } = useStore();
+  const { current, playing, position, duration, seek, preview, toggleFav, isFav, requestOpen } = useStore();
   const { width, height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   // the cover takes what the controls leave, so the player fills the screen on any phone
-  const art = Math.max(160, Math.min(width - 48, 420, height - insets.top - insets.bottom - 400));
+  const art = Math.max(160, Math.min((width - 48) / 1.3, 420, height - insets.top - insets.bottom - 400));
   const [lyrics, setLyrics] = useState(false);
   if (!current) return null;
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
-      <LinearGradient colors={[tint(current.title), '#121212', '#121212']} locations={[0, 0.7, 1]} style={{ flex: 1, alignItems: 'center' }}>
+      <LinearGradient colors={[duskPair(current.title)[0] + '88', '#15101E', '#15101E']} locations={[0, 0.65, 1]} style={{ flex: 1, alignItems: 'center' }}>
         <View style={{ width: '100%', maxWidth: 520, flex: 1, padding: 24, paddingTop: insets.top + 16, paddingBottom: insets.bottom + 16 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
             <IconBtn name="chevron-down" size={28} color={C.text} onPress={onClose} />
-            <Text style={{ color: C.text, fontWeight: '700', fontSize: 13 }}>Now playing</Text>
+            <Text style={{ color: C.dim, fontWeight: '800', fontSize: 11, letterSpacing: 1.4 }}>NOW SPINNING</Text>
             <View style={{ flexDirection: 'row', gap: 4 }}>
               <DevicesButton size={24} />
               <IconBtn name="reader-outline" size={24} color={C.text} onPress={() => setLyrics(true)} />
@@ -935,17 +965,20 @@ function NowPlaying({ visible, onClose }: { visible: boolean; onClose: () => voi
           </View>
           <LyricsModal visible={lyrics} onClose={() => setLyrics(false)} />
           <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
-            <View style={s.artShadow}><Art uri={current.art} seed={current.title} size={art} radius={8} /></View>
+            <View style={{ width: art + art * 0.38, height: art, alignItems: 'flex-start' }}>
+              <Vinyl size={art * 0.9} seed={current.title} spinning={playing} />
+              <View style={[s.artShadow, { position: 'absolute', left: 0, top: 0, borderRadius: Math.round(art * 0.2) }]}><Art uri={current.art} seed={current.title} size={art} radius={Math.round(art * 0.2)} /></View>
+            </View>
           </View>
           <View style={{ flexDirection: 'row', alignItems: 'center' }}>
             <View style={{ flex: 1 }}>
-              <Text numberOfLines={2} style={{ color: C.text, fontSize: 24, fontWeight: '800' }}>{current.title}</Text>
+              <Text numberOfLines={2} style={{ color: C.text, fontSize: 28, fontFamily: F.display, letterSpacing: -0.8 }}>{current.title}</Text>
               <View style={{ marginTop: 4 }}><ArtistLinks t={current} style={{ color: C.dim, fontSize: 16 }} onOpen={(c) => { onClose(); requestOpen('artist', current, c); }} /></View>
             </View>
             <IconBtn name={isFav(current) ? 'heart' : 'heart-outline'} size={28} color={isFav(current) ? C.green : C.text} onPress={() => toggleFav(current)} />
           </View>
           <View style={{ marginTop: 18 }}>
-            <Slider value={duration > 0 ? position / duration : 0} onChange={(v) => duration > 0 && seek(v * duration)} height={4} />
+            <Slider wave value={duration > 0 ? position / duration : 0} onChange={(v) => duration > 0 && seek(v * duration)} height={4} />
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 2 }}>
               <Text style={s.time}>{fmt(position)}</Text>
               <Text style={s.time}>{fmt(duration)}</Text>
@@ -961,13 +994,13 @@ function NowPlaying({ visible, onClose }: { visible: boolean; onClose: () => voi
 
 export const s = StyleSheet.create({
   iconBtn: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
-  pill: { borderRadius: 20, paddingHorizontal: 14, paddingVertical: 7 },
+  pill: { borderRadius: 999, paddingHorizontal: 14, paddingVertical: 7 },
   crumb: { paddingHorizontal: 16, paddingTop: 8 },
   back: { width: 32, height: 32, borderRadius: 16, backgroundColor: 'rgba(0,0,0,0.6)', alignItems: 'center', justifyContent: 'center' },
   hero: { flexDirection: 'row', alignItems: 'flex-end', gap: 22, padding: 24, paddingTop: 36 },
   trackRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 6, paddingHorizontal: 12, marginHorizontal: 8, borderRadius: 6 },
   eqOverlay: { ...StyleSheet.absoluteFill, borderRadius: 4, backgroundColor: 'rgba(0,0,0,0.6)', alignItems: 'center', justifyContent: 'center' },
-  title: { color: C.text, fontSize: 15, fontWeight: '600' },
+  title: { color: C.text, fontSize: 15, fontWeight: '700' },
   sub: { color: C.dim, fontSize: 13, marginTop: 2 },
   quick: { flexDirection: 'row', alignItems: 'center', gap: 12, height: 56, borderRadius: 6, overflow: 'hidden', backgroundColor: 'rgba(255,255,255,0.1)', flex: 1, minWidth: 0 },
   quickTitle: { color: C.text, fontWeight: '700', fontSize: 14, flex: 1, minWidth: 0, paddingRight: 8 },
@@ -979,7 +1012,7 @@ export const s = StyleSheet.create({
   bar: { height: 84, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, gap: 16, backgroundColor: C.bg },
   time: { color: C.dim, fontSize: 11.5, width: 40, textAlign: 'center', fontVariant: ['tabular-nums'] },
   tag: { color: C.green, fontSize: 11, fontWeight: '800', letterSpacing: 1, borderWidth: 1, borderColor: C.green, borderRadius: 4, paddingHorizontal: 6, paddingVertical: 2, overflow: 'hidden' },
-  toast: { color: '#000', alignSelf: 'center', backgroundColor: '#fff', borderRadius: 6, paddingHorizontal: 12, paddingVertical: 6, fontSize: 12.5, fontWeight: '600', marginBottom: 6, overflow: 'hidden' },
-  mini: { marginHorizontal: 8, marginBottom: 6, padding: 8, paddingBottom: 8, borderRadius: 8 },
-  artShadow: { borderRadius: 8, ...(Platform.OS === 'web' ? ({ boxShadow: '0 16px 50px rgba(0,0,0,0.6)' } as object) : { elevation: 16, shadowColor: '#000', shadowOpacity: 0.5, shadowRadius: 24, shadowOffset: { width: 0, height: 12 } }) },
+  toast: { color: '#1A0F14', alignSelf: 'center', backgroundColor: '#fff', borderRadius: 6, paddingHorizontal: 12, paddingVertical: 6, fontSize: 12.5, fontWeight: '600', marginBottom: 6, overflow: 'hidden' },
+  mini: { marginHorizontal: 12, marginBottom: 8, padding: 10, paddingBottom: 8, borderRadius: 30 },
+  artShadow: { borderRadius: 8, ...(Platform.OS === 'web' ? ({ boxShadow: '0 16px 50px rgba(0,0,0,0.6)' } as object) : { elevation: 16, shadowColor: '#1A0F14', shadowOpacity: 0.5, shadowRadius: 24, shadowOffset: { width: 0, height: 12 } }) },
 });

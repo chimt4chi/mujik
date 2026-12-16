@@ -7,12 +7,14 @@ import { Login } from './src/Login';
 import { signOut, useAuth, userLabel } from './src/auth';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { LinearGradient } from 'expo-linear-gradient';
+import { useFonts } from 'expo-font';
+import { BricolageGrotesque_700Bold, BricolageGrotesque_800ExtraBold } from '@expo-google-fonts/bricolage-grotesque';
 import { Ionicons } from '@expo/vector-icons';
 import { Track, UserError, albumTracks, artistCredits, resolveArtistId, artistPage, audiusTrending, findArtistId, releaseTracks, search, searchAll, tasteSongs, trending } from './src/api';
 import { StoreProvider, useStore } from './src/store';
 import { ConnectProvider, RemoteBar } from './src/connect';
 import { YouTubeHost } from './src/YouTubeHost';
-import { Art, Browser, IconBtn, LyricsView, NewPlaylistBox, QueuePanel, C, Card, EmptyState, GreenPlay, IconName, MiniPlayer, Page, PlayBar, Pill, QuickPick, Shelf, tint, useWide } from './src/ui';
+import { Art, Browser, IconBtn, LyricsView, NewPlaylistBox, QueuePanel, C, F, duskPair, Card, EmptyState, GreenPlay, IconName, MiniPlayer, Page, PlayBar, Pill, QuickPick, Shelf, tint, useWide } from './src/ui';
 import { StatsScreen } from './src/StatsScreen';
 import { Onboarding } from './src/Onboarding';
 import { getPlaylists, usePlaylists } from './src/playlists';
@@ -117,7 +119,7 @@ function HomeTab({ go, prefs, onEdit }: { go: (n: Partial<Nav>) => void; prefs: 
       {favs.length > 0 && shelf('Your liked songs', favs)}
       {ready && quick.length === 0 && <EmptyState icon="musical-notes" title="Loading your mix…" text="Trending music will appear here." />}
       <Pressable onPress={() => go({ tab: 'search' })} style={st.cta}>
-        <Text style={{ color: '#000', fontWeight: '800' }}>Find something to play</Text>
+        <Text style={{ color: '#1A0F14', fontWeight: '800' }}>Find something to play</Text>
       </Pressable>
     </ScrollView>
   );
@@ -161,7 +163,7 @@ function SearchTab() {
   return (
     <View style={{ flex: 1 }}>
       <View style={st.searchBox}>
-        <Ionicons name="search" size={22} color="#000" />
+        <Ionicons name="search" size={22} color="#1A0F14" />
         <TextInput value={text} onSubmitEditing={() => { clearTimeout(timer.current); run(text); }}
           onChangeText={(v) => {
             setText(v);
@@ -171,7 +173,7 @@ function SearchTab() {
             if (v.trim().length >= 2) timer.current = setTimeout(() => run(v), 400);
           }}
           placeholder="What do you want to play?" placeholderTextColor="#6a6a6a" returnKeyType="search" style={st.input} />
-        {!!text && <Pressable onPress={() => { setText(''); setRoot(null); }}><Ionicons name="close" size={22} color="#000" /></Pressable>}
+        {!!text && <Pressable onPress={() => { setText(''); setRoot(null); }}><Ionicons name="close" size={22} color="#1A0F14" /></Pressable>}
       </View>
       {root ? <Browser root={root} /> : (
         <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 24 }}>
@@ -180,9 +182,10 @@ function SearchTab() {
             {GENRES.map(([name, color]) => (
               <View key={name} style={st.genreCell}>
                 <Pressable onPress={() => { setText(name); run(name, 'audius'); }}
-                  style={({ hovered }: any) => [st.genre, { backgroundColor: color }, hovered && { transform: [{ scale: 1.02 }] }]}>
+                  style={({ hovered }: any) => [st.genre, hovered && { transform: [{ scale: 1.02 }] }]}>
+                  <LinearGradient colors={duskPair(name)} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={StyleSheet.absoluteFill} />
+                  <View style={{ position: 'absolute', right: -26, bottom: -26, width: 100, height: 100, borderRadius: 50, backgroundColor: 'rgba(255,255,255,0.25)' }} />
                   <Text style={st.genreText}>{name}</Text>
-                  <Ionicons name="musical-notes" size={64} color="rgba(0,0,0,0.25)" style={st.genreIcon} />
                 </Pressable>
               </View>
             ))}
@@ -219,7 +222,7 @@ function LibraryTab({ lib, setLib }: { lib: Lib; setLib: (l: Lib) => void }) {
 function Logo({ compact }: { compact?: boolean }) {
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: compact ? 'center' : undefined, gap: 10 }}>
-      <View style={st.logo}><Ionicons name="musical-notes" size={20} color="#000" /></View>
+      <View style={st.logo}><Ionicons name="musical-notes" size={20} color="#1A0F14" /></View>
       {!compact && <Text style={{ color: C.text, fontSize: 22, fontWeight: '900', letterSpacing: -0.5 }}>Mujik</Text>}
     </View>
   );
@@ -301,11 +304,11 @@ function TopBar({ wide }: { wide: boolean }) {
     <View style={st.topBar}>
       {!wide ? <Logo /> : <View />}
       <Pressable onPress={() => setOpen(true)} accessibilityLabel="Account" style={st.avatar}>
-        <Text style={{ color: '#000', fontWeight: '800' }}>{(who[0] || 'M').toUpperCase()}</Text>
+        <Text style={{ color: '#1A0F14', fontWeight: '800' }}>{(who[0] || 'M').toUpperCase()}</Text>
       </Pressable>
       <Modal visible={open} transparent animationType="fade" onRequestClose={() => setOpen(false)}>
         <Pressable onPress={() => setOpen(false)} style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.4)', alignItems: 'flex-end', padding: 12, paddingTop: insets.top + 12 }}>
-          <Pressable onPress={() => {}} style={{ width: 280, backgroundColor: '#282828', borderRadius: 8, overflow: 'hidden' }}>
+          <Pressable onPress={() => {}} style={{ width: 280, backgroundColor: '#2B2142', borderRadius: 8, overflow: 'hidden' }}>
             <View style={{ padding: 16, borderBottomWidth: 1, borderBottomColor: 'rgba(255,255,255,0.1)' }}>
               <Text style={{ color: C.dim, fontSize: 12 }}>Signed in as</Text>
               <Text numberOfLines={1} style={{ color: C.text, fontSize: 15, fontWeight: '700', marginTop: 2 }}>{who}</Text>
@@ -326,17 +329,17 @@ function BottomTabs({ nav, go }: { nav: Nav; go: (n: Partial<Nav>) => void }) {
     ['home', 'Home', 'home-outline', 'home'], ['search', 'Search', 'search-outline', 'search'], ['library', 'Your Library', 'library-outline', 'library'],
   ];
   return (
-    <LinearGradient colors={['rgba(0,0,0,0.85)', '#000']} style={st.tabs}>
+    <View style={st.tabs}>
       {tabs.map(([k, label, off, on]) => {
         const active = nav.tab === k;
         return (
-          <Pressable key={k} onPress={() => go({ tab: k })} style={st.tab}>
-            <Ionicons name={active ? on : off} size={25} color={active ? C.text : C.dim} />
-            <Text style={{ color: active ? C.text : C.dim, fontSize: 11, marginTop: 3, fontWeight: '600' }}>{label}</Text>
+          <Pressable key={k} onPress={() => go({ tab: k })} style={[st.tab, active && { backgroundColor: 'rgba(255,181,71,0.14)' }]}>
+            <Ionicons name={active ? on : off} size={23} color={active ? C.amber : C.dim} />
+            <Text style={{ color: active ? C.amber : C.dim, fontSize: 11, marginTop: 2, fontWeight: '700' }}>{label === 'Your Library' ? 'Shelf' : label}</Text>
           </Pressable>
         );
       })}
-    </LinearGradient>
+    </View>
   );
 }
 
@@ -418,11 +421,11 @@ function Shell() {
     if (navReq.kind === 'queue') { store.setQueueOpen(true); clearNav(); }
     else go({ tab: 'search' });
   }, [navReq]);
-  const glow = current ? tint(current.title) : '#2c3e6b';
+  const glow = current ? tint(current.title) : '#5B3A8C';
 
   const main = (
     <View style={[st.main, !wide && { borderRadius: 0 }]}>
-      <LinearGradient colors={[glow, 'rgba(18,18,18,0)']} style={st.mainGlow} pointerEvents="none" />
+      <LinearGradient colors={[glow, 'rgba(21,16,30,0)']} style={st.mainGlow} pointerEvents="none" />
       <TopBar wide={wide} />
       <View style={{ flex: 1 }}>
         {/* keep tabs mounted so results survive tab switches */}
@@ -482,6 +485,8 @@ function AuthGate() {
 }
 
 export default function App() {
+  const [fontsReady] = useFonts({ BricolageGrotesque_700Bold, BricolageGrotesque_800ExtraBold });
+  if (!fontsReady) return <View style={{ flex: 1, backgroundColor: C.bg }} />;
   // The player goes first so the screens are drawn over it: Android doesn't reliably fade a WebView, and YouTube's messages can show through.
   return <SafeAreaProvider><YouTubeHost /><AuthGate /></SafeAreaProvider>;
 }
@@ -494,27 +499,27 @@ const st = StyleSheet.create({
   topBar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingVertical: 12 },
   avatar: { width: 34, height: 34, borderRadius: 17, backgroundColor: C.green, alignItems: 'center', justifyContent: 'center', borderWidth: 2, borderColor: 'transparent' },
   logo: { width: 34, height: 34, borderRadius: 17, backgroundColor: C.green, alignItems: 'center', justifyContent: 'center' },
-  sidePanel: { backgroundColor: C.panel, borderRadius: 8, padding: 12 },
+  sidePanel: { backgroundColor: C.panel, borderRadius: 28, padding: 12 },
   navItem: { flexDirection: 'row', alignItems: 'center', gap: 16, paddingVertical: 10, paddingHorizontal: 8 },
   libItem: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 8, borderRadius: 6 },
   libArt: { width: 48, height: 48, borderRadius: 4, alignItems: 'center', justifyContent: 'center' },
-  greet: { color: C.text, fontSize: 30, fontWeight: '900', paddingHorizontal: 20, paddingTop: 6, paddingBottom: 14, letterSpacing: -0.7 },
+  greet: { color: C.text, fontSize: 34, fontFamily: F.display, paddingHorizontal: 20, paddingTop: 6, paddingBottom: 14, letterSpacing: -0.7 },
   quickGrid: { flexDirection: 'row', flexWrap: 'wrap', paddingHorizontal: 12 },
   cta: { alignSelf: 'center', backgroundColor: C.text, borderRadius: 24, paddingHorizontal: 22, paddingVertical: 12, marginTop: 30 },
-  searchBox: { flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: '#fff', borderRadius: 24, marginHorizontal: 16, marginTop: 4, paddingHorizontal: 14, height: 48 },
-  input: { flex: 1, color: '#000', fontSize: 16, fontWeight: '500', height: '100%', outlineStyle: 'none' } as object,
-  sectionTitle: { color: C.text, fontSize: 22, fontWeight: '800', paddingHorizontal: 20, paddingTop: 20, paddingBottom: 10 },
+  searchBox: { flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: '#F7F1FF', borderRadius: 27, marginHorizontal: 16, marginTop: 4, paddingHorizontal: 14, height: 48 },
+  input: { flex: 1, color: '#1A0F14', fontSize: 16, fontWeight: '500', height: '100%', outlineStyle: 'none' } as object,
+  sectionTitle: { color: C.text, fontSize: 24, fontFamily: F.displayB, paddingHorizontal: 20, paddingTop: 20, paddingBottom: 10 },
   genreGrid: { flexDirection: 'row', flexWrap: 'wrap', paddingHorizontal: 12 },
   genreCell: { width: '50%', padding: 4, minWidth: 150, flexGrow: 1, maxWidth: '50%' },
-  genre: { height: 100, borderRadius: 8, padding: 14, overflow: 'hidden' },
-  genreText: { color: '#fff', fontSize: 20, fontWeight: '800' },
+  genre: { height: 104, borderRadius: 28, padding: 14, overflow: 'hidden' },
+  genreText: { color: '#1A0F14', fontSize: 21, fontFamily: F.display, letterSpacing: -0.5 },
   genreIcon: { position: 'absolute', right: -6, bottom: -6, transform: [{ rotate: '22deg' }] },
-  pageTitle: { color: C.text, fontSize: 28, fontWeight: '900', paddingHorizontal: 20, paddingTop: 4, letterSpacing: -0.6 },
-  panelCard: { marginHorizontal: 16, marginTop: 16, padding: 20, borderRadius: 10, backgroundColor: C.card },
+  pageTitle: { color: C.text, fontSize: 32, fontFamily: F.display, paddingHorizontal: 20, paddingTop: 4, letterSpacing: -0.6 },
+  panelCard: { marginHorizontal: 16, marginTop: 16, padding: 20, borderRadius: 28, backgroundColor: C.card },
   label: { color: C.dim, fontSize: 11, fontWeight: '800', letterSpacing: 1.4, marginBottom: 8 },
-  field: { color: C.text, fontSize: 16, backgroundColor: '#2a2a2a', borderRadius: 6, paddingHorizontal: 14, paddingVertical: 12, outlineStyle: 'none' } as object,
+  field: { color: C.text, fontSize: 16, backgroundColor: '#2B2142', borderRadius: 6, paddingHorizontal: 14, paddingVertical: 12, outlineStyle: 'none' } as object,
   fine: { color: C.dim, fontSize: 13, lineHeight: 19, marginTop: 10 },
   save: { alignSelf: 'flex-start', backgroundColor: C.green, borderRadius: 24, paddingHorizontal: 24, paddingVertical: 12, marginTop: 16 },
-  tabs: { flexDirection: 'row', paddingTop: 8, paddingBottom: 6 },
-  tab: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  tabs: { flexDirection: 'row', marginHorizontal: 12, marginBottom: 10, padding: 6, gap: 6, borderRadius: 32, backgroundColor: '#2B2142' },
+  tab: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingVertical: 8, borderRadius: 26 },
 });

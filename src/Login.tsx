@@ -4,7 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { signIn } from './auth';
 import { C } from './ui';
 
-const field = { color: C.text, fontSize: 16, backgroundColor: '#2a2a2a', borderRadius: 6, paddingHorizontal: 14, paddingVertical: 13, outlineStyle: 'none' } as object;
+const field = { color: C.text, fontSize: 16, backgroundColor: '#2B2142', borderRadius: 6, paddingHorizontal: 14, paddingVertical: 13, outlineStyle: 'none' } as object;
 
 /** Email or phone number + password. Nothing is verified, and an account is created the first time a number/address signs in. */
 export function Login() {
@@ -22,7 +22,7 @@ export function Login() {
       <View style={{ width: '100%', maxWidth: 400, backgroundColor: C.panel, borderRadius: 12, padding: 28, gap: 6 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 14 }}>
           <View style={{ width: 38, height: 38, borderRadius: 19, backgroundColor: C.green, alignItems: 'center', justifyContent: 'center' }}>
-            <Ionicons name="musical-notes" size={22} color="#000" />
+            <Ionicons name="musical-notes" size={22} color="#1A0F14" />
           </View>
           <Text style={{ color: C.text, fontSize: 26, fontWeight: '900', letterSpacing: -0.6 }}>Mujik</Text>
         </View>
@@ -38,7 +38,7 @@ export function Login() {
         {!!err && <Text style={{ color: '#ff6b6b', fontSize: 14, marginTop: 8 }}>{err}</Text>}
         <Pressable onPress={submit} disabled={busy || !id.trim() || !pw}
           style={{ marginTop: 16, backgroundColor: C.green, borderRadius: 24, paddingVertical: 13, alignItems: 'center', opacity: busy || !id.trim() || !pw ? 0.5 : 1 }}>
-          {busy ? <ActivityIndicator color="#000" /> : <Text style={{ color: '#000', fontWeight: '800', fontSize: 15 }}>Continue</Text>}
+          {busy ? <ActivityIndicator color="#1A0F14" /> : <Text style={{ color: '#1A0F14', fontWeight: '800', fontSize: 15 }}>Continue</Text>}
         </Pressable>
       </View>
     </View>
