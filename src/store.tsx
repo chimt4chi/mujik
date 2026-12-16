@@ -99,6 +99,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const ytModeRef = useRef(false);
   const ytIdRef = useRef(''); // the audio upload loaded for the current song
   const videoFor = useRef(''); // song already switched to its music video
+  const onVideo = useRef(false); // the music video, not the audio upload, is loaded
+  const videoWanted = useRef(false);
   const ytAltRef = useRef<string[]>([]); // fallback video ids for the current track
   const volRef = useRef(1);
   const userPaused = useRef(false); // the listener (not the system) paused the song
@@ -165,7 +167,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     player.pause();
     yt.send({ t: 'stop' });
     ytModeRef.current = false; setYtMode(false); setYtS({ playing: false, pos: 0, dur: 0 });
-    videoFor.current = '';
+    videoFor.current = ''; onVideo.current = false;
     setPreview(false);
     setMessage('Loading…');
     try {
@@ -350,16 +352,29 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
   // While the video is on screen, swap the audio upload (just the cover art) for the official music video.
   const videoOpen = useVideoOpen();
+  // Closing the video goes back to the audio upload: the video is a different cut, so lyrics timing would not match it.
+  videoWanted.current = videoOpen;
   useEffect(() => {
     const t = queueRef.current[indexRef.current];
-    if (!videoOpen || !ytMode || !ytS.playing || !t || videoFor.current === t.id) return;
+    if (!ytMode || !ytS.playing || !t) return;
+    const load = (id: string) => {
+      setYtS((p) => ({ ...p, dur: 0 })); // the other cut has its own length
+      yt.send({ t: 'load', id, ...(ytPos.current > 1 ? { start: ytPos.current } : {}) });
+    };
+    if (!videoOpen) {
+      videoFor.current = '';
+      if (onVideo.current) { onVideo.current = false; load(ytIdRef.current); }
+      return;
+    }
+    if (videoFor.current === t.id) return;
     videoFor.current = t.id;
     void findMusicVideo(t).catch(() => '').then((id) => {
-      if (queueRef.current[indexRef.current] !== t || !ytModeRef.current) return;
+      if (queueRef.current[indexRef.current] !== t || !ytModeRef.current || !videoWanted.current) return;
       if (!id) { setMessage('No music video found for this song.'); setTimeout(() => setMessage(''), 4000); return; }
       if (id === ytIdRef.current) return;
       ytAltRef.current = [ytIdRef.current, ...ytAltRef.current]; // if the video refuses to embed, go back to the audio
-      yt.send({ t: 'load', id, ...(ytPos.current > 1 ? { start: ytPos.current } : {}) });
+      onVideo.current = true;
+      load(id);
     });
   }, [videoOpen, ytMode, ytS.playing, curId]);
 

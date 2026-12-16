@@ -23,7 +23,7 @@ export function YouTubeHost() {
 
     const create = () => {
       player = new w.YT.Player('mujik-yt', {
-        height: '100%', width: '100%', playerVars: { playsinline: 1, controls: 0, disablekb: 1 },
+        height: '100%', width: '100%', playerVars: { playsinline: 1, controls: 0, disablekb: 1, iv_load_policy: 3, rel: 0, fs: 0 },
         events: {
           onReady: () => { ready = true; pending.splice(0).forEach(run); },
           onStateChange: (e: any) => {
@@ -60,7 +60,7 @@ export function YouTubeHost() {
   const w = wide ? 420 : width - 24;
   return React.createElement('div', {
     style: open
-      ? { position: 'fixed', right: wide ? 20 : 12, bottom: wide ? 128 : 176, width: w, height: Math.max(200, Math.round((w * 9) / 16)), zIndex: 50, borderRadius: 24, overflow: 'hidden', background: '#000', boxShadow: '0 20px 60px rgba(0,0,0,0.55)' }
+      ? { position: 'fixed', right: wide ? 20 : 12, bottom: wide ? 128 : 176, width: w, height: Math.max(200, Math.round((w * 9) / 16)), zIndex: 50, pointerEvents: 'none', borderRadius: 24, overflow: 'hidden', background: '#000', boxShadow: '0 20px 60px rgba(0,0,0,0.55)' }
       : { position: 'fixed', right: 0, bottom: 0, width: 200, height: 200, opacity: 0.01, pointerEvents: 'none', zIndex: -1, overflow: 'hidden' },
   }, React.createElement('div', { id: 'mujik-yt' }));
 }

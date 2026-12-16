@@ -47,7 +47,7 @@ export function YouTubeHost() {
   const open = useVideoOpen();
   const { width } = useWindowDimensions();
   return (
-    <View pointerEvents={open ? 'auto' : 'none'} style={open
+    <View pointerEvents="none" style={open
       ? { position: 'absolute', left: 12, right: 12, bottom: 200, height: Math.max(200, Math.round(((width - 24) * 9) / 16)), borderRadius: 24, overflow: 'hidden', backgroundColor: '#000', elevation: 24 }
       : { position: 'absolute', width: 200, height: 200, bottom: 0, right: 0, opacity: 0.01 }}>
       <WebView

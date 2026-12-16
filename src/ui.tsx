@@ -727,6 +727,7 @@ export function LyricsView({ onClose, withControls, fullscreen, onToggleFull }: 
   const scroll = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const ys = useRef<number[]>([]);
   const id = current?.id;
+  useEffect(() => { setVideoOpen(false); }, []); // lyrics are timed to the audio version
   useEffect(() => {
     if (!current) return;
     let live = true;
@@ -935,10 +936,10 @@ export function QueuePanel() {
 }
 /** Shows or hides the video of the song playing; absent when the song has none. */
 function VideoButton({ size }: { size?: number }) {
-  const { hasVideo } = useStore();
+  const { hasVideo, setLyricsOpen } = useStore();
   const open = useVideoOpen();
   if (!hasVideo) return null;
-  return <IconBtn name="videocam-outline" size={size} color={open ? C.green : C.dim} onPress={() => setVideoOpen(!open)} />;
+  return <IconBtn name="videocam-outline" size={size} color={open ? C.green : C.dim} onPress={() => { if (!open) setLyricsOpen(false); setVideoOpen(!open); }} />;
 }
 
 /* ---------- Desktop: the player docked along the bottom ---------- */
