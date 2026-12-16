@@ -10,7 +10,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { useFonts } from 'expo-font';
 import { BricolageGrotesque_700Bold, BricolageGrotesque_800ExtraBold } from '@expo-google-fonts/bricolage-grotesque';
 import { Ionicons } from '@expo/vector-icons';
-import { Track, UserError, albumTracks, artistCredits, resolveArtistId, artistPage, audiusTrending, findArtistId, releaseTracks, search, searchAll, tasteSongs, trending } from './src/api';
+import { Track, UserError, albumTracks, artistCredits, resolveArtistId, artistPage, audiusTrending, categorySongs, findArtistId, releaseTracks, search, searchAll, tasteSongs, trending } from './src/api';
 import { StoreProvider, useStore } from './src/store';
 import { ConnectProvider, RemoteBar } from './src/connect';
 import { YouTubeHost } from './src/YouTubeHost';
@@ -205,7 +205,7 @@ function SearchTab() {
           <View style={st.genreGrid}>
             {GENRES.map(([name, color]) => (
               <View key={name} style={st.genreCell}>
-                <Pressable onPress={() => { setText(name); run(name, 'audius'); }}
+                <Pressable onPress={() => { clearTimeout(timer.current); track('search', { kind: 'category', category: name }); setText(name); setRoot({ title: `${name} songs`, load: async () => ({ tracks: await categorySongs(name) }) }); }}
                   style={({ hovered }: any) => [st.genre, hovered && { transform: [{ scale: 1.02 }] }]}>
                   <LinearGradient colors={duskPair(name)} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={StyleSheet.absoluteFill} />
                   <View style={{ position: 'absolute', right: -26, bottom: -26, width: 100, height: 100, borderRadius: 50, backgroundColor: 'rgba(255,255,255,0.25)' }} />

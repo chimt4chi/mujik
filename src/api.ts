@@ -766,6 +766,27 @@ export async function tasteSongs(q: string, limit = 15): Promise<Track[]> {
     .map((x) => veromeTrack({ ...x, artist: (x.artists || []).map((a: any) => a.name).join(', ') }))
     .slice(0, limit);
 }
+/** Apple's genre ids: these categories have a real chart. */
+const CHART_GENRES: Record<string, number> = { Pop: 14, 'Hip-Hop': 18, Electronic: 7, Rock: 21, Jazz: 11, Classical: 5, 'R&B': 15, Indie: 20 };
+/** Moods have no chart, so they are described to the song search instead. */
+const MOOD_QUERIES: Record<string, string> = { 'Lo-fi': 'lofi chill beats', Chill: 'chill vibes mix', Workout: 'workout gym motivation', Focus: 'instrumental focus study music' };
+
+/** The songs of a browse category (a genre or a mood), not songs that merely have its name in the title. */
+export async function categorySongs(name: string): Promise<Track[]> {
+  const genre = CHART_GENRES[name];
+  if (!genre) return tasteSongs(MOOD_QUERIES[name] || `${name} songs`, 40);
+  try {
+    const r = await fetch(`https://itunes.apple.com/in/rss/topsongs/limit=50/genre=${genre}/json`);
+    const entries: any[] = [(await r.json()).feed?.entry ?? []].flat();
+    const tracks = entries.map((e): Track => ({
+      id: 'itunes:' + e.id.attributes['im:id'], title: e['im:name'].label, artist: e['im:artist'].label,
+      album: e['im:collection']?.['im:name']?.label || '', art: (e['im:image']?.at(-1)?.label || '').replace(/\/\d+x\d+bb/, '/400x400bb'), ms: 0,
+    }));
+    if (tracks.length) return tracks;
+  } catch { /* chart unavailable: fall back to the song search */ }
+  return tasteSongs(`top ${name} songs`, 40);
+}
+
 export async function trending(): Promise<Track[]> {
   const d = await verome('/api/trending');
   if (d.success === false) throw new Error(d.error || 'Could not fetch trending');
