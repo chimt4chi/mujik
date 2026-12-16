@@ -674,46 +674,52 @@ export function LyricsView({ onClose, withControls, fullscreen, onToggleFull }: 
     if (active >= 0 && ys.current[active] !== undefined) scroll.current?.scrollTo({ y: Math.max(0, ys.current[active] - 140), animated: true });
   }, [active]);
   if (!current) return null;
+  const [c1, c2] = duskPair(current.title);
   return (
-    <LinearGradient colors={[tint(current.title), '#15101E']} locations={[0, 1]} style={{ flex: 1 }}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', padding: 16, gap: 12 }}>
-        <Art uri={current.art} seed={current.title} size={48} />
-        <View style={{ flex: 1, minWidth: 0 }}>
-          <Text numberOfLines={1} style={s.title}>{current.title}</Text>
-          <Text numberOfLines={1} style={s.sub}>{current.artist}</Text>
-        </View>
+    <View style={{ flex: 1, backgroundColor: C.bg, overflow: 'hidden', borderRadius: withControls ? 0 : 28 }}>
+      <LinearGradient pointerEvents="none" colors={[c1 + '33', c1 + '00']} start={{ x: 0, y: 0 }} end={{ x: 0.6, y: 0.8 }} style={StyleSheet.absoluteFill} />
+      <LinearGradient pointerEvents="none" colors={[c2 + '26', c2 + '00']} start={{ x: 1, y: 0.2 }} end={{ x: 0.4, y: 0.9 }} style={StyleSheet.absoluteFill} />
+      <View style={{ position: 'absolute', top: 12, right: 12, zIndex: 2, flexDirection: 'row', alignItems: 'center', gap: 4, padding: 4, borderRadius: 999, backgroundColor: 'rgba(31,24,48,0.85)' }}>
         {lines.length > 0 && (
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2 }}>
-            <IconBtn name="remove" size={20} color={C.text} onPress={() => nudge(-0.5)} />
-            <Text style={{ color: C.dim, fontSize: 12, minWidth: 46, textAlign: 'center' }}>{offset ? `${offset}s` : 'Sync'}</Text>
-            <IconBtn name="add" size={20} color={C.text} onPress={() => nudge(0.5)} />
+          <View style={{ flexDirection: 'row', alignItems: 'center', borderRadius: 999, backgroundColor: 'rgba(247,241,255,0.08)' }}>
+            <IconBtn name="remove" size={18} color={C.text} onPress={() => nudge(-0.5)} />
+            <Text style={{ color: C.dim, fontSize: 12, fontWeight: '700', minWidth: 36, textAlign: 'center' }}>{offset ? `${offset}s` : 'Sync'}</Text>
+            <IconBtn name="add" size={18} color={C.text} onPress={() => nudge(0.5)} />
           </View>
         )}
-        {onToggleFull && <IconBtn name={fullscreen ? 'contract-outline' : 'expand-outline'} size={24} color={C.text} onPress={onToggleFull} />}
-        <IconBtn name="close" size={28} color={C.text} onPress={onClose} />
+        {onToggleFull && <IconBtn name={fullscreen ? 'contract-outline' : 'expand-outline'} size={22} color={C.text} onPress={onToggleFull} />}
+        <IconBtn name="close" size={24} color={C.text} onPress={onClose} />
       </View>
       <View style={{ flex: 1, minHeight: 0 }}>
         {data === undefined ? <EmptyState icon="reader-outline" title="Loading lyrics…" />
           : !data ? <EmptyState icon="reader-outline" title="No lyrics found" text="We couldn’t find lyrics for this song." />
           : (
-            <ScrollView ref={scroll} contentContainerStyle={{ padding: 28, paddingBottom: 140, maxWidth: 760, width: '100%', alignSelf: 'center' }} showsVerticalScrollIndicator={false}>
-              {lines.length > 0 ? lines.map((l, i) => (
-                <Pressable key={i} onPress={() => seek(Math.max(0, l.t - offset))} onLayout={(e) => { ys.current[i] = e.nativeEvent.layout.y; }}>
-                  <Text style={{ fontSize: 28, fontWeight: '800', lineHeight: 40, marginVertical: 6, color: i === active ? C.text : i < active ? 'rgba(255,255,255,0.45)' : 'rgba(255,255,255,0.3)' }}>
-                    {l.text || '♪'}
-                  </Text>
-                </Pressable>
-              )) : (
+            <ScrollView ref={scroll} contentContainerStyle={{ paddingHorizontal: 18, paddingTop: 68, paddingBottom: 180, maxWidth: 780, width: '100%', alignSelf: 'center' }} showsVerticalScrollIndicator={false}>
+              {lines.length > 0 ? lines.map((l, i) => {
+                const on = i === active;
+                // the further a line is from the one being sung, the fainter it gets
+                const fade = Math.max(0.2, 0.62 - Math.abs(i - Math.max(active, 0)) * 0.08) * (i < active ? 0.75 : 1);
+                return (
+                  <Pressable key={i} onPress={() => seek(Math.max(0, l.t - offset))} onLayout={(e) => { ys.current[i] = e.nativeEvent.layout.y; }}
+                    style={({ hovered }: any) => [{ flexDirection: 'row', gap: 14, paddingVertical: 10, paddingHorizontal: 14, borderRadius: 22 }, on ? { backgroundColor: 'rgba(247,241,255,0.07)' } : hovered && { backgroundColor: 'rgba(247,241,255,0.04)' }]}>
+                    <View style={{ width: 4, borderRadius: 2, backgroundColor: on ? C.amber : 'transparent' }} />
+                    <Text style={{ flex: 1, fontSize: on ? 30 : 24, lineHeight: on ? 40 : 34, fontFamily: on ? F.display : F.displayB, letterSpacing: -0.5, color: on ? C.text : `rgba(247,241,255,${fade.toFixed(2)})` }}>
+                      {l.text || '♪'}
+                    </Text>
+                  </Pressable>
+                );
+              }) : (
                 <>
-                  <Text style={{ color: C.dim, fontSize: 13, marginBottom: 12 }}>These lyrics aren’t time-synced for this version of the song.</Text>
-                  <Text style={{ color: C.text, fontSize: 22, fontWeight: '700', lineHeight: 36 }}>{data.plain}</Text>
+                  <Text style={{ color: C.amber, fontSize: 12, fontWeight: '800', letterSpacing: 1.2, marginBottom: 14, marginHorizontal: 14 }}>NOT TIME-SYNCED FOR THIS VERSION</Text>
+                  <Text style={{ color: 'rgba(247,241,255,0.85)', fontSize: 22, fontFamily: F.displayB, lineHeight: 36, marginHorizontal: 14 }}>{data.plain}</Text>
                 </>
               )}
             </ScrollView>
           )}
+        <LinearGradient pointerEvents="none" colors={['rgba(21,16,30,0)', C.bg]} style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: 90 }} />
       </View>
       {withControls && (
-        <View style={{ backgroundColor: 'rgba(0,0,0,0.4)', paddingHorizontal: 20, paddingVertical: 12, alignItems: 'center', gap: 8 }}>
+        <View style={{ margin: 12, paddingHorizontal: 18, paddingVertical: 12, alignItems: 'center', gap: 8, borderRadius: 32, backgroundColor: '#2B2142' }}>
           <Transport />
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, width: '100%', maxWidth: 640 }}>
             <Text style={s.time}>{fmt(position)}</Text>
@@ -722,7 +728,7 @@ export function LyricsView({ onClose, withControls, fullscreen, onToggleFull }: 
           </View>
         </View>
       )}
-    </LinearGradient>
+    </View>
   );
 }
 
