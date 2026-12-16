@@ -97,7 +97,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const ytAltRef = useRef<string[]>([]); // fallback video ids for the current track
   const volRef = useRef(1);
   const userPaused = useRef(false); // the listener (not the system) paused the song
-  const resumeTries = useRef(0);
+  const resumes = useRef<number[]>([]); // times of recent automatic restarts
   const failsRef = useRef(0); // songs in a row that would not play; stops a broken player from racing through the queue
   const searchedRef = useRef<Track | null>(null); // the song already searched for another upload
   const [lyricsOpen, setLyricsOpen] = useState(false);
@@ -255,16 +255,21 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   }, [playAt]);
 
   useEffect(() => {
+    // at most 3 automatic restarts a minute
+    const allowResume = () => {
+      const now = Date.now();
+      resumes.current = resumes.current.filter((t) => now - t < 60_000);
+      return resumes.current.length < 3 && resumes.current.push(now) > 0;
+    };
     yt.onEvent = (e: YTEvent) => {
       if (!ytModeRef.current) return;
       if (e.pos !== undefined) ytPos.current = e.pos;
       if (e.playing) failsRef.current = 0;
       // The page can be paused by Android when the app goes to the background. If nobody asked for that, start it again.
-      if (e.playing === false && !e.ended && e.error === undefined && !userPaused.current && AppState.currentState !== 'active' && resumeTries.current++ < 8) {
+      if (e.playing === false && !e.ended && e.error === undefined && !userPaused.current && AppState.currentState !== 'active' && allowResume()) {
         setTimeout(() => { if (ytModeRef.current && !userPaused.current) yt.send({ t: 'play' }); }, 300);
         return;
       }
-      if (e.playing) resumeTries.current = 0;
       if (e.error !== undefined) {
         const alt = ytAltRef.current.shift();
         if (alt) { yt.send({ t: 'load', id: alt }); return; } // e.g. embedding disabled: try the next match
@@ -302,6 +307,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (!keepAlive) return;
     ownAt.current = Date.now();
+    void setAudioModeAsync({ playsInSilentMode: true, shouldPlayInBackground: true, interruptionMode: ytMode ? 'mixWithOthers' : 'doNotMix' }).catch(() => {});
     const t = queueRef.current[indexRef.current];
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
@@ -323,12 +329,16 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   }, [ytMode, ytS.playing, curId]);
   useEffect(() => {
     if (!keepAlive) return;
-    const sub = keepAlive.addListener('playbackStatusUpdate', (st: { playing?: boolean }) => {
-      if (!ytModeRef.current || resumeRef.current || Date.now() - ownAt.current < 1500) return; // our own change, not the notification's
-      if (st.playing && !ytPlayingRef.current) { userPaused.current = false; yt.send({ t: 'play' }); }
-      else if (!st.playing && ytPlayingRef.current) { userPaused.current = true; yt.send({ t: 'pause' }); }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const sub = keepAlive.addListener('playbackStatusUpdate', () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        if (!ytModeRef.current || resumeRef.current || Date.now() - ownAt.current < 1500) return; // our own change, not the notification's
+        if (keepAlive.playing && !ytPlayingRef.current) { userPaused.current = false; yt.send({ t: 'play' }); }
+        else if (!keepAlive.playing && ytPlayingRef.current) { userPaused.current = true; yt.send({ t: 'pause' }); }
+      }, 700);
     });
-    return () => sub.remove();
+    return () => { clearTimeout(timer); sub.remove(); };
   }, []);
 
   const position = resume ? resume.pos : resolving ? 0 : ytMode ? ytS.pos : status.currentTime;

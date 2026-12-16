@@ -28,7 +28,6 @@ function onYouTubeIframeAPIReady(){
     onReady:function(){ready=true;pending.splice(0).forEach(run);},
     onStateChange:function(e){var s=e.data;
       if(s===0)post({ended:true,playing:false});
-      else if(s===2&&want&&document.hidden)player.playVideo(); // the page was hidden (app in the background): keep going
       else if(s===1||s===2)post({playing:s===1,dur:player.getDuration(),pos:player.getCurrentTime()});},
     onError:function(e){post({error:e.data,playing:false});}}});
   setInterval(function(){if(ready&&player.getPlayerState()===1)post({pos:player.getCurrentTime(),dur:player.getDuration()});},500);
