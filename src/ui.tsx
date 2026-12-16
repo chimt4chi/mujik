@@ -529,9 +529,10 @@ function ArtistView({ a, open }: { a: ArtistPage; open: (g: Group) => void }) {
         </Shelf>
       )}
       {!!info.about && (
-        <View style={{ paddingHorizontal: 20, marginTop: 8 }}>
+        <View style={{ marginTop: 8, paddingBottom: 16 }}>
           <SectionTitle>About</SectionTitle>
-          <Text style={{ color: C.dim, fontSize: 15, lineHeight: 22, maxWidth: 720 }}>{info.about}</Text>
+          {/* full width; on a wide web window the text flows into columns so lines stay readable */}
+          <Text style={[{ color: C.dim, fontSize: 15, lineHeight: 23, paddingHorizontal: 20 }, { columnWidth: 420, columnGap: 36 } as object]}>{info.about}</Text>
         </View>
       )}
       {!a.songs.length && !a.albums.length && <EmptyState icon="albums-outline" title="Nothing here yet" />}
