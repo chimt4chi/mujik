@@ -573,6 +573,16 @@ async function lrclib(params: Record<string, string>): Promise<LrcCand[]> {
   } finally { clearTimeout(timer); }
 }
 
+/** The version whose first and middle lines start closest to the median of all versions (ties: closest length). */
+function typical(cands: LrcCand[]): { c: LrcCand; lines: LyricLine[] } | undefined {
+  const all = cands.map((c) => ({ c, lines: parseLrc(c.syncedLyrics!) })).filter((x) => x.lines.length);
+  const median = (xs: number[]) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)];
+  const marks = (l: LyricLine[]) => [l.find((x) => x.text)?.t ?? 0, l[Math.floor(l.length / 2)].t];
+  const mid = [0, 1].map((k) => median(all.map((x) => marks(x.lines)[k])));
+  const off = (l: LyricLine[]) => marks(l).reduce((sum, t, k) => sum + Math.abs(t - mid[k]), 0);
+  return [...all].sort((a, b) => off(a.lines) - off(b.lines))[0];
+}
+
 /**
  * Lyrics for the song, timed against the recording that is actually playing.
  * `playing` is the length in seconds of the audio being played: LRCLib holds many versions of a song, and lyrics timed for
@@ -592,8 +602,11 @@ export async function getLyrics(t: Track, playing = 0): Promise<Lyrics | null> {
   const target = playing > 0 ? playing : t.ms / 1000;
   const gap = (c: LrcCand) => (target > 0 && c.duration ? Math.abs(c.duration - target) : 0);
   const byGap = [...cands].sort((a, b) => gap(a) - gap(b));
-  const synced = byGap.find((c) => c.syncedLyrics && gap(c) <= 6);
-  if (synced) return { synced: parseLrc(synced.syncedLyrics!), plain: (synced.plainLyrics || '').trim(), seconds: synced.duration };
+  // Uploads of the same length still disagree, and some are badly timed: take the one the others agree with.
+  let timed = byGap.filter((c) => c.syncedLyrics && gap(c) <= 2);
+  if (!timed.length) timed = byGap.filter((c) => c.syncedLyrics && gap(c) <= 6).slice(0, 1);
+  const synced = typical(timed);
+  if (synced) return { synced: synced.lines, plain: (synced.c.plainLyrics || '').trim(), seconds: synced.c.duration };
   const plain = byGap.find((c) => c.plainLyrics?.trim() || c.syncedLyrics);
   if (!plain) return null;
   return { synced: [], plain: (plain.plainLyrics || parseLrc(plain.syncedLyrics || '').map((l) => l.text).join('\n')).trim(), seconds: plain.duration };

@@ -3,6 +3,7 @@ import {
   Animated, Easing, FlatList, Image, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Ionicons } from '@expo/vector-icons';
 import { UserError, Credit, artistCredits, resolveArtistId, ArtistPage, Group, Playlist, SearchAll, Track, albumTracks, artistPage, artistPhoto, releaseTracks, findArtistId, playlistTracks, getLyrics, Lyrics, artistInfo, ArtistInfo, tasteSongs } from './api';
 import { useStore } from './store';
@@ -651,7 +652,9 @@ function Transport({ big }: { big?: boolean }) {
 }
 
 /* ---------- Lyrics ---------- */
-const lyricOffsets = new Map<string, number>(); // manual sync nudge per song (seconds), kept for the session
+const lyricOffsets = new Map<string, number>(); // manual sync nudge per song (seconds), remembered on this device
+const OFFSETS_KEY = 'mujik.lyricOffsets';
+const offsetsLoaded = AsyncStorage.getItem(OFFSETS_KEY).then((v) => { for (const [k, n] of Object.entries(JSON.parse(v || '{}'))) lyricOffsets.set(k, n as number); }).catch(() => {});
 /** The lyrics themselves. Desktop shows this in place of the page content (the real player bar stays below); mobile wraps it in a modal. */
 export function LyricsView({ onClose, withControls, fullscreen, onToggleFull }: { onClose: () => void; withControls?: boolean; fullscreen?: boolean; onToggleFull?: () => void }) {
   const { current, position, duration, seek } = useStore();
@@ -670,7 +673,12 @@ export function LyricsView({ onClose, withControls, fullscreen, onToggleFull }: 
   const lines = data?.synced || [];
   const offset = lyricOffsets.get(id || '') || 0;
   const [, bump] = useState(0);
-  const nudge = (d: number) => { lyricOffsets.set(id || '', Math.round(((lyricOffsets.get(id || '') || 0) + d) * 10) / 10); bump((n) => n + 1); };
+  const nudge = (d: number) => {
+    lyricOffsets.set(id || '', Math.round(((lyricOffsets.get(id || '') || 0) + d) * 10) / 10);
+    AsyncStorage.setItem(OFFSETS_KEY, JSON.stringify(Object.fromEntries(lyricOffsets))).catch(() => {});
+    bump((n) => n + 1);
+  };
+  useEffect(() => { void offsetsLoaded.then(() => bump((n) => n + 1)); }, []);
   let active = -1;
   for (let i = 0; i < lines.length && lines[i].t <= position + offset + 0.2; i++) active = i;
   useEffect(() => {
