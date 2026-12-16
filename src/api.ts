@@ -952,10 +952,18 @@ export async function findMusicVideo(t: Track): Promise<string> {
 
 export type SongStats = { /** YouTube views of the song's own upload, e.g. "729M" */ views: string; /** the same as a number, for sorting */ count: number; /** length in ms (0 when unknown) */ ms: number };
 const statsCache = new Map<string, Promise<SongStats>>();
+// a long list asks for every row at once: look them up a few at a time
+let statsBusy = 0;
+const statsQueue: (() => void)[] = [];
+async function statsTurn<T>(job: () => Promise<T>): Promise<T> {
+  if (statsBusy >= 4) await new Promise<void>((go) => statsQueue.push(go));
+  else statsBusy++;
+  try { return await job(); } finally { const next = statsQueue.shift(); if (next) next(); else statsBusy--; }
+}
 export function songStats(t: Track): Promise<SongStats> {
   let hit = statsCache.get(t.id);
   if (!hit) {
-    hit = (async () => {
+    hit = statsTurn(async () => {
       const q = `${t.artist.split(',')[0]} ${t.title}`, want = norm(t.title.replace(/\s*[([].*$/, '')), by = norm(t.artist);
       const [videos, songs] = await Promise.all([verome('/api/yt_search', { q, filter: 'videos' }), t.ms ? Promise.resolve([] as YTVideo[]) : veromeSongHits(q).catch(() => [] as YTVideo[])]);
       // the artist's own upload of this song has by far the most views
@@ -965,7 +973,7 @@ export function songStats(t: Track): Promise<SongStats> {
       const n = Math.max(0, ...counts);
       const views = !n ? '' : n >= 1e9 ? `${(n / 1e9).toFixed(1)}B` : n >= 1e6 ? `${Math.round(n / 1e6)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}K` : String(n);
       return { views, count: n, ms: t.ms || (songs.find((v) => v.id === t.yt)?.secs || 0) * 1000 };
-    })();
+    });
     statsCache.set(t.id, hit);
     hit.catch(() => statsCache.delete(t.id));
   }

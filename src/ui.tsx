@@ -7,7 +7,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Ionicons } from '@expo/vector-icons';
 import { Icon } from './icon';
 import { setVideoOpen, useVideoOpen } from './video';
-import { LinesGhost, Loader } from './loading';
+import { Ghost, LinesGhost, Loader } from './loading';
 import { pushBack } from './back';
 import { UserError, Credit, artistCredits, resolveArtistId, ArtistPage, Group, Playlist, SearchAll, Track, albumTracks, artistPage, artistPhoto, releaseTracks, findArtistId, playlistTracks, findCover, getLyrics, Lyrics, artistInfo, ArtistInfo, tasteSongs , SongStats, songStats } from './api';
 import { useStore } from './store';
@@ -334,19 +334,19 @@ function ArtistLink({ t, style }: { t: Track; style: any }) {
   return <ArtistLinks t={t} style={style} onOpen={(c) => open(c.name, c.id, t.artist)} />;
 }
 
-function useSongStats(t: Track, on: boolean) {
+function useSongStats(t: Track) {
   const [stats, setStats] = useState<SongStats | null>(null);
   useEffect(() => {
     let live = true;
     setStats(null);
-    if (on) songStats(t).then((x) => { if (!live) return; if (!t.ms) t.ms = x.ms; setStats(x); }).catch(() => {});
+    songStats(t).then((x) => { if (!live) return; if (!t.ms) t.ms = x.ms; setStats(x); }).catch(() => {});
     return () => { live = false; };
-  }, [t, on]);
+  }, [t]);
   return stats;
 }
 
-function TrackRow({ t, i, tracks, wide, withStats }: { t: Track; i: number; tracks: Track[]; wide: boolean; withStats?: boolean }) {
-  const stats = useSongStats(t, !!withStats);
+function TrackRow({ t, i, tracks, wide }: { t: Track; i: number; tracks: Track[]; wide: boolean }) {
+  const stats = useSongStats(t);
   const { current, playing, playList, playRadio, toggleFav, isFav } = useStore();
   const radio = React.useContext(RadioCtx);
   const active = current?.id === t.id;
@@ -373,7 +373,7 @@ function TrackRow({ t, i, tracks, wide, withStats }: { t: Track; i: number; trac
             <ArtistLink t={t} style={s.sub} />
           </View>
           {wide && <AlbumLink t={t} />}
-          {withStats && <Text style={[s.sub, { marginTop: 0, minWidth: wide ? 110 : 44, textAlign: 'right', fontVariant: ['tabular-nums'] }]}>{stats?.views ? `${stats.views}${wide ? ' views' : ''}` : ''}</Text>}
+          <Text style={[s.sub, { marginTop: 0, minWidth: wide ? 110 : 44, textAlign: 'right', fontVariant: ['tabular-nums'] }]}>{stats?.views ? `${stats.views}${wide ? ' views' : ''}` : ''}</Text>
           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 2, ...(wide ? { width: 134 } : null) }}>
             {(hovered || fav || !wide) && <IconBtn name={fav ? 'heart' : 'heart-outline'} size={20} color={fav ? C.green : C.dim} onPress={() => toggleFav(t)} />}
             {/* always mounted, only faded: unmounting would close the menu, since opening it moves the pointer off the row */}
@@ -540,17 +540,19 @@ function SectionTitle({ children }: { children: string }) {
   return <Text style={{ color: C.text, fontSize: 22, fontFamily: F.displayB, letterSpacing: -0.4, marginTop: 24, marginBottom: 8, paddingHorizontal: 20 }}>{children}</Text>;
 }
 
-/** The songs, most viewed first. They keep their own order until every count is in, so rows don't jump about one by one. */
+/** The songs, most viewed first; null while the counts are still coming in, so an unsorted list is never shown.
+ * After a few seconds it sorts with what it has, and again when the rest arrive. */
 function useByPopularity(songs: Track[]) {
   const [sorted, setSorted] = useState<{ of: Track[]; list: Track[] } | null>(null);
   useEffect(() => {
     let live = true;
-    void Promise.all(songs.slice(0, 20).map((t) => songStats(t).then((x) => ({ t, n: x.count }), () => ({ t, n: 0 })))).then((all) => {
-      if (live) setSorted({ of: songs, list: all.sort((a, b) => b.n - a.n).map((x) => x.t) });
-    });
-    return () => { live = false; };
+    const counts = new Map<Track, number>();
+    const sort = () => { if (live) setSorted({ of: songs, list: [...songs].sort((x, y) => (counts.get(y) || 0) - (counts.get(x) || 0)) }); };
+    const late = setTimeout(sort, 8000);
+    void Promise.all(songs.slice(0, 20).map((t) => songStats(t).then((x) => { counts.set(t, x.count); }, () => {}))).then(() => { clearTimeout(late); sort(); });
+    return () => { live = false; clearTimeout(late); };
   }, [songs]);
-  return sorted?.of === songs ? sorted.list : songs;
+  return sorted?.of === songs ? sorted.list : null;
 }
 
 function ArtistView({ a, open }: { a: ArtistPage; open: (g: Group) => void }) {
@@ -577,9 +579,10 @@ function ArtistView({ a, open }: { a: ArtistPage; open: (g: Group) => void }) {
       </LinearGradient>
       {!!a.songs.length && (
         <>
-          <View style={{ paddingHorizontal: 20, paddingBottom: 4 }}><GreenPlay size={56} onPress={() => playList(songs, 0)} /></View>
+          <View style={{ paddingHorizontal: 20, paddingBottom: 4 }}><GreenPlay size={56} onPress={() => playList(songs || a.songs, 0)} /></View>
           <SectionTitle>Popular</SectionTitle>
-          {songs.slice(0, 10).map((t, i) => <TrackRow key={t.id + i} t={t} i={i} tracks={songs} wide={wide} withStats />)}
+          {songs ? songs.slice(0, 10).map((t, i) => <TrackRow key={t.id + i} t={t} i={i} tracks={songs} wide={wide} />)
+            : a.songs.slice(0, 10).map((t) => <View key={t.id} style={{ paddingHorizontal: 20, paddingVertical: 8 }}><Ghost height={44} /></View>)}
         </>
       )}
       {!!a.albums.length && (
