@@ -906,9 +906,12 @@ export function PlayBar() {
 
 /* ---------- Desktop: the right-hand "now spinning" panel with Rooms ---------- */
 export function NowPanel() {
-  const { current, playing, position, duration, seek, volume, setVolume, toggleFav, isFav, requestOpen, lyricsOpen, setLyricsOpen, queueOpen, setQueueOpen } = useStore();
+  const { current, playing, position, duration, seek, volume, setVolume, toggleFav, isFav, requestOpen, lyricsOpen, setLyricsOpen, queueOpen, setQueueOpen, queue, index, playList } = useStore();
   const { devices, send, playOn, me } = useConnect();
-  const art = 190;
+  const { height } = useWindowDimensions();
+  // a bigger cover on tall windows, smaller on short ones so the list below still fits
+  const art = Math.max(150, Math.min(230, height - 620));
+  const upNext = queue.slice(index + 1, index + 21);
   const remote = devices.find((d) => d.state?.playing);
   const rooms = [
     { id: 'me', name: 'This computer', sub: playing ? 'Playing' : 'Paused', on: playing || !remote, act: () => remote && send(remote.id, { type: 'handoff', to: me }) },
@@ -946,7 +949,23 @@ export function NowPanel() {
       ) : (
         <Text style={{ color: C.dim, fontSize: 16, lineHeight: 24, marginTop: 24 }}>Nothing spinning yet. Pick a song and the needle drops here.</Text>
       )}
-      <View style={{ flex: 1 }} />
+      {/* the space under the controls shows what's coming, unless the full queue is already open beside it */}
+      {!queueOpen && upNext.length > 0 ? (
+        <View style={{ flex: 1, minHeight: 0, marginTop: 14 }}>
+          <Text style={{ color: C.dim, fontSize: 11, fontWeight: '800', letterSpacing: 1.4, marginBottom: 6 }}>UP NEXT</Text>
+          <ScrollView showsVerticalScrollIndicator={false}>
+            {upNext.map((t, i) => (
+              <Pressable key={t.id + i} onPress={() => playList(queue, index + 1 + i)} style={({ hovered }: any) => [{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 6, borderRadius: 18 }, hovered && { backgroundColor: 'rgba(247,241,255,0.08)' }]}>
+                <Art uri={t.art} seed={t.title} size={40} />
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text numberOfLines={1} style={{ color: C.text, fontSize: 14, fontWeight: '700' }}>{t.title}</Text>
+                  <Text numberOfLines={1} style={{ color: C.dim, fontSize: 12 }}>{t.artist}</Text>
+                </View>
+              </Pressable>
+            ))}
+          </ScrollView>
+        </View>
+      ) : <View style={{ flex: 1 }} />}
       <Text style={{ color: C.dim, fontSize: 11, fontWeight: '800', letterSpacing: 1.4, marginBottom: 8, marginTop: 14 }}>ROOMS</Text>
       {rooms.map((r) => (
         <Pressable key={r.id} onPress={r.act} style={({ hovered }: any) => [{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14, paddingVertical: 11, marginBottom: 6, borderRadius: 20, backgroundColor: r.on ? 'rgba(92,224,192,0.14)' : hovered ? '#3A2E57' : 'rgba(247,241,255,0.06)' }]}>
