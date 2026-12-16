@@ -1,6 +1,6 @@
 import React, { useEffect, useRef } from 'react';
-import { useWindowDimensions, View } from 'react-native';
-import { useVideoOpen } from './video';
+import { Image, View } from 'react-native';
+import { useVideoOpen, useVideoRect, useVideoVeil } from './video';
 import { WebView as RNWebView } from 'react-native-webview';
 
 import { yt } from './yt';
@@ -30,7 +30,7 @@ function onYouTubeIframeAPIReady(){
     onReady:function(){ready=true;pending.splice(0).forEach(run);},
     onStateChange:function(e){var s=e.data;
       if(s===0)post({ended:true,playing:false});
-      else if(s===1||s===2)post({playing:s===1,dur:player.getDuration(),pos:player.getCurrentTime()});},
+      if(s===1||s===2)post({playing:s===1,dur:player.getDuration(),pos:player.getCurrentTime()});},
     onError:function(e){post({error:e.data,playing:false});}}});
   setInterval(function(){if(ready&&player.getPlayerState()===1)post({pos:player.getCurrentTime(),dur:player.getDuration()});},500);
 }
@@ -45,10 +45,11 @@ export function YouTubeHost() {
   }, []);
   // shown above the mini player when the video is asked for; otherwise see-through. Only the style changes, so the song carries on.
   const open = useVideoOpen();
-  const { width } = useWindowDimensions();
+  const at = useVideoRect();
+  const veil = useVideoVeil();
   return (
-    <View pointerEvents="none" style={open
-      ? { position: 'absolute', left: 12, right: 12, bottom: 200, height: Math.max(200, Math.round(((width - 24) * 9) / 16)), borderRadius: 24, overflow: 'hidden', backgroundColor: '#000', elevation: 24 }
+    <View pointerEvents="none" style={open && at
+      ? { position: 'absolute', left: at.x, top: at.y, width: at.w, height: at.h, borderRadius: 24, overflow: 'hidden', backgroundColor: '#000', elevation: 24 }
       : { position: 'absolute', width: 200, height: 200, bottom: 0, right: 0, opacity: 0.01 }}>
       <WebView
         ref={ref}
@@ -59,6 +60,11 @@ export function YouTubeHost() {
         javaScriptEnabled
         onMessage={(e: any) => { try { yt.onEvent(JSON.parse(e.nativeEvent.data)); } catch {} }}
       />
+      {open && at && veil !== null && (
+        <View style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, backgroundColor: '#000' }}>
+          {!!veil && <Image source={{ uri: veil }} resizeMode="contain" style={{ flex: 1 }} />}
+        </View>
+      )}
     </View>
   );
 }

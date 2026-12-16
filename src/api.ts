@@ -935,7 +935,9 @@ export async function findMusicVideo(t: Track): Promise<string> {
   const want = norm(name), by = norm(t.artist);
   const score = (v: YTVideo) => {
     const title = norm(v.title), ch = norm(v.channel).replace(/ ?(vevo|official)$/, '');
-    if (!title.includes(want) || / - Topic$/.test(v.channel) || /\b(audio|lyrics?|lyrical|visuali[sz]er|jukebox|cover|karaoke|reaction|remix|slowed|reverb|8d)\b/i.test(v.title) || v.secs > 720) return 0;
+    if (!title.includes(want) || / - Topic$/.test(v.channel) || /\b(audio|lyrics?|lyrical|visuali[sz]er|jukebox|cover|karaoke|reaction|remix|slowed|reverb|8d|teaser|trailer|preview|behind|story|interview|shorts?)\b/i.test(v.title) || v.secs > 720) return 0;
+    // teasers and clips are far shorter than the song
+    if (v.secs && v.secs < (t.ms ? (t.ms / 1000) * 0.75 : 100)) return 0;
     let n = 0;
     if (/official (music )?video|full (video )?song|video song/i.test(v.title)) n += 3;
     if (ch && (by.includes(ch) || ch.includes(by.split(' ')[0]))) n += 2;

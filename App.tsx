@@ -13,6 +13,8 @@ import { Ionicons } from '@expo/vector-icons';
 import { Icon } from './src/icon';
 import { HomeGhost, Loader } from './src/loading';
 import { pushBack } from './src/back';
+import { VideoScreen } from './src/VideoScreen';
+import { setVideoOpen, useVideoOpen } from './src/video';
 import { Track, UserError, albumTracks, artistCredits, resolveArtistId, artistPage, audiusTrending, categorySongs, findArtistId, releaseTracks, search, searchAll, tasteSongs, trending } from './src/api';
 import { StoreProvider, useStore } from './src/store';
 import { ConnectProvider, RemoteBar } from './src/connect';
@@ -440,7 +442,9 @@ function Shell() {
     navRef.current = to;
     setNav(to);
     store.setLyricsOpen(false);
+    setVideoOpen(false);
   };
+  const videoOpen = useVideoOpen();
   // On the lyrics page the player bar fades out after a few seconds without input and returns on movement.
   const [idle, setIdle] = useState(false);
   const [lyricsFull, setLyricsFull] = useState(false);
@@ -493,6 +497,7 @@ function Shell() {
         <View style={[st.pane, nav.tab !== 'library' && st.hidden]}><LibraryTab lib={nav.lib} setLib={(lib) => go({ lib })} /></View>
       </View>
       {store.lyricsOpen && wide && !lyricsFull && <View style={[StyleSheet.absoluteFill, { zIndex: 5 }]}><LyricsView onClose={() => store.setLyricsOpen(false)} fullscreen={false} onToggleFull={toggleFull} /></View>}
+      {videoOpen && <VideoScreen />}
     </View>
   );
 
