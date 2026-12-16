@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { PermissionsAndroid, Platform } from 'react-native';
+import { AppState, PermissionsAndroid, Platform } from 'react-native';
 import { createAudioPlayer, setAudioModeAsync, useAudioPlayerStatus } from 'expo-audio';
 import { Credit, Track, findAudio, suggestSongs, youtubeFind } from './api';
 import { yt, YTEvent } from './yt';
@@ -96,6 +96,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const ytModeRef = useRef(false);
   const ytAltRef = useRef<string[]>([]); // fallback video ids for the current track
   const volRef = useRef(1);
+  const userPaused = useRef(false); // the listener (not the system) paused the song
+  const resumeTries = useRef(0);
   const failsRef = useRef(0); // songs in a row that would not play; stops a broken player from racing through the queue
   const searchedRef = useRef<Track | null>(null); // the song already searched for another upload
   const [lyricsOpen, setLyricsOpen] = useState(false);
@@ -151,6 +153,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     curRef.current = t;
     indexRef.current = i; setIndex(i);
     scrobbled.current = false;
+    userPaused.current = false;
     searchedRef.current = null;
     posRef.current = 0;
     player.pause();
@@ -256,6 +259,12 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       if (!ytModeRef.current) return;
       if (e.pos !== undefined) ytPos.current = e.pos;
       if (e.playing) failsRef.current = 0;
+      // The page can be paused by Android when the app goes to the background. If nobody asked for that, start it again.
+      if (e.playing === false && !e.ended && e.error === undefined && !userPaused.current && AppState.currentState !== 'active' && resumeTries.current++ < 8) {
+        setTimeout(() => { if (ytModeRef.current && !userPaused.current) yt.send({ t: 'play' }); }, 300);
+        return;
+      }
+      if (e.playing) resumeTries.current = 0;
       if (e.error !== undefined) {
         const alt = ytAltRef.current.shift();
         if (alt) { yt.send({ t: 'load', id: alt }); return; } // e.g. embedding disabled: try the next match
@@ -292,22 +301,32 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const curId = queue[index]?.id;
   useEffect(() => {
     if (!keepAlive) return;
-    const t = queueRef.current[indexRef.current];
-    if (ytMode && t) {
-      try { keepAlive.setActiveForLockScreen(true, { title: t.title, artist: t.artist, albumTitle: t.album, artworkUrl: t.art || undefined }); lockOn.current = true; } catch {}
-    } else if (lockOn.current) { try { keepAlive.clearLockScreenControls(); } catch {} lockOn.current = false; }
-  }, [ytMode, curId]);
-  useEffect(() => {
-    if (!keepAlive) return;
     ownAt.current = Date.now();
-    try { if (ytMode && ytS.playing) keepAlive.play(); else keepAlive.pause(); } catch {}
-  }, [ytMode, ytS.playing]);
+    const t = queueRef.current[indexRef.current];
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      if (ytMode && ytS.playing) {
+        keepAlive.play();
+        // the notification can only be attached to a player that is already running
+        timer = setTimeout(() => {
+          try {
+            keepAlive.setActiveForLockScreen(true, { title: t?.title || 'Mujik', artist: t?.artist, albumTitle: t?.album, artworkUrl: t?.art || undefined });
+            lockOn.current = true;
+          } catch {}
+        }, 400);
+      } else {
+        keepAlive.pause();
+        if (!ytMode && lockOn.current) { keepAlive.clearLockScreenControls(); lockOn.current = false; }
+      }
+    } catch {}
+    return () => clearTimeout(timer);
+  }, [ytMode, ytS.playing, curId]);
   useEffect(() => {
     if (!keepAlive) return;
     const sub = keepAlive.addListener('playbackStatusUpdate', (st: { playing?: boolean }) => {
       if (!ytModeRef.current || resumeRef.current || Date.now() - ownAt.current < 1500) return; // our own change, not the notification's
-      if (st.playing && !ytPlayingRef.current) yt.send({ t: 'play' });
-      else if (!st.playing && ytPlayingRef.current) yt.send({ t: 'pause' });
+      if (st.playing && !ytPlayingRef.current) { userPaused.current = false; yt.send({ t: 'play' }); }
+      else if (!st.playing && ytPlayingRef.current) { userPaused.current = true; yt.send({ t: 'pause' }); }
     });
     return () => sub.remove();
   }, []);
@@ -366,7 +385,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       setShuffle(!!ss.shuffle); setRepeat(ss.repeat || 'off');
       void playAt(ss.index, ss.pos);
     },
-    pause: () => { if (resumeRef.current) return; if (ytModeRef.current) yt.send({ t: 'pause' }); else player.pause(); },
+    pause: () => { userPaused.current = true; if (resumeRef.current) return; if (ytModeRef.current) yt.send({ t: 'pause' }); else player.pause(); },
     reloadFavs: () => { void loadDoc<Track[]>('favs').then((v) => Array.isArray(v) && setFavs(v)); },
     enqueue: (t) => { const q = queueRef.current; const at = q.findIndex((x, i) => i > indexRef.current && x.auto); queueRef.current = at < 0 ? [...q, t] : [...q.slice(0, at), t, ...q.slice(at)]; // before the automatic suggestions
        setQueue(queueRef.current); setMessage(`Added “${t.title}” to queue`); ping('queue_add', { title: t.title, artist: t.artist }); },
@@ -393,7 +412,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     },
     playRadio: (t) => { failsRef.current = 0; queueRef.current = [t]; setQueue(queueRef.current); void playAt(0); void refill(); },
     playNext: (t) => { const q = queueRef.current, at = Math.min(q.length, indexRef.current + 1); queueRef.current = [...q.slice(0, at), t, ...q.slice(at)]; setQueue(queueRef.current); setMessage(`“${t.title}” will play next`); },
-    togglePlay: () => (failsRef.current = 0, resumeRef.current) ? void playAt(indexRef.current, resumeRef.current.pos) : (ytModeRef.current ? yt.send({ t: playing ? 'pause' : 'play' }) : playing ? player.pause() : player.play()),
+    togglePlay: () => (failsRef.current = 0, userPaused.current = playing, resumeRef.current) ? void playAt(indexRef.current, resumeRef.current.pos) : (ytModeRef.current ? yt.send({ t: playing ? 'pause' : 'play' }) : playing ? player.pause() : player.play()),
     seek: (s) => { if (resumeRef.current) setResume({ pos: s }); else if (ytModeRef.current) { yt.send({ t: 'seek', s }); setYtS((p) => ({ ...p, pos: s })); } else void player.seekTo(s); },
     volume,
     setVolume: (v) => { const x = Math.max(0, Math.min(1, v)); player.volume = x; volRef.current = x; yt.send({ t: 'vol', v: x }); setVolumeState(x); },

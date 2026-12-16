@@ -915,9 +915,10 @@ export function MiniPlayer() {
 
 function NowPlaying({ visible, onClose }: { visible: boolean; onClose: () => void }) {
   const { current, position, duration, seek, preview, toggleFav, isFav, requestOpen } = useStore();
-  const { width } = useWindowDimensions();
+  const { width, height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
-  const art = Math.min(width - 48, 380);
+  // the cover takes what the controls leave, so the player fills the screen on any phone
+  const art = Math.max(160, Math.min(width - 48, 420, height - insets.top - insets.bottom - 400));
   const [lyrics, setLyrics] = useState(false);
   if (!current) return null;
   return (
@@ -933,10 +934,10 @@ function NowPlaying({ visible, onClose }: { visible: boolean; onClose: () => voi
             </View>
           </View>
           <LyricsModal visible={lyrics} onClose={() => setLyrics(false)} />
-          <View style={{ alignItems: 'center', marginTop: 28 }}>
+          <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
             <View style={s.artShadow}><Art uri={current.art} seed={current.title} size={art} radius={8} /></View>
           </View>
-          <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 34 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center' }}>
             <View style={{ flex: 1 }}>
               <Text numberOfLines={2} style={{ color: C.text, fontSize: 24, fontWeight: '800' }}>{current.title}</Text>
               <View style={{ marginTop: 4 }}><ArtistLinks t={current} style={{ color: C.dim, fontSize: 16 }} onOpen={(c) => { onClose(); requestOpen('artist', current, c); }} /></View>
@@ -950,8 +951,8 @@ function NowPlaying({ visible, onClose }: { visible: boolean; onClose: () => voi
               <Text style={s.time}>{fmt(duration)}</Text>
             </View>
           </View>
-          <View style={{ alignItems: 'center', marginTop: 8 }}><Transport big /></View>
-          {preview && <Text style={[s.tag, { alignSelf: 'center', marginTop: 24 }]}>30-SECOND PREVIEW</Text>}
+          <View style={{ alignItems: 'center', marginTop: 8, marginBottom: 12 }}><Transport big /></View>
+          {preview && <Text style={[s.tag, { alignSelf: 'center', marginBottom: 8 }]}>30-SECOND PREVIEW</Text>}
         </View>
       </LinearGradient>
     </Modal>

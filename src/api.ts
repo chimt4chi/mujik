@@ -836,13 +836,29 @@ async function veromeVideos(q: string): Promise<YTVideo[]> {
     id: v.id, title: v.title || '', channel: v.channel?.name || '', secs: durSecs(v.duration),
   }));
 }
+/** YouTube Music "songs" results (the official audio uploads), tried again once if the first request fails. */
+async function veromeSongHits(q: string): Promise<YTVideo[]> {
+  const get = () => verome('/api/search', { q, filter: 'songs', fallback: 0 });
+  const d = await get().catch(async () => { await sleep(500); return get(); });
+  return ((d.results || []) as any[]).filter((v) => v.videoId).map((v) => ({
+    id: v.videoId, title: v.title || '', channel: (v.artists || []).map((a: any) => a.name).join(' ') + ' - Topic', secs: durSecs(v.duration),
+  }));
+}
 /** Rank search hits for a track: matching title, the artist's own or "- Topic" channel, similar length; avoid covers/remixes. */
 export async function youtubeFind(t: Track): Promise<string[]> {
-  const vids = await veromeVideos(`${t.artist} ${t.title}`);
+  // official song uploads first, then plain video search; either list failing is fine as long as the other answers
+  const [songs, videos] = await Promise.all([
+    veromeSongHits(`${t.title} ${t.artist}`).catch(() => [] as YTVideo[]),
+    veromeVideos(`${t.artist} ${t.title}`).catch(() => [] as YTVideo[]),
+  ]);
+  if (!songs.length && !videos.length) throw new Error('no YouTube results');
+  const seen = new Set<string>();
+  const vids = [...songs, ...videos].filter((v) => !seen.has(v.id) && !!seen.add(v.id));
   const want = norm(t.title), artist = norm(t.artist), first = artist.split(' ')[0] || artist;
   const trackNoise = isNoise(t.title);
+  const secs = t.ms / 1000;
   const score = (v: YTVideo) => {
-    const title = norm(v.title), ch = norm(v.channel.replace(/ - Topic$/, '')), secs = t.ms / 1000;
+    const title = norm(v.title), ch = norm(v.channel.replace(/ - Topic$/, ''));
     let s = 0;
     if (title.includes(want)) s += 3;
     if (ch && (ch.includes(first) || artist.includes(ch))) s += 3;
@@ -852,12 +868,11 @@ export async function youtubeFind(t: Track): Promise<string[]> {
     if (v.secs > 900) s -= 4; // hour-long mixes / full albums
     return s;
   };
-  return vids
-    .map((v, i) => ({ id: v.id, s: score(v) - i * 0.1 })) // ties keep YouTube's order
-    .filter((x) => x.s > 0)
-    .sort((a, b) => b.s - a.s)
-    .slice(0, 5)
-    .map((x) => x.id);
+  const ranked = vids.map((v, i) => ({ v, s: score(v) - i * 0.1 })).sort((a, b) => b.s - a.s); // ties keep YouTube's order
+  let pick = ranked.filter((x) => x.s > 0);
+  // Nothing matched well (e.g. a title in another script): a full song of about the right length beats a 30 s preview.
+  if (!pick.length) pick = ranked.filter((x) => !isNoise(x.v.title) && x.v.secs <= 900 && (!secs || !x.v.secs || Math.abs(x.v.secs - secs) < 25));
+  return pick.slice(0, 5).map((x) => x.v.id);
 }
 
 /** Prefer a full-length match on Audius (same title + artist), else a 30s iTunes preview. */
