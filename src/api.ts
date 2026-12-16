@@ -34,7 +34,8 @@ async function verome(path: string, params: Record<string, string | number> = {}
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), timeoutMs);
   try {
-    const qs = new URLSearchParams(Object.entries(params).map(([k, v]) => [k, String(v)]));
+    // always English: left alone the server picks the language of the listener's country, and names stop matching
+    const qs = new URLSearchParams(Object.entries({ language: 'en', ...params }).map(([k, v]) => [k, String(v)]));
     const r = await fetch(`${VEROME}${path}?${qs}`, { signal: ctl.signal });
     if (!r.ok) throw new Error(`Verome API error ${r.status}`);
     return await r.json();
@@ -1073,11 +1074,24 @@ function topSongs(d: any, id: string, name: string): Track[] {
     id: x.videoId, yt: x.videoId, title: x.title, artist: name, artistId: id, artists: [{ name, id }], album: '', art: hqArt(x.thumbnail), ms: durSecs(x.duration) * 1000,
   }));
 }
-/** The top songs of the YouTube Music artist with exactly this name. */
-async function youtubeTopSongs(name: string): Promise<Track[]> {
-  const r = (await verome('/api/search', { q: name, filter: 'artists' })).results as any[] | undefined;
-  const ch = (r || []).find((x) => x.browseId && norm(x.title || '') === norm(name))?.browseId;
-  return ch ? topSongs(await verome('/api/artists/' + encodeURIComponent(ch)), ch, name) : [];
+/** The artist's top songs on YouTube Music (it lists only a handful), then more of their songs from a song search. */
+async function youtubeTopSongs(name: string, channel = '', page?: any): Promise<Track[]> {
+  const want = norm(name);
+  const find = async () => {
+    const r = (await verome('/api/search', { q: name, filter: 'artists' })).results as any[] | undefined;
+    return (r || []).find((x) => x.browseId && norm(x.title || '') === want)?.browseId || '';
+  };
+  const [top, more] = await Promise.all([
+    (async () => {
+      const ch = channel || await find();
+      return ch ? topSongs(page || await verome('/api/artists/' + encodeURIComponent(ch)), ch, name) : [];
+    })().catch(() => [] as Track[]),
+    verome('/api/search', { q: name, filter: 'songs', fallback: 0 }).then((d) => ((d.results || []) as any[])
+      .filter((x) => x.videoId && (x.artists || []).some((y: any) => norm(y.name || '') === want))
+      .map((x): Track => ({ ...veromeTrack(x), art: hqArt(x.thumbnails?.[x.thumbnails.length - 1]?.url) }))).catch(() => [] as Track[]),
+  ]);
+  const seen = new Set<string>();
+  return [...top, ...more].filter((t) => { const k = norm(t.title.replace(/\s*[([].*$/, '')); return !seen.has(k) && !!seen.add(k); });
 }
 
 export async function artistPage(id: string, name: string): Promise<ArtistPage> {
@@ -1087,14 +1101,13 @@ export async function artistPage(id: string, name: string): Promise<ArtistPage> 
     const albumOf = (x: any, kind: string): Group => ({ id: x.browseId, kind: 'album', title: x.title, sub: `${nm} • ${kind} ${x.year || ''}`.trim(), art: hqArt(x.thumbnail) });
     return {
       id, name: nm,
-      songs: topSongs(d, id, nm),
+      songs: await youtubeTopSongs(nm, id, d),
       albums: [...((d.albums || []) as any[]).map((x) => albumOf(x, 'Album')), ...((d.singles || []) as any[]).map((x) => albumOf(x, 'Single'))].filter((g) => g.id),
     };
   }
   const [hits, others, albums] = await Promise.all([youtubeTopSongs(name).catch(() => [] as Track[]), popularSongs(id).catch(() => [] as Track[]), artistAlbums(id).catch(() => [] as Group[])]);
-  // MusicBrainz often lacks an artist's hits, so YouTube Music's top songs lead
-  const seen = new Set<string>();
-  const songs = [...hits, ...others].filter((t) => !seen.has(norm(t.title)) && !!seen.add(norm(t.title)));
+  // MusicBrainz's list is patchy, so it only stands in when YouTube Music knows nothing about them
+  const songs = hits.length ? hits : others;
   return { id, name, songs, albums };
 }
 
