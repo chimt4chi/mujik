@@ -6,7 +6,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { UserError, Credit, artistCredits, resolveArtistId, ArtistPage, Group, Playlist, SearchAll, Track, albumTracks, artistPage, artistPhoto, releaseTracks, findArtistId, playlistTracks, getLyrics, Lyrics, artistInfo, ArtistInfo, tasteSongs } from './api';
 import { useStore } from './store';
-import { DevicesButton } from './connect';
+import { DevicesButton, deviceName, useConnect } from './connect';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { addToPlaylist, createPlaylist, deletePlaylist, getPlaylists, removeFromPlaylist, usePlaylists } from './playlists';
 
@@ -885,6 +885,61 @@ export function PlayBar() {
         <IconBtn name={volume === 0 ? 'volume-mute' : volume < 0.5 ? 'volume-low' : 'volume-high'} onPress={() => setVolume(volume === 0 ? 1 : 0)} />
         <View style={{ width: 100 }}><Slider value={volume} onChange={setVolume} /></View>
       </View>
+    </View>
+  );
+}
+
+/* ---------- Desktop: the right-hand "now spinning" panel with Rooms ---------- */
+export function NowPanel() {
+  const { current, playing, position, duration, seek, volume, setVolume, toggleFav, isFav, requestOpen, lyricsOpen, setLyricsOpen, queueOpen, setQueueOpen } = useStore();
+  const { devices, send, playOn, me } = useConnect();
+  const art = 190;
+  const remote = devices.find((d) => d.state?.playing);
+  const rooms = [
+    { id: 'me', name: 'This computer', sub: playing ? 'Playing' : 'Paused', on: playing || !remote, act: () => remote && send(remote.id, { type: 'handoff', to: me }) },
+    ...devices.map((d) => ({ id: d.id, name: d.name, sub: d.state?.playing ? 'Playing' : 'Play here', on: !!d.state?.playing, act: () => (d.state?.playing ? send(d.id, { type: 'handoff', to: me }) : current && playOn(d.id)) })),
+  ];
+  return (
+    <View style={{ width: 372, margin: 8, marginLeft: 0, borderRadius: 40, backgroundColor: C.panel, overflow: 'hidden', padding: 26 }}>
+      {current && <View pointerEvents="none" style={{ position: 'absolute', left: -80, top: -70, width: 320, height: 320, borderRadius: 160, backgroundColor: duskPair(current.title)[0], opacity: 0.22 }} />}
+      <Text style={{ color: C.dim, fontSize: 11, fontWeight: '800', letterSpacing: 1.4 }}>NOW SPINNING · <Text style={{ color: playing || !remote ? C.amber : C.mint }}>{(playing || !remote ? 'THIS COMPUTER' : remote.name).toUpperCase()}</Text></Text>
+      {current ? (
+        <>
+          <View style={{ height: art + 24, marginTop: 18 }}>
+            <Vinyl size={art * 0.95} seed={current.title} spinning={playing} />
+            <View style={[s.artShadow, { position: 'absolute', left: 0, top: 0, borderRadius: Math.round(art * 0.22) }]}><Art uri={current.art} seed={current.title} size={art} radius={Math.round(art * 0.22)} /></View>
+          </View>
+          <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 4 }}>
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text numberOfLines={2} style={{ color: C.text, fontSize: 26, fontFamily: F.display, letterSpacing: -0.8, lineHeight: 28 }}>{current.title}</Text>
+              <View style={{ marginTop: 4 }}><ArtistLinks t={current} style={{ color: C.dim, fontSize: 15 }} onOpen={(c) => requestOpen('artist', current, c)} /></View>
+            </View>
+            <IconBtn name={isFav(current) ? 'heart' : 'heart-outline'} size={24} color={isFav(current) ? C.green : C.dim} onPress={() => toggleFav(current)} />
+          </View>
+          <View style={{ marginTop: 14 }}>
+            <Slider wave value={duration > 0 ? position / duration : 0} onChange={(v) => duration > 0 && seek(v * duration)} height={4} />
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}><Text style={s.time}>{fmt(position)}</Text><Text style={s.time}>{fmt(duration)}</Text></View>
+          </View>
+          <View style={{ alignItems: 'center', marginTop: 6 }}><Transport big /></View>
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, marginTop: 10 }}>
+            <IconBtn name="reader-outline" color={lyricsOpen ? C.green : C.dim} onPress={() => setLyricsOpen(!lyricsOpen)} />
+            <IconBtn name="list" color={queueOpen ? C.green : C.dim} onPress={() => setQueueOpen(!queueOpen)} />
+            <IconBtn name={volume === 0 ? 'volume-mute' : 'volume-high'} onPress={() => setVolume(volume === 0 ? 1 : 0)} />
+            <View style={{ width: 90 }}><Slider value={volume} onChange={setVolume} /></View>
+          </View>
+        </>
+      ) : (
+        <Text style={{ color: C.dim, fontSize: 16, lineHeight: 24, marginTop: 24 }}>Nothing spinning yet. Pick a song and the needle drops here.</Text>
+      )}
+      <View style={{ flex: 1 }} />
+      <Text style={{ color: C.dim, fontSize: 11, fontWeight: '800', letterSpacing: 1.4, marginBottom: 8, marginTop: 14 }}>ROOMS</Text>
+      {rooms.map((r) => (
+        <Pressable key={r.id} onPress={r.act} style={({ hovered }: any) => [{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14, paddingVertical: 11, marginBottom: 6, borderRadius: 20, backgroundColor: r.on ? 'rgba(92,224,192,0.14)' : hovered ? '#3A2E57' : 'rgba(247,241,255,0.06)' }]}>
+          <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: r.on ? C.mint : '#4A3D6B' }} />
+          <Text numberOfLines={1} style={{ flex: 1, color: C.text, fontWeight: '700', fontSize: 14 }}>{r.name}</Text>
+          <Text style={{ color: r.on ? C.mint : C.dim, fontSize: 12 }}>{r.sub}</Text>
+        </Pressable>
+      ))}
     </View>
   );
 }

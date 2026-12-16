@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
-import { AutoUpdate, updateLabel } from './src/updates';
+import { AutoUpdate, checkNow, updateLabel } from './src/updates';
 import { Login } from './src/Login';
 import { signOut, useAuth, userLabel } from './src/auth';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -14,7 +14,7 @@ import { Track, UserError, albumTracks, artistCredits, resolveArtistId, artistPa
 import { StoreProvider, useStore } from './src/store';
 import { ConnectProvider, RemoteBar } from './src/connect';
 import { YouTubeHost } from './src/YouTubeHost';
-import { Art, Browser, IconBtn, LyricsView, NewPlaylistBox, QueuePanel, C, F, duskPair, Card, EmptyState, GreenPlay, IconName, MiniPlayer, Page, PlayBar, Pill, QuickPick, Shelf, tint, useWide } from './src/ui';
+import { Art, Browser, IconBtn, LyricsView, NewPlaylistBox, QueuePanel, C, F, duskPair, Card, EmptyState, GreenPlay, IconName, MiniPlayer, NowPanel, Page, PlayBar, Pill, QuickPick, Shelf, tint, useWide } from './src/ui';
 import { StatsScreen } from './src/StatsScreen';
 import { Onboarding } from './src/Onboarding';
 import { getPlaylists, usePlaylists } from './src/playlists';
@@ -50,7 +50,8 @@ const HOME_KEY = 'mujik.home';
 const homeCache = new Map<string, Shelves>(); // survives tab switches and remounts
 function HomeTab({ go, prefs, onEdit }: { go: (n: Partial<Nav>) => void; prefs: Prefs; onEdit: () => void }) {
   const wide = useWide();
-  const { favs, playList, current, playing } = useStore();
+  const store = useStore();
+  const { favs, playList, current, playing } = store;
   const [lbTop, setLbTop] = useState<Track[]>([]);
   const [auTop, setAuTop] = useState<Track[]>([]);
   const prefKey = JSON.stringify(prefs);
@@ -95,6 +96,29 @@ function HomeTab({ go, prefs, onEdit }: { go: (n: Partial<Nav>) => void; prefs: 
         <Text style={st.greet}>{greeting()}</Text>
         <Pressable onPress={onEdit}><Text style={{ color: C.dim, fontWeight: '700' }}>Edit tastes</Text></Pressable>
       </View>
+      {(() => {
+        const hero = current ?? quick[0];
+        if (!hero) return null;
+        const [c1, c2] = duskPair(hero.title);
+        return (
+          <View style={{ marginHorizontal: 16, marginBottom: 14 }}>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 14 }}>
+              {[['Late drive', C.green, '#1A0F14'], ['Rain on glass', C.cardHover, C.text], ['Focus', C.cardHover, C.text], ['Desi indie', '#B79CFF', '#1A0F14'], ['Gym fire', C.cardHover, C.text]].map(([l, bg, fg]) => (
+                <Pressable key={l} onPress={() => go({ tab: 'search' })} style={{ paddingHorizontal: 16, paddingVertical: 9, borderRadius: 999, backgroundColor: bg }}><Text style={{ color: fg, fontWeight: '700', fontSize: 14 }}>{l}</Text></Pressable>
+              ))}
+            </View>
+            <LinearGradient colors={[c1, c2]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ borderRadius: 36, overflow: 'hidden', padding: 22, minHeight: 200 }}>
+              <View pointerEvents="none" style={{ position: 'absolute', right: -60, top: -60, width: 230, height: 230, borderRadius: 115, borderWidth: 40, borderColor: 'rgba(255,255,255,0.22)' }} />
+              <Text style={{ color: 'rgba(26,15,20,0.75)', fontSize: 12, fontWeight: '800', letterSpacing: 1.4 }}>{current ? 'PICK UP THE THREAD' : 'TONIGHT’S PICK'}</Text>
+              <Text numberOfLines={2} style={{ color: '#1A0F14', fontSize: wide ? 48 : 30, fontFamily: F.display, letterSpacing: -1.2, lineHeight: wide ? 50 : 32, marginTop: 36, maxWidth: '75%' }}>{hero.title}</Text>
+              <Text numberOfLines={1} style={{ color: 'rgba(26,15,20,0.8)', fontSize: 15, fontWeight: '500', marginTop: 6 }}>{hero.artist}</Text>
+              <Pressable accessibilityLabel="Play" onPress={() => (current ? store.togglePlay() : playList(quick, 0))} style={{ position: 'absolute', right: 18, bottom: 18, width: 56, height: 56, borderRadius: 28, backgroundColor: '#15101E', alignItems: 'center', justifyContent: 'center' }}>
+                <Ionicons name={current && store.playing ? 'pause' : 'play'} size={24} color={C.amber} />
+              </Pressable>
+            </LinearGradient>
+          </View>
+        );
+      })()}
       <View style={st.quickGrid}>
         {!ready && quick.length === 0 && [0, 1, 2, 3, 4, 5].map((k) => (
           <View key={k} style={{ width: wide ? '33.333%' : '50%', padding: 4 }}><View style={{ height: 56, borderRadius: 4, backgroundColor: 'rgba(255,255,255,0.08)' }} /></View>
@@ -241,50 +265,25 @@ function NavItem({ icon, active, label, onPress, compact }: { icon: IconName; ac
   );
 }
 
-function Sidebar({ nav, go, collapsed, onToggle }: { nav: Nav; go: (n: Partial<Nav>) => void; collapsed: boolean; onToggle: () => void }) {
-  const { favs, queue } = useStore();
-  const lists = usePlaylists();
-  const items: { lib: Lib; title: string; sub: string; icon: IconName; color: string }[] = [
-    { lib: 'stats', title: 'Your stats', sub: 'Top artists & songs', icon: 'stats-chart', color: '#146a3f' },
-    { lib: 'favorites', title: 'Liked Songs', sub: `Playlist · ${favs.length} songs`, icon: 'heart', color: '#4b2fd6' },
-    { lib: 'playlists', title: 'Playlists', sub: `${lists.length} ${lists.length === 1 ? 'playlist' : 'playlists'}`, icon: 'albums', color: '#477d95' },
+function Sidebar({ nav, go }: { nav: Nav; go: (n: Partial<Nav>) => void; collapsed?: boolean; onToggle?: () => void }) {
+  const items: { label: string; icon: IconName; on: boolean; press: () => void }[] = [
+    { label: 'Tonight', icon: 'home-outline', on: nav.tab === 'home', press: () => go({ tab: 'home' }) },
+    { label: 'Find', icon: 'search-outline', on: nav.tab === 'search', press: () => go({ tab: 'search' }) },
+    { label: 'Shelf', icon: 'library-outline', on: nav.tab === 'library' && nav.lib !== 'stats', press: () => go({ tab: 'library', lib: nav.lib === 'stats' ? 'favorites' : nav.lib }) },
+    { label: 'Pulse', icon: 'stats-chart-outline', on: nav.tab === 'library' && nav.lib === 'stats', press: () => go({ tab: 'library', lib: 'stats' }) },
   ];
   return (
-    <View style={({ width: collapsed ? 72 : 300, gap: 8, transition: 'width 0.2s' } as object)}>
-      <View style={st.sidePanel}>
-        <View style={{ padding: 8, paddingBottom: 18 }}><Logo compact={collapsed} /></View>
-        <NavItem icon={nav.tab === 'home' ? 'home' : 'home-outline'} label="Home" compact={collapsed} active={nav.tab === 'home'} onPress={() => go({ tab: 'home' })} />
-        <NavItem icon={nav.tab === 'search' ? 'search' : 'search-outline'} label="Search" compact={collapsed} active={nav.tab === 'search'} onPress={() => go({ tab: 'search' })} />
-      </View>
-      <View style={[st.sidePanel, { flex: 1 }]}>
-        {/* Like Spotify: the Library header is the collapse toggle; collapsed, only cover squares remain */}
-        <View style={{ flexDirection: collapsed ? 'column' : 'row', alignItems: 'center', gap: collapsed ? 4 : 0, marginBottom: 4 }}>
-          <Pressable onPress={onToggle} accessibilityLabel={collapsed ? 'Expand Your Library' : 'Collapse Your Library'}
-            style={({ hovered }: any) => [st.navItem, { flex: collapsed ? undefined : 1 }, collapsed && { justifyContent: 'center', paddingHorizontal: 0 }]}>
-            {({ hovered }: any) => (
-              <>
-                <Ionicons name="library-outline" size={26} color={hovered ? C.text : C.dim} />
-                {!collapsed && <Text style={{ color: hovered ? C.text : C.dim, fontSize: 16, fontWeight: '700' }}>Your Library</Text>}
-              </>
-            )}
-          </Pressable>
-          <IconBtn name="add" size={22} onPress={() => go({ tab: 'library', lib: 'playlists' })} />
-        </View>        <ScrollView showsVerticalScrollIndicator={false}>
-          {items.map((it) => {
-            const active = nav.tab === 'library' && nav.lib === it.lib;
-            return (
-              <Pressable key={it.lib} accessibilityLabel={it.title} onPress={() => go({ tab: 'library', lib: it.lib })}
-                style={({ hovered }: any) => [st.libItem, collapsed && { justifyContent: 'center', paddingHorizontal: 0 }, (hovered || active) && { backgroundColor: C.cardHover }]}>
-                <View style={[st.libArt, { backgroundColor: it.color }]}><Ionicons name={it.icon} size={22} color="#fff" /></View>
-                {!collapsed && <View style={{ flex: 1 }}>
-                  <Text numberOfLines={1} style={{ color: active ? C.green : C.text, fontWeight: '600', fontSize: 15 }}>{it.title}</Text>
-                  <Text numberOfLines={1} style={{ color: C.dim, fontSize: 13, marginTop: 2 }}>{it.sub}</Text>
-                </View>}
-              </Pressable>
-            );
-          })}
-        </ScrollView>
-      </View>
+    <View style={{ width: 88, alignItems: 'center', paddingTop: 12, gap: 6 }}>
+      <LinearGradient colors={[C.green, C.amber]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ width: 48, height: 48, borderRadius: 18, alignItems: 'center', justifyContent: 'center', marginBottom: 20 }}>
+        <Text style={{ color: '#1A0F14', fontSize: 24, fontFamily: F.display }}>m</Text>
+      </LinearGradient>
+      {items.map((it) => (
+        <Pressable key={it.label} accessibilityLabel={it.label} onPress={it.press}
+          style={({ hovered }: any) => ({ width: 66, paddingTop: 11, paddingBottom: 8, borderRadius: 22, alignItems: 'center', gap: 4, backgroundColor: it.on ? C.cardHover : hovered ? 'rgba(247,241,255,0.06)' : 'transparent' })}>
+          <Ionicons name={it.icon} size={24} color={it.on ? C.amber : C.dim} />
+          <Text style={{ color: it.on ? C.amber : C.dim, fontSize: 11, fontWeight: '700' }}>{it.label}</Text>
+        </Pressable>
+      ))}
     </View>
   );
 }
@@ -300,6 +299,8 @@ function TopBar({ wide }: { wide: boolean }) {
   const { auth } = useAuth();
   const [open, setOpen] = useState(false);
   const who = userLabel(auth?.user);
+  const { notify } = useStore();
+  const [checking, setChecking] = useState(false);
   return (
     <View style={st.topBar}>
       {!wide ? <Logo /> : <View />}
@@ -314,6 +315,10 @@ function TopBar({ wide }: { wide: boolean }) {
               <Text numberOfLines={1} style={{ color: C.text, fontSize: 15, fontWeight: '700', marginTop: 2 }}>{who}</Text>
               <Text style={{ color: C.dim, fontSize: 11, marginTop: 6 }}>Mujik {appVersion} · {updateLabel()}</Text>
             </View>
+            <Pressable disabled={checking} onPress={async () => { setChecking(true); const m = await checkNow(); setChecking(false); setOpen(false); notify(m); }} style={({ hovered }: any) => [{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 16 }, hovered && { backgroundColor: 'rgba(255,255,255,0.08)' }]}>
+              <Ionicons name="cloud-download-outline" size={20} color={C.dim} />
+              <Text style={{ color: C.text, fontSize: 15, fontWeight: '600' }}>{checking ? 'Checking…' : 'Check for updates'}</Text>
+            </Pressable>
             <Pressable onPress={() => { setOpen(false); void signOut(); }} style={({ hovered }: any) => [{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 16 }, hovered && { backgroundColor: 'rgba(255,255,255,0.08)' }]}>
               <Ionicons name="log-out-outline" size={20} color={C.dim} />
               <Text style={{ color: C.text, fontSize: 15, fontWeight: '600' }}>Sign out</Text>
@@ -454,15 +459,16 @@ function Shell() {
       {wide ? (
         <View style={{ flex: 1, padding: 8, gap: 8 }}>
           <View style={{ flex: 1, flexDirection: 'row', gap: 8, minHeight: 0 }}>
-            <Sidebar nav={nav} go={go} collapsed={sideCollapsed} onToggle={toggleSide} />
+            <Sidebar nav={nav} go={go} />
             {main}
             {store.queueOpen && <QueuePanel />}
+            <NowPanel />
           </View>
           {full && <View style={[StyleSheet.absoluteFill, { zIndex: 5 }]}><LyricsView onClose={() => store.setLyricsOpen(false)} fullscreen onToggleFull={toggleFull} /></View>}
           {/* the bar only hides (after inactivity) while the lyrics are full screen */}
           <View style={full
             ? ({ position: 'absolute', left: 8, right: 8, bottom: 8, zIndex: 10, backgroundColor: 'rgba(0,0,0,0.55)', borderRadius: 8, transition: 'opacity 0.4s', ...(idle ? { opacity: 0, pointerEvents: 'none' } : null) } as object)
-            : undefined}><RemoteBar /><PlayBar /></View>
+            : undefined}></View>
         </View>
       ) : (
         <View style={{ flex: 1 }}>

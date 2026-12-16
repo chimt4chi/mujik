@@ -21,7 +21,8 @@ type Command = { type: 'toggle' | 'next' | 'prev' } | ({ type: 'transfer' } & Ha
 type Connect = { devices: Device[]; me: string; send: (to: string, cmd: Command) => void; playOn: (to: string) => void; setOpen: (v: boolean) => void };
 const Ctx = createContext<Connect>({ devices: [], me: '', send: () => {}, playOn: () => {}, setOpen: () => {} });
 
-const deviceName = () => {
+export const useConnect = () => useContext(Ctx);
+export const deviceName = () => {
   if (Platform.OS !== 'web') return Platform.OS === 'ios' ? 'iPhone' : 'Android phone';
   const ua = navigator.userAgent;
   const os = /Android/.test(ua) ? 'Android' : /iPhone|iPad/.test(ua) ? 'iPhone' : /Mac/.test(ua) ? 'Mac' : /Windows/.test(ua) ? 'Windows' : 'computer';
@@ -125,16 +126,17 @@ export function ConnectProvider({ children }: { children: React.ReactNode }) {
     <Ctx.Provider value={{ devices, me: myId.current, send, playOn, setOpen }}>
       {children}
       <Modal visible={open} transparent animationType="fade" onRequestClose={() => setOpen(false)}>
-        <Pressable onPress={() => setOpen(false)} style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.6)', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
-          <Pressable onPress={() => {}} style={{ width: '100%', maxWidth: 420, backgroundColor: '#2B2142', borderRadius: 12, padding: 20, cursor: 'auto' }}>
-            <Text style={{ color: C.text, fontSize: 20, fontWeight: '800', marginBottom: 4 }}>Devices</Text>
-            <Text style={{ color: C.dim, fontSize: 13, marginBottom: 12 }}>This device: {deviceName()}</Text>
+        <Pressable onPress={() => setOpen(false)} style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.6)', alignItems: 'center', justifyContent: 'flex-end' }}>
+          <Pressable onPress={() => {}} style={{ width: '100%', maxWidth: 520, backgroundColor: '#2B2142', borderTopLeftRadius: 40, borderTopRightRadius: 40, padding: 22, paddingBottom: 34, cursor: 'auto' }}>
+            <View style={{ width: 44, height: 5, borderRadius: 3, backgroundColor: '#5A4B80', alignSelf: 'center', marginBottom: 16 }} />
+            <Text style={{ color: C.text, fontSize: 28, fontFamily: 'BricolageGrotesque_800ExtraBold', letterSpacing: -0.8, marginBottom: 4 }}>Rooms</Text>
+            <Text style={{ color: C.dim, fontSize: 14, marginBottom: 14 }}>Same account, every screen. This device: {deviceName()}</Text>
             {!devices.length && <Text style={{ color: C.dim, lineHeight: 20 }}>Open Mujik on another phone or computer and sign in to the same account to see it here.</Text>}
             {devices.map((d) => (
-              <View key={d.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 10 }}>
+              <View key={d.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 12, marginBottom: 10, borderRadius: 26, backgroundColor: d.state?.playing ? 'rgba(92,224,192,0.14)' : '#3A2E57' }}>
                 {d.state ? <Art uri={d.state.art} seed={d.state.title} size={44} /> : <Ionicons name={/Android|iPhone/.test(d.name) ? 'phone-portrait-outline' : 'desktop-outline'} size={44} color={C.dim} />}
                 <View style={{ flex: 1, minWidth: 0 }}>
-                  <Text numberOfLines={1} style={{ color: d.state?.playing ? C.green : C.text, fontWeight: '700' }}>{d.name}</Text>
+                  <Text numberOfLines={1} style={{ color: d.state?.playing ? C.mint : C.text, fontWeight: '700' }}>{d.name}</Text>
                   <Text numberOfLines={1} style={{ color: C.dim, fontSize: 13 }}>{d.state ? `${d.state.playing ? 'Playing' : 'Paused'}: ${d.state.title} · ${d.state.artist}` : 'Nothing playing'}</Text>
                   <View style={{ flexDirection: 'row', gap: 16, marginTop: 6 }}>
                     {!!store.current && <Pressable onPress={() => { playOn(d.id); setOpen(false); }}><Text style={{ color: C.text, fontWeight: '700', fontSize: 13 }}>Play on this</Text></Pressable>}
@@ -167,7 +169,7 @@ export function RemoteBar() {
   const d = devices.find((x) => x.state?.playing);
   if (!d?.state || store.playing) return null;
   return (
-    <View style={{ marginHorizontal: 8, marginBottom: 6, padding: 8, borderRadius: 8, backgroundColor: '#1f3a2a', flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+    <View style={{ marginHorizontal: 12, marginBottom: 8, padding: 10, borderRadius: 28, backgroundColor: '#1F3A3A', flexDirection: 'row', alignItems: 'center', gap: 10 }}>
       <Art uri={d.state.art} seed={d.state.title} size={40} />
       <View style={{ flex: 1, minWidth: 0 }}>
         <Text numberOfLines={1} style={{ color: C.text, fontWeight: '700', fontSize: 14 }}>{d.state.title}</Text>
