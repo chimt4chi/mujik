@@ -6,6 +6,11 @@ const URL_APP = process.env.MUJIK_URL || 'https://mujik-tau.vercel.app';
 const ORIGIN = new URL(URL_APP).origin;
 let win = null;
 
+// A music app needs no graphics process: without it memory use drops by roughly 100 MB. The cost is that video is decoded
+// by the processor.
+app.disableHardwareAcceleration();
+app.commandLine.appendSwitch('in-process-gpu');
+
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required'); // the next song starts by itself
 
 function create() {
