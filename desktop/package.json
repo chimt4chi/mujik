@@ -1,0 +1,35 @@
+{
+  "name": "mujik-desktop",
+  "productName": "Mujik",
+  "version": "1.0.0",
+  "description": "Mujik for desktop",
+  "author": "chimt4chi",
+  "main": "main.js",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win --publish never"
+  },
+  "build": {
+    "appId": "com.chimt4chi.mujik.desktop",
+    "productName": "Mujik",
+    "files": [
+      "main.js",
+      "offline.html",
+      "build/icon.png"
+    ],
+    "win": {
+      "target": "nsis",
+      "icon": "build/icon.png",
+      "artifactName": "Mujik-Setup-${version}.${ext}"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false
+    }
+  },
+  "devDependencies": {
+    "electron": "^45.8.1",
+    "electron-builder": "^26.18.0"
+  }
+}

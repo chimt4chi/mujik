@@ -1,0 +1,36 @@
+# Builds the Windows installer and publishes it in Releases. The app shows the deployed web app, so it only needs rebuilding
+# when desktop/ changes.
+name: Build desktop app
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - desktop/**
+      - .github/workflows/desktop-build.yml
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm run dist
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: desktop-${{ github.run_number }}
+          target_commitish: ${{ github.sha }}
+          name: Mujik for Windows (build ${{ github.run_number }})
+          files: desktop/dist/Mujik-Setup-*.exe
+          make_latest: 'false'   # the Android app looks for its updates in the "latest" release
