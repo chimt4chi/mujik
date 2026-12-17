@@ -2423,6 +2423,54 @@ async function handleOtaRoutes(req, pathname, searchParams) {
   return multipart([["manifest", manifest], ["extensions", { assetRequestHeaders: {} }]]);
 }
 
+// verome-api/src/routes/silence.ts
+var RATE = 8e3;
+function handleSilence(req, searchParams) {
+  const secs = Math.min(1800, Math.max(1, Math.ceil(Number(searchParams.get("s")) || 1)));
+  const data = secs * RATE;
+  const head = new Uint8Array(44);
+  const view = new DataView(head.buffer);
+  const text = (at2, s) => [...s].forEach((c, i) => view.setUint8(at2 + i, c.charCodeAt(0)));
+  text(0, "RIFF");
+  view.setUint32(4, 36 + data, true);
+  text(8, "WAVEfmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, RATE, true);
+  view.setUint32(28, RATE, true);
+  view.setUint16(32, 1, true);
+  view.setUint16(34, 8, true);
+  text(36, "data");
+  view.setUint32(40, data, true);
+  const size = 44 + data;
+  const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.get("range") || "");
+  const from = range ? Number(range[1]) : 0;
+  const to = range && range[2] ? Math.min(Number(range[2]), size - 1) : size - 1;
+  if (from > to) return new Response(null, { status: 416, headers: { "content-range": `bytes */${size}` } });
+  let at = from;
+  const body2 = new ReadableStream({
+    pull(c) {
+      const chunk = new Uint8Array(Math.min(65536, to + 1 - at)).fill(128);
+      if (at < 44) chunk.set(head.subarray(at, Math.min(44, at + chunk.length)));
+      at += chunk.length;
+      c.enqueue(chunk);
+      if (at > to) c.close();
+    }
+  });
+  return new Response(body2, {
+    status: range ? 206 : 200,
+    headers: {
+      "content-type": "audio/wav",
+      "content-length": String(to - from + 1),
+      "accept-ranges": "bytes",
+      "cache-control": "public, max-age=86400",
+      "access-control-allow-origin": "*",
+      ...range ? { "content-range": `bytes ${from}-${to}/${size}` } : {}
+    }
+  });
+}
+
 // verome-api/handler.ts
 var readLogo = null;
 var ytmusic = new YTMusic();
@@ -2434,6 +2482,7 @@ async function handler(req) {
     return new Response(null, { headers: corsHeaders });
   }
   try {
+    if (pathname === "/api/silence") return handleSilence(req, searchParams);
     const otaResponse = await handleOtaRoutes(req, pathname, searchParams);
     if (otaResponse) return otaResponse;
     const accountResponse = await handleAccountRoutes(req, pathname);

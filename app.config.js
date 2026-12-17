@@ -4,6 +4,8 @@ module.exports = ({ config }) => {
   const api = (process.env.EXPO_PUBLIC_VEROME_API_URL || '').replace(/\/+$/, '');
   return {
     ...config,
+    // grows with every CI build, so the installed app can tell that a newer APK has been released
+    android: { ...config.android, versionCode: Number(process.env.MUJIK_BUILD) || 1 },
     updates: { ...config.updates, ...(api ? { url: `${api}/api/ota/manifest` } : {}) },
   };
 };

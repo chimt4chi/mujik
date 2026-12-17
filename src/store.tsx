@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { setVideoOpen, useVideoOpen } from './video';
 import { AppState, PermissionsAndroid, Platform } from 'react-native';
+import { API_BASE } from './config';
 import { createAudioPlayer, setAudioModeAsync, useAudioPlayerStatus } from 'expo-audio';
 import { Credit, Track, findAudio, findMusicVideo, suggestSongs, youtubeFind } from './api';
 import { yt, YTEvent } from './yt';
@@ -312,6 +313,23 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const trackSecs = (queue[index]?.ms || 0) / 1000;
   const ownAt = useRef(0), lockOn = useRef(false);
   const wanted = useRef(false); // what the app itself last asked the silent player to do
+  const swapping = useRef(false); // while it loads another file, what it reports means nothing
+  const seen = useRef({ pos: 0, at: 0 }), syncedAt = useRef(0); // its position, to tell a lock-screen seek from drift
+  // The silent file is as long as the song, so the lock screen shows the real length and its seek bar moves and works.
+  const silentFor = useRef(0);
+  const songSecs = ytMode ? Math.ceil(ytS.dur || trackSecs) : 0;
+  useEffect(() => {
+    if (!keepAlive || !songSecs || silentFor.current === songSecs) return;
+    silentFor.current = songSecs;
+    swapping.current = true;
+    ownAt.current = syncedAt.current = Date.now();
+    try {
+      keepAlive.loop = false;
+      keepAlive.replace({ uri: `${API_BASE}/api/silence?s=${songSecs + 1}` });
+      if (ytPos.current > 1) void keepAlive.seekTo(ytPos.current).catch(() => {});
+      if (wanted.current) keepAlive.play();
+    } catch {}
+  }, [songSecs]);
   const heard = useRef(false); // what it last reported
   const curId = queue[index]?.id;
   useEffect(() => {
@@ -345,7 +363,28 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     if (!keepAlive) return;
     // Pause and play on the lock screen act on this silent player; pass them on to the song.
     const sub = keepAlive.addListener('playbackStatusUpdate', (st) => {
-      if (st.isBuffering) return;
+      if (st.isBuffering || !st.isLoaded || st.didJustFinish) return;
+      if (swapping.current) {
+        if (st.playing !== wanted.current) return;
+        swapping.current = false;
+        heard.current = st.playing;
+        seen.current = { pos: st.currentTime, at: Date.now() };
+      }
+      if (silentFor.current && ytModeRef.current && !resumeRef.current) {
+        const now = Date.now();
+        const expected = seen.current.pos + (heard.current ? (now - seen.current.at) / 1000 : 0);
+        seen.current = { pos: st.currentTime, at: now };
+        if (now - syncedAt.current > 1500) {
+          if (Math.abs(st.currentTime - expected) > 2.5) { // moved with the lock screen's seek bar
+            syncedAt.current = now;
+            ytPos.current = st.currentTime;
+            yt.send({ t: 'seek', s: st.currentTime });
+          } else if (Math.abs(st.currentTime - ytPos.current) > 3) { // the song was moved in the app, or buffered
+            syncedAt.current = now;
+            void keepAlive.seekTo(ytPos.current).catch(() => {});
+          }
+        }
+      }
       // Only a change counts (the player repeats its state while playing), and only one the app did not ask for itself.
       // A press is reported once, so it must not be dropped for arriving soon after one of our own changes.
       const changed = st.playing !== heard.current;

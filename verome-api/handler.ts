@@ -21,6 +21,7 @@ import { handleInfoRoutes } from "./src/routes/info.ts";
 import { handleFeedRoutes } from "./src/routes/feed.ts";
 import { handleAccountRoutes } from "./src/routes/account.ts";
 import { handleOtaRoutes } from "./src/routes/ota.ts";
+import { handleSilence } from "./src/routes/silence.ts";
 
 // ─── Service Instances ──────────────────────────────────────
 
@@ -42,6 +43,8 @@ export async function handler(req: Request): Promise<Response> {
   }
 
   try {
+    if (pathname === "/api/silence") return handleSilence(req, searchParams);
+
     // Over-the-air app updates
     const otaResponse = await handleOtaRoutes(req, pathname, searchParams);
     if (otaResponse) return otaResponse;

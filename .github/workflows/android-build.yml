@@ -13,6 +13,9 @@ on:
     tags: ['v*']
     branches: [main]
     paths:
+      - App.tsx
+      - index.ts
+      - src/**
       - package.json
       - package-lock.json
       - app.json
@@ -35,6 +38,7 @@ jobs:
     timeout-minutes: 60
     env:
       EXPO_PUBLIC_VEROME_API_URL: ${{ vars.VEROME_API_URL }}   # baked into the app; also the address it checks for updates
+      MUJIK_BUILD: ${{ github.run_number }}                     # the APK's version code (app.config.js)
     steps:
       - uses: actions/checkout@v4
 
@@ -106,7 +110,7 @@ jobs:
       - name: Publish to Releases
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('v{0}-{1}', steps.apk.outputs.version, steps.apk.outputs.sha) }}
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('v{0}-b{1}', steps.apk.outputs.version, github.run_number) }}
           target_commitish: ${{ github.sha }}
           name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('Mujik {0} ({1})', steps.apk.outputs.version, steps.apk.outputs.sha) }}
           files: ${{ steps.apk.outputs.name }}

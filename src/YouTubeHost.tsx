@@ -50,7 +50,7 @@ export function YouTubeHost() {
   return (
     <View pointerEvents="none" style={open && at
       ? { position: 'absolute', left: at.x, top: at.y, width: at.w, height: at.h, borderRadius: 24, overflow: 'hidden', backgroundColor: '#000', elevation: 24 }
-      : { position: 'absolute', width: 200, height: 200, bottom: 0, right: 0, opacity: 0.01 }}>
+      : { position: 'absolute', width: 200, height: 200, bottom: 0, right: 0, opacity: 0.01, zIndex: -1 }}>
       <WebView
         ref={ref}
         source={{ html: HTML, baseUrl: ORIGIN }}
