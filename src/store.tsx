@@ -15,6 +15,8 @@ type Store = {
   queue: Track[];
   index: number;
   current: Track | null;
+  /** looking up the song that was just picked */
+  resolving: boolean;
   playing: boolean;
   position: number;
   duration: number;
@@ -67,6 +69,9 @@ type Store = {
 };
 
 const Ctx = createContext<Store>(null as unknown as Store);
+/** Lets the device sync show another device's song in this one's player (see connect.tsx). */
+export const StoreContext = Ctx;
+export type { Store };
 export const useStore = () => useContext(Ctx);
 
 const player = createAudioPlayer(null);
@@ -496,7 +501,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   }, [saveNow]);
 
   const value = useMemo<Store>(() => ({
-    queue, index, current: queue[index] ?? null,
+    queue, index, resolving, current: queue[index] ?? null,
     playing, position, duration,
     message, preview, favs,
     playList, next, prev,

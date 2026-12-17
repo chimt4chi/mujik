@@ -526,7 +526,7 @@ function Shell() {
           {/* the bar only hides (after inactivity) while the lyrics are full screen */}
           <View style={full
             ? ({ position: 'absolute', left: 8, right: 8, bottom: 8, zIndex: 10, backgroundColor: 'rgba(0,0,0,0.55)', borderRadius: 8, transition: 'opacity 0.4s', ...(idle ? { opacity: 0, pointerEvents: 'none' } : null) } as object)
-            : undefined}><PlayBar /></View>
+            : undefined}>{!full && <RemoteBar />}<PlayBar /></View>
         </View>
       ) : (
         <View style={{ flex: 1 }}>
