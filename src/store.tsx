@@ -76,6 +76,13 @@ const player = createAudioPlayer(null);
  * YouTube song plays. Pausing from the notification pauses the song.
  */
 const keepAlive = Platform.OS === 'web' ? null : createAudioPlayer(require('../assets/silence.wav'));
+/** Keeps the silent player running on its short looping clip: between songs, and if the song-length file runs out first. */
+function loopSilence() {
+  if (!keepAlive) return;
+  keepAlive.replace(require('../assets/silence.wav'));
+  keepAlive.loop = true;
+  keepAlive.play();
+}
 if (keepAlive) keepAlive.loop = true;
 const SESSION = 'mujik.session';
 const MAX_FAILS = 3;
@@ -319,7 +326,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const silentFor = useRef(0);
   const songSecs = ytMode ? Math.ceil(ytS.dur || trackSecs) : 0;
   useEffect(() => {
-    if (!keepAlive || !songSecs || silentFor.current === songSecs) return;
+    if (!keepAlive || !songSecs || !ytS.playing || silentFor.current === songSecs) return;
     silentFor.current = songSecs;
     swapping.current = true;
     ownAt.current = syncedAt.current = Date.now();
@@ -329,12 +336,24 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       if (ytPos.current > 1) void keepAlive.seekTo(ytPos.current).catch(() => {});
       if (wanted.current) keepAlive.play();
     } catch {}
-  }, [songSecs]);
+  }, [songSecs, ytS.playing]);
   const heard = useRef(false); // what it last reported
   const curId = queue[index]?.id;
+  // A song is being looked up or has not started yet. Pausing the silent player now would let Android suspend the app, and the
+  // next song would never start while the phone is locked.
+  const between = resolving || (ytMode && !ytS.playing && ytS.pos === 0 && !userPaused.current);
   useEffect(() => {
     if (!keepAlive) return;
     ownAt.current = Date.now();
+    if (between) {
+      try {
+        wanted.current = true;
+        swapping.current = true;
+        silentFor.current = 0;
+        loopSilence();
+      } catch {}
+      return;
+    }
     void setAudioModeAsync({ playsInSilentMode: true, shouldPlayInBackground: true, interruptionMode: ytMode ? 'mixWithOthers' : 'doNotMix' }).catch(() => {});
     const t = queueRef.current[indexRef.current];
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -358,12 +377,14 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       }
     } catch {}
     return () => clearTimeout(timer);
-  }, [ytMode, ytS.playing, curId]);
+  }, [ytMode, ytS.playing, curId, between]);
   useEffect(() => {
     if (!keepAlive) return;
     // Pause and play on the lock screen act on this silent player; pass them on to the song.
     const sub = keepAlive.addListener('playbackStatusUpdate', (st) => {
-      if (st.isBuffering || !st.isLoaded || st.didJustFinish) return;
+      // the end of the silent file is not a press on the lock screen: carry on until the song itself ends
+      if (st.didJustFinish) { if (wanted.current) { swapping.current = true; silentFor.current = 0; loopSilence(); } return; }
+      if (st.isBuffering || !st.isLoaded || (st.duration > 5 && st.currentTime >= st.duration - 0.5)) return;
       if (swapping.current) {
         if (st.playing !== wanted.current) return;
         swapping.current = false;
