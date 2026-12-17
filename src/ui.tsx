@@ -688,7 +688,7 @@ function Slider({ value, onChange, height = 4, knob = true, wave = false, label 
   };
   const under = (e: any) => { const r = e.currentTarget.getBoundingClientRect(); return Math.max(0, Math.min(1, (e.nativeEvent.clientX - r.left) / r.width)); };
   return (
-    <View ref={box} style={[{ height: wave ? 44 : 20, justifyContent: 'center', flex: 1 }, { cursor: 'pointer' } as object]}
+    <View ref={box} onLayout={(e) => setW(e.nativeEvent.layout.width || 1)} style={[{ height: wave ? 44 : 20, justifyContent: 'center', flex: 1 }, { cursor: 'pointer' } as object]}
       // the browser has real pointer events; the touch responder is only for phones
       {...(Platform.OS === 'web' ? ({
         onPointerDown: (e: any) => { e.currentTarget.setPointerCapture?.(e.pointerId); held.current = { down: true, v: null }; move(under(e)); },

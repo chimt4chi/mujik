@@ -366,9 +366,13 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       if (ytMode && ytS.playing) {
         wanted.current = true;
         keepAlive.play();
+        const meta = { title: t?.title || 'Mujik', artist: t?.artist, albumTitle: t?.album, artworkUrl: t?.art || undefined };
         const show = () => {
           try {
-            keepAlive.setActiveForLockScreen(true, { title: t?.title || 'Mujik', artist: t?.artist, albumTitle: t?.album, artworkUrl: t?.art || undefined });
+            // Attach the controls once. Attaching again rebuilds Android's media session on every play and pause, and the
+            // lock-screen buttons stop responding; a new song only needs new details.
+            if (lockOn.current) keepAlive.updateLockScreenMetadata(meta);
+            else keepAlive.setActiveForLockScreen(true, meta);
             lockOn.current = true;
           } catch {}
         };
