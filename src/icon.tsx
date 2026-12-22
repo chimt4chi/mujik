@@ -14,7 +14,7 @@ const FEATHER: Record<string, keyof typeof Feather.glyphMap> = {
   'library-outline': 'book-open', library: 'book-open', 'stats-chart-outline': 'bar-chart-2', 'stats-chart': 'bar-chart-2',
   'videocam-outline': 'video', close: 'x', add: 'plus', checkmark: 'check', 'chevron-back': 'chevron-left', 'chevron-forward': 'chevron-right',
   'chevron-down': 'chevron-down', 'expand-outline': 'maximize-2', 'contract-outline': 'minimize-2',
-  'log-out-outline': 'log-out', 'cloud-download-outline': 'download-cloud',
+  'log-out-outline': 'log-out', 'cloud-download-outline': 'download-cloud', 'download-outline': 'download',
 };
 const SOLID: Record<string, keyof typeof MaterialCommunityIcons.glyphMap> = {
   play: 'play', pause: 'pause', 'play-skip-back': 'skip-previous', 'play-skip-forward': 'skip-next', heart: 'heart',

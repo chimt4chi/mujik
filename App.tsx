@@ -33,7 +33,7 @@ type Nav = { tab: Tab; lib: Lib };
 type Kind = 'all' | 'audius' | 'recording' | 'artist' | 'release-group';
 
 const appVersion = require('./app.json').expo.version as string;
-const KINDS: readonly (readonly [Kind, string])[] = [['all', 'All'], ['recording', 'Songs'], ['artist', 'Artists'], ['release-group', 'Albums']];
+const KINDS: readonly (readonly [Kind, string])[] = [['all', 'All'], ['recording', 'Songs'], ['artist', 'Artists'], ['release-group', 'Albums'], ['audius', 'Free downloads']];
 const LIBS: readonly (readonly [Lib, string])[] = [['stats', 'Your stats'], ['favorites', 'Liked Songs'], ['playlists', 'Playlists']];
 const GENRES: [string, string][] = [
   ['Pop', '#8d67ab'], ['Hip-Hop', '#ba5d07'], ['Electronic', '#0d73ec'], ['Lo-fi', '#477d95'], ['Rock', '#e61e32'], ['Chill', '#1e3264'],
@@ -475,15 +475,22 @@ function Shell() {
   const store = useStore();
   const { current, navReq, clearNav } = store;
   const stRef = useRef(store); stRef.current = store;
-  // Keyboard shortcuts (web): space play/pause, ←/→ seek 5s (shift: 10s), ↑/↓ volume, N/P next/prev, M mute, S shuffle, R repeat
+  // Keyboard shortcuts (web): space play/pause, ←/→ seek 5s (shift: 10s), ↑/↓ volume, Ctrl/Cmd+←/→ or P/N prev/next, M mute, S shuffle, R repeat
   useEffect(() => {
     if (typeof document === 'undefined') return;
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null;
-      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      // in a text box Ctrl+arrow still moves the cursor word by word
       if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
       const c = stRef.current;
       const k = e.key.toLowerCase();
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && (k === 'arrowright' || k === 'arrowleft')) {
+        e.preventDefault();
+        // holding the keys down moves one song, not dozens
+        if (!e.repeat) { if (k === 'arrowright') c.next(); else c.prev(); }
+        return;
+      }
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
       const seekBy = (d: number) => c.duration > 0 && c.seek(Math.max(0, Math.min(c.duration, c.position + d)));
       let used = true;
       if (k === ' ' || k === 'k') c.togglePlay();

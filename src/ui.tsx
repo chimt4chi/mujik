@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  Animated, Easing, FlatList, Image, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions,
+  Animated, Easing, FlatList, Image, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -9,7 +9,7 @@ import { Icon } from './icon';
 import { setVideoOpen, useVideoOpen } from './video';
 import { Ghost, LinesGhost, Loader } from './loading';
 import { pushBack } from './back';
-import { UserError, Credit, artistCredits, resolveArtistId, ArtistPage, Group, Playlist, SearchAll, Track, albumTracks, artistPage, artistPhoto, releaseTracks, findArtistId, playlistTracks, findCover, getLyrics, Lyrics, artistInfo, ArtistInfo, tasteSongs , SongStats, songStats } from './api';
+import { UserError, Credit, artistCredits, resolveArtistId, ArtistPage, Group, Playlist, SearchAll, Track, albumTracks, artistPage, artistPhoto, releaseTracks, findArtistId, playlistTracks, findCover, getLyrics, Lyrics, artistInfo, ArtistInfo, tasteSongs , SongStats, songStats, downloadLink } from './api';
 import { useStore } from './store';
 import { DevicesButton, deviceName, useConnect } from './connect';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -253,6 +253,20 @@ function MenuItem({ icon, label, onPress, color = C.text }: { icon: IconName; la
   );
 }
 
+/** Saves the song's file when its artist allows that; otherwise says why it can't. The link is looked up as the menu opens, so the tap itself starts the download. */
+function DownloadItem({ t, done }: { t: Track; done: (msg: string) => void }) {
+  const [link, setLink] = useState<string | null | undefined>(undefined);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let on = true;
+    downloadLink(t).then((l) => { if (on) setLink(l); }).catch(() => { if (on) { setFailed(true); setLink(null); } });
+    return () => { on = false; };
+  }, [t.id]);
+  if (link) return <MenuItem icon="download-outline" label="Download" onPress={() => { Linking.openURL(link).then(() => done('Downloading…'), () => done('The download could not be started.')); }} />;
+  return <MenuItem icon="download-outline" color={C.dim} label={link === undefined ? 'Checking for a download…' : failed ? 'Download: couldn’t check' : 'Download not available'}
+    onPress={() => { if (link === null) done(failed ? 'Couldn’t check for a download. Try again in a moment.' : 'The artist doesn’t offer this song as a download.'); }} />;
+}
+
 /** "⋯" button: add to queue, play next, add to one of your playlists (or a new one), like. */
 export function MoreButton({ t, size = 20, onRemove }: { t: Track; size?: number; onRemove?: () => void }) {
   const { enqueue, playNext, toggleFav, isFav, notify } = useStore();
@@ -282,6 +296,7 @@ export function MoreButton({ t, size = 20, onRemove }: { t: Track; size?: number
                 <MenuItem icon="play-skip-forward" label="Play next" onPress={() => { playNext(t); close(); }} />
                 <MenuItem icon="add-circle-outline" label="Add to playlist" onPress={() => setView('playlists')} />
                 <MenuItem icon={isFav(t) ? 'heart' : 'heart-outline'} label={isFav(t) ? 'Remove from Liked Songs' : 'Add to Liked Songs'} onPress={() => { toggleFav(t); close(); }} color={isFav(t) ? C.green : C.text} />
+                <DownloadItem t={t} done={done} />
                 {!!onRemove && <MenuItem icon="close-circle-outline" label="Remove from queue" onPress={() => { onRemove(); close(); }} />}
                 {!!inList && <MenuItem icon="trash-outline" label="Remove from this playlist" onPress={() => { removeFromPlaylist(inList, t.id); close(); }} />}
               </View>

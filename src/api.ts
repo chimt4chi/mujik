@@ -997,15 +997,16 @@ function trackFromAudius(a: any): Track {
   };
 }
 
-async function audiusRaw(q: string, limit: number): Promise<any[]> {
-  const r = await fetch(`${AUDIUS}/tracks/search?query=${encodeURIComponent(q)}&limit=${limit}&${AUDIUS_APP}`);
+async function audiusRaw(q: string, limit: number, more = ''): Promise<any[]> {
+  const r = await fetch(`${AUDIUS}/tracks/search?query=${encodeURIComponent(q)}&limit=${limit}&${AUDIUS_APP}${more}`);
   if (!r.ok) throw new Error(`Audius error ${r.status}`);
   const d = await r.json();
   return (d.data || []).filter((a: any) => !a.is_delete && !a.is_unlisted && a.access?.stream !== false);
 }
 
+/** Audius songs whose artist lets anyone save the file. */
 export async function audiusSearch(q: string): Promise<Track[]> {
-  return (await audiusRaw(q, 25)).map(trackFromAudius);
+  return (await audiusRaw(q, 60, '&has_downloads=true')).filter((a) => a.is_downloadable && a.access?.download).map(trackFromAudius);
 }
 
 export async function audiusTrending(limit = 20): Promise<Track[]> {
@@ -1013,6 +1014,32 @@ export async function audiusTrending(limit = 20): Promise<Track[]> {
   if (!r.ok) throw new Error(`Audius error ${r.status}`);
   const d = await r.json();
   return (d.data || []).filter((a: any) => !a.is_delete && !a.is_unlisted && a.access?.stream !== false).map(trackFromAudius);
+}
+
+const downloads = new Map<string, Promise<string | null>>();
+/**
+ * Link that saves the artist's own file of a song, or null. Only Audius offers files, and only for songs whose artist
+ * turned downloads on; songs that play through YouTube have none unless the same artist also shares them on Audius.
+ */
+export function downloadLink(t: Track): Promise<string | null> {
+  let hit = downloads.get(t.id);
+  if (!hit) {
+    hit = (async () => {
+      let a: any;
+      if (t.id.startsWith('audius:')) {
+        const r = await fetch(`${AUDIUS}/tracks/${t.id.slice(7)}?${AUDIUS_APP}`);
+        if (!r.ok) throw new Error(`Audius error ${r.status}`);
+        a = (await r.json()).data;
+      } else {
+        const by = artistCredits(t)[0]?.name || t.artist;
+        a = (await audiusRaw(`${by} ${t.title}`, 10, '&has_downloads=true')).find((x) => x.is_downloadable && x.access?.download && sameName(x.user?.name || '', by) && sameTitle(x.title, t.title, by));
+      }
+      return a?.is_downloadable && a.access?.download ? `${AUDIUS}/tracks/${a.id}/download?${AUDIUS_APP}` : null;
+    })();
+    downloads.set(t.id, hit);
+    hit.catch(() => downloads.delete(t.id));
+  }
+  return hit;
 }
 
 /** Audius uploads are often titled "01 - Burn" or "Artist - Burn"; strip those before comparing. */
