@@ -299,6 +299,29 @@ export class YTMusic {
     return { tracks: tracks.slice(0, limit) };
   }
 
+  /** The endless mix YouTube Music plays after a song: real songs that suit it, with credits, album and length. */
+  async getSongRadio(videoId: string) {
+    const data = await this.makeRequest("next", { videoId, playlistId: `RDAMVM${videoId}`, params: "wAEB", isAudioOnly: true });
+    const rows = data?.contents?.singleColumnMusicWatchNextResultsRenderer?.tabbedRenderer?.watchNextTabbedResultsRenderer
+      ?.tabs?.[0]?.tabRenderer?.content?.musicQueueRenderer?.content?.playlistPanelRenderer?.contents || [];
+    return rows.map((row: any) => {
+      const v = row.playlistPanelVideoRenderer || row.playlistPanelVideoWrapperRenderer?.primaryRenderer?.playlistPanelVideoRenderer;
+      if (!v?.videoId || v.videoId === videoId) return null;
+      const runs: any[] = v.longBylineText?.runs || [];
+      const idOf = (r: any) => r.navigationEndpoint?.browseEndpoint?.browseId as string | undefined;
+      const artists = runs.filter((r) => idOf(r)?.startsWith("UC")).map((r) => ({ name: r.text, id: idOf(r) }));
+      const album = runs.find((r) => idOf(r)?.startsWith("MPRE"));
+      return {
+        videoId: v.videoId,
+        title: v.title?.runs?.[0]?.text,
+        artists: artists.length ? artists : [{ name: runs[0]?.text || "" }],
+        album: album ? { name: album.text, id: idOf(album) } : undefined,
+        thumbnails: v.thumbnail?.thumbnails || [],
+        duration: v.lengthText?.runs?.[0]?.text,
+      };
+    }).filter(Boolean);
+  }
+
   async getRelated(videoId: string) {
     const url = `https://www.youtube.com/youtubei/v1/next?key=${this.apiKey}`;
     const body = { videoId, context: { client: { clientName: "WEB", clientVersion: "2.20251013.01.00" } } };

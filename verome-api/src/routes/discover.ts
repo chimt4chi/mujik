@@ -45,6 +45,12 @@ export async function handleDiscoverRoutes(pathname: string, searchParams: URLSe
     return json(await getRadio(videoId, ytmusic));
   }
 
+  if (pathname === "/api/song_radio") {
+    const videoId = searchParams.get("videoId");
+    if (!videoId) return error("Missing videoId");
+    return json({ results: await ytmusic.getSongRadio(videoId) });
+  }
+
   if (pathname === "/api/similar") {
     const title = searchParams.get("title"), artist = searchParams.get("artist");
     if (!title || !artist) return error("Missing title or artist");

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Keyboard, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AutoUpdate, checkNow, updateLabel } from './src/updates';
@@ -15,7 +15,8 @@ import { HomeGhost, Loader } from './src/loading';
 import { pushBack } from './src/back';
 import { VideoScreen } from './src/VideoScreen';
 import { setVideoOpen, useVideoOpen } from './src/video';
-import { Track, UserError, albumTracks, artistCredits, resolveArtistId, artistPage, audiusTrending, categorySongs, findArtistId, releaseTracks, search, searchAll, tasteSongs, trending } from './src/api';
+import { useHistory } from './src/stats';
+import { Track, UserError, albumTracks, artistCredits, resolveArtistId, artistPage, audiusTrending, categorySongs, findArtistId, releaseTracks, search, searchAll, songRadio, suggest, tasteSongs, trending } from './src/api';
 import { StoreProvider, useStore } from './src/store';
 import { ConnectProvider, RemoteBar } from './src/connect';
 import { YouTubeHost } from './src/YouTubeHost';
@@ -32,7 +33,7 @@ type Nav = { tab: Tab; lib: Lib };
 type Kind = 'all' | 'audius' | 'recording' | 'artist' | 'release-group';
 
 const appVersion = require('./app.json').expo.version as string;
-const KINDS: readonly (readonly [Kind, string])[] = [['all', 'All'], ['recording', 'Songs'], ['artist', 'Artists'], ['release-group', 'Albums'], ['audius', 'Indie']];
+const KINDS: readonly (readonly [Kind, string])[] = [['all', 'All'], ['recording', 'Songs'], ['artist', 'Artists'], ['release-group', 'Albums']];
 const LIBS: readonly (readonly [Lib, string])[] = [['stats', 'Your stats'], ['favorites', 'Liked Songs'], ['playlists', 'Playlists']];
 const GENRES: [string, string][] = [
   ['Pop', '#8d67ab'], ['Hip-Hop', '#ba5d07'], ['Electronic', '#0d73ec'], ['Lo-fi', '#477d95'], ['Rock', '#e61e32'], ['Chill', '#1e3264'],
@@ -53,6 +54,27 @@ function Pills<T extends string>({ items, value, onChange }: { items: readonly (
 type Shelves = { title: string; tracks: Track[] }[];
 const HOME_KEY = 'mujik.home';
 const homeCache = new Map<string, Shelves>(); // survives tab switches and remounts
+/** "Because you played…": songs that go with your latest song and with the one you play most, one shelf each. */
+function useBecause(): Shelves {
+  const { history, ready } = useHistory();
+  const [shelves, setShelves] = useState<Shelves>([]);
+  const started = useRef(false);
+  useEffect(() => {
+    if (!ready || !history.length || started.current) return;
+    started.current = true; // once per visit, so the page does not rearrange itself while you listen
+    const recent = history.slice(0, 100), plays = new Map<string, number>();
+    for (const l of recent) plays.set(l.id, (plays.get(l.id) || 0) + 1);
+    const last = recent[0];
+    const most = recent.filter((l) => l.id !== last.id && l.artist !== last.artist).sort((a, b) => plays.get(b.id)! - plays.get(a.id)!)[0];
+    const heard = new Set(recent.slice(0, 20).map((l) => l.id));
+    void Promise.all([last, most].filter(Boolean).map(async (l) => ({
+      title: `Because you played ${l.title}`,
+      tracks: (await songRadio({ id: l.id, title: l.title, artist: l.artist, album: l.album, art: '', ms: 0 }).catch(() => [] as Track[])).filter((t) => !heard.has(t.id)).slice(0, 15),
+    }))).then((r) => setShelves(r.filter((x) => x.tracks.length > 3)));
+  }, [ready, history]);
+  return shelves;
+}
+
 function HomeTab({ go, prefs, onEdit }: { go: (n: Partial<Nav>) => void; prefs: Prefs; onEdit: () => void }) {
   const wide = useWide();
   const store = useStore();
@@ -83,6 +105,7 @@ function HomeTab({ go, prefs, onEdit }: { go: (n: Partial<Nav>) => void; prefs: 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [prefKey]);
   const ready = mine !== null;
+  const because = useBecause();
   useEffect(() => {
     trending().then(setLbTop).catch(() => {});
     audiusTrending(20).then(setAuTop).catch(() => {});
@@ -143,6 +166,7 @@ function HomeTab({ go, prefs, onEdit }: { go: (n: Partial<Nav>) => void; prefs: 
           </View>
         </View>
       ))}
+      {ready && because.map((m) => <React.Fragment key={m.title}>{shelf(m.title, m.tracks)}</React.Fragment>)}
       {(mine ?? []).map((m) => <React.Fragment key={m.title}>{shelf(m.title, m.tracks)}</React.Fragment>)}
       {ready && shelf('Trending indie tracks', auTop)}
       {ready && shelf('Popular worldwide this week', lbTop)}
@@ -156,15 +180,53 @@ function HomeTab({ go, prefs, onEdit }: { go: (n: Partial<Nav>) => void; prefs: 
 }
 
 /* ---------- Search ---------- */
+/** The keyword list while typing: matching past searches, then suggestions; what was typed is always there to pick. */
+function keywords(text: string, hints: string[], history: string[]): { q: string; past: boolean }[] {
+  const v = text.trim().toLowerCase();
+  const past = history.filter((h) => h.toLowerCase().startsWith(v)).slice(0, 2);
+  const seen = new Set<string>();
+  return [...past.map((q) => ({ q, past: true })), ...[...(hints.some((h) => h.toLowerCase() === v) ? [] : [text.trim()]), ...hints].map((q) => ({ q, past: false }))]
+    .filter(({ q }) => !seen.has(q.toLowerCase()) && !!seen.add(q.toLowerCase())).slice(0, 10);
+}
+/** A suggestion with the part still to be typed in bold. */
+function Keyword({ q, typed }: { q: string; typed: string }) {
+  const n = q.toLowerCase().startsWith(typed.trim().toLowerCase()) ? typed.trim().length : 0;
+  return (
+    <Text numberOfLines={1} style={{ flex: 1, color: C.dim, fontSize: 16, fontWeight: '500' }}>
+      {q.slice(0, n)}<Text style={{ color: C.text, fontWeight: '700' }}>{q.slice(n)}</Text>
+    </Text>
+  );
+}
 function SearchTab() {
   const [text, setText] = useState('');
   const [root, setRoot] = useState<Page | null>(null);
-  const hasRoot = !!root;
+  const busy = !!root || !!text;
   useEffect(() => {
-    if (!hasRoot) return;
-    return pushBack(() => { setText(''); setRoot(null); });
-  }, [hasRoot]);
-  const timer = useRef<any>(null);
+    if (!busy) return;
+    return pushBack(() => { offer(''); setText(''); setRoot(null); });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [busy]);
+  const [kind, setKind] = useState<Kind>('all');
+  // Typing only offers keywords; results open once one is picked or the search is submitted.
+  const [hints, setHints] = useState<string[]>([]);
+  const typing = useRef('');
+  const offer = (v: string) => {
+    typing.current = v = v.trim();
+    if (!v) { setHints([]); return; }
+    setTimeout(() => {
+      if (typing.current !== v) return;
+      void suggest(v).then((l) => { if (typing.current === v) setHints(l); });
+    }, 120);
+  };
+  const pick = (q: string) => {
+    q = q.trim();
+    if (!q) return;
+    typing.current = '';
+    Keyboard.dismiss();
+    setText(q);
+    run(q);
+    remember(q);
+  };
   const { navReq, clearNav } = useStore();
   // Recent searches, kept on this device separately for each account.
   const { auth } = useAuth();
@@ -201,6 +263,7 @@ function SearchTab() {
   const run = (q: string, k: Kind = 'all') => {
     q = q.trim();
     if (!q) return;
+    setKind(k);
     // the words themselves stay on the device; only the shape of the search is reported
     track('search', { kind: k, length: q.length, words: q.split(/\s+/).length });
     setRoot({ title: q, radio: true, load: async () => {
@@ -213,18 +276,23 @@ function SearchTab() {
     <View style={{ flex: 1 }}>
       <View style={st.searchBox}>
         <Icon name="search" size={22} color={C.dim} />
-        <TextInput value={text} onSubmitEditing={() => { clearTimeout(timer.current); run(text); remember(text); }}
-          onChangeText={(v) => {
-            setText(v);
-            clearTimeout(timer.current);
-            if (!v.trim()) { setRoot(null); return; }
-            // search as you type, once the pause is long enough not to flood the free APIs
-            if (v.trim().length >= 2) timer.current = setTimeout(() => run(v), 400);
-          }}
+        <TextInput value={text} onSubmitEditing={() => pick(text)}
+          onChangeText={(v) => { setText(v); setRoot(null); offer(v); }}
           placeholder="What do you want to play?" placeholderTextColor={C.faint} returnKeyType="search" style={st.input} />
-        {!!text && <Pressable onPress={() => { setText(''); setRoot(null); }}><Icon name="close" size={22} color={C.dim} /></Pressable>}
+        {!!text && <Pressable accessibilityLabel="Clear search" hitSlop={8} onPress={() => { setText(''); offer(''); setRoot(null); }}><Icon name="close" size={22} color={C.dim} /></Pressable>}
       </View>
-      {root ? <View style={{ flex: 1 }} onTouchEnd={() => root.radio && remember(root.title)} {...({ onClick: () => root.radio && remember(root.title) } as object)}><Browser root={root} /></View> : (
+      {root?.radio && <Pills items={KINDS} value={kind} onChange={(k) => run(root.title, k)} />}
+      {root ? <Browser root={root} /> : text.trim() ? (
+        <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingTop: 10, paddingBottom: 24, paddingHorizontal: 8 }}>
+          {keywords(text, hints, history).map(({ q, past }) => (
+            <Pressable key={q} accessibilityRole="button" accessibilityLabel={`Search ${q}`} onPress={() => pick(q)}
+              style={({ hovered, pressed }: any) => ({ flexDirection: 'row', alignItems: 'center', gap: 16, paddingHorizontal: 16, minHeight: 50, borderRadius: 14, backgroundColor: hovered || pressed ? 'rgba(247,241,255,0.08)' : 'transparent' })}>
+              <Icon name={past ? 'time-outline' : 'search'} size={20} color={C.dim} />
+              <Keyword q={q} typed={text} />
+            </Pressable>
+          ))}
+        </ScrollView>
+      ) : (
         <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 24 }}>
           {history.length > 0 && (
             <>
@@ -235,7 +303,7 @@ function SearchTab() {
               <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingHorizontal: 16 }}>
                 {history.map((q) => (
                   <View key={q} style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingLeft: 16, paddingRight: 8, paddingVertical: 8, borderRadius: 999, backgroundColor: C.cardHover }}>
-                    <Pressable onPress={() => { setText(q); run(q); remember(q); }}><Text style={{ color: C.text, fontWeight: '700', fontSize: 14 }}>{q}</Text></Pressable>
+                    <Pressable onPress={() => pick(q)}><Text style={{ color: C.text, fontWeight: '700', fontSize: 14 }}>{q}</Text></Pressable>
                     <Pressable accessibilityLabel={`Remove ${q}`} hitSlop={8} onPress={() => saveHistory((h) => h.filter((x) => x !== q))}><Icon name="close" size={16} color={C.dim} /></Pressable>
                   </View>
                 ))}
@@ -246,7 +314,7 @@ function SearchTab() {
           <View style={st.genreGrid}>
             {GENRES.map(([name, color]) => (
               <View key={name} style={st.genreCell}>
-                <Pressable onPress={() => { clearTimeout(timer.current); track('search', { kind: 'category', category: name }); setText(name); setRoot({ title: `${name} songs`, load: async () => ({ tracks: await categorySongs(name) }) }); }}
+                <Pressable onPress={() => { track('search', { kind: 'category', category: name }); setText(name); offer(''); setRoot({ title: `${name} songs`, load: async () => ({ tracks: await categorySongs(name) }) }); }}
                   style={({ hovered }: any) => [st.genre, hovered && { transform: [{ scale: 1.02 }] }]}>
                   <LinearGradient colors={softPair(name)} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={StyleSheet.absoluteFill} />
                   <View style={{ position: 'absolute', right: -26, bottom: -26, width: 100, height: 100, borderRadius: 50, backgroundColor: 'rgba(255,255,255,0.08)' }} />

@@ -386,6 +386,34 @@ function TrackRow({ t, i, tracks, wide }: { t: Track; i: number; tracks: Track[]
   );
 }
 
+/** A song in search results: cover, title and artist. Everything else waits for the pointer or the menu. */
+function SongRow({ t }: { t: Track }) {
+  const { current, playing, playRadio, toggleFav, isFav } = useStore();
+  const wide = useWide();
+  const active = current?.id === t.id;
+  const fav = isFav(t);
+  // Tracked on the row's own box: a Pressable stops counting as hovered while the pointer is on a button inside it.
+  const [hovered, setHovered] = useState(false);
+  return (
+    <View {...({ onMouseEnter: () => setHovered(true), onMouseLeave: () => setHovered(false) } as object)}>
+    <Pressable onPress={() => playRadio(t)} style={[s.trackRow, { paddingVertical: 6 }, wide && hovered && { backgroundColor: 'rgba(255,255,255,0.08)' }]}>
+          <View>
+            <Art uri={t.art} seed={t.title} by={t.artist} size={48} />
+            {(active && playing) || (wide && hovered) ? <View style={s.eqOverlay}>{active && playing ? <Equalizer active /> : <Icon name="play" size={18} color="#fff" />}</View> : null}
+          </View>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Text numberOfLines={1} style={[s.title, active && { color: C.green }]}>{t.title}</Text>
+            {wide ? <ArtistLink t={t} style={s.sub} /> : <Text numberOfLines={1} style={s.sub}>Song · {t.artist}</Text>}
+          </View>
+          {/* faded, never unmounted: nothing moves under the pointer, and an open menu stays open */}
+          {wide && <View style={{ opacity: hovered || fav ? 1 : 0 }}><IconBtn name={fav ? 'heart' : 'heart-outline'} size={20} color={fav ? C.green : C.dim} onPress={() => toggleFav(t)} /></View>}
+          {wide && <Text style={[s.sub, { marginTop: 0, minWidth: 40, textAlign: 'right', fontVariant: ['tabular-nums'] }]}>{t.ms ? fmt(t.ms / 1000) : ''}</Text>}
+          <View style={{ opacity: hovered || !wide ? 1 : 0 }}><MoreButton t={t} /></View>
+    </Pressable>
+    </View>
+  );
+}
+
 /* ---------- Pages / drill-down browsing ---------- */
 export type Items = { tracks: Track[] } | { groups: Group[] } | { playlists: Playlist[] } | { all: SearchAll } | { artist: ArtistPage };
 export type Page = { title: string; /** search results: songs start a radio */ radio?: boolean; load: () => Promise<Items>; label?: string; /** id of one of the listener's own playlists this page shows */ playlistId?: string; /** reload whenever the listener's playlists change */ live?: boolean; header?: React.ReactNode };
@@ -400,6 +428,7 @@ export function Browser({ root, empty, header }: { root: Page | null; empty?: Re
 
   const pushed = over.root === root ? over.pages : [];
   const page: Page | null = pushed.length ? pushed[pushed.length - 1] : root;
+  const [tries, setTries] = useState(0);
 
   useEffect(() => {
     if (!page) return;
@@ -408,7 +437,7 @@ export function Browser({ root, empty, header }: { root: Page | null; empty?: Re
       .then((r) => { if (live) setRes({ page, items: r, err: '' }); })
       .catch((e) => { if (live) setRes({ page, items: null, err: e instanceof UserError ? e.message : 'Check your connection and try again.' }); });
     return () => { live = false; };
-  }, [page]);
+  }, [page, tries]);
 
   // Results belong to the page that asked for them; until they arrive, it's loading.
   const ready = !!page && (res.page === page);
@@ -445,7 +474,7 @@ export function Browser({ root, empty, header }: { root: Page | null; empty?: Re
 
   if (items && 'tracks' in items) {
     const tracks = items.tracks; list = tracks;
-    render = (t: Track, i) => <TrackRow t={t} i={i} tracks={tracks} wide={wide} />;
+    render = (t: Track, i) => (page?.radio ? <SongRow t={t} /> : <TrackRow t={t} i={i} tracks={tracks} wide={wide} />);
     if (drilled && tracks.length && page) {
       hero = (
         <View>
@@ -502,7 +531,14 @@ export function Browser({ root, empty, header }: { root: Page | null; empty?: Re
         </View>
       )}
       {loading && <Skeleton />}
-      {!!err && <EmptyState icon="cloud-offline-outline" title="Couldn’t load that" text={err} />}
+      {!!err && (
+        <View style={{ alignItems: 'center' }}>
+          <EmptyState icon="cloud-offline-outline" title="Couldn’t load that" text={err} />
+          <Pressable accessibilityRole="button" onPress={() => { setRes({ page: null, items: null, err: '' }); setTries((n) => n + 1); }} style={{ paddingHorizontal: 24, paddingVertical: 12, borderRadius: 999, backgroundColor: C.cardHover }}>
+            <Text style={{ color: C.text, fontWeight: '700' }}>Try again</Text>
+          </Pressable>
+        </View>
+      )}
       {!loading && !err && !page && empty}
       {!loading && !err && items && !isAll && list.length === 0 && <EmptyState icon="albums-outline" title="Nothing here yet" />}
       <FlatList data={list} keyExtractor={(x, i) => x.id + ':' + i} renderItem={({ item, index }) => render(item, index)}
@@ -531,8 +567,8 @@ function useArtistPhoto(id?: string, name?: string): string {
 }
 
 function ArtistCard({ g, open }: { g: Group; open: (g: Group) => void }) {
-  const photo = useArtistPhoto(g.id, g.title);
-  return <Card round title={g.title} sub="Artist" art={photo} onPress={() => open(g)} />;
+  const photo = useArtistPhoto(g.art ? undefined : g.id, g.art ? undefined : g.title); // only looked up when the search gave none
+  return <Card round title={g.title} sub="Artist" art={g.art || photo} onPress={() => open(g)} />;
 }
 
 /* ---------- Spotify-style "All" search results: Top result, Songs, Artists, Albums ---------- */
@@ -606,52 +642,63 @@ function AllResults({ r, open }: { r: SearchAll; open: (g: Group) => void }) {
   const { playRadio } = useStore();
   const wide = useWide();
   const topT = r.top.track, topA = r.top.artist;
-  const topPhoto = useArtistPhoto(topA?.id, topA?.title); // hooks must run before any early return
+  const topPhoto = useArtistPhoto(topA?.art ? undefined : topA?.id, topA?.art ? undefined : topA?.title); // hooks must run before any early return
   if (!topT && !topA && !r.songs.length) return <EmptyState icon="search" title="No results" text="Try a different spelling or fewer words." />;
+  const photo = topA ? topA.art || topPhoto : topT?.art;
+  const artists = r.artists.filter((g) => g.id !== topA?.id);
+  const more = (
+    <>
+      {!!artists.length && <Shelf title="Artists">{artists.map((g) => <ArtistCard key={g.id} g={g} open={open} />)}</Shelf>}
+      {!!r.albums.length && <Shelf title="Albums">{r.albums.map((g) => <Card key={g.id} title={g.title} sub={g.sub.replace(/ • Album$/, '')} art={g.art} onPress={() => open(g)} />)}</Shelf>}
+    </>
+  );
+  // Phones: one plain list, best match first.
+  if (!wide) return (
+    <View style={{ paddingBottom: 8 }}>
+      {topA && (
+        <Pressable accessibilityRole="button" onPress={() => open(topA)} style={[s.trackRow, { paddingVertical: 6 }]}>
+          <Art uri={photo} seed={topA.title} size={48} round />
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Text numberOfLines={1} style={s.title}>{topA.title}</Text>
+            <Text style={s.sub}>Artist</Text>
+          </View>
+          <Icon name="chevron-forward" size={20} color={C.faint} />
+        </Pressable>
+      )}
+      {r.songs.slice(0, 6).map((t, i) => <SongRow key={t.id + i} t={t} />)}
+      {more}
+    </View>
+  );
+  const songs = r.songs.filter((t) => t.id !== topT?.id).slice(0, 4);
   return (
     <View style={{ paddingBottom: 8 }}>
-      {(topT || topA) && (
-        <View style={{ flexDirection: wide ? 'row' : 'column' }}>
-          <View style={{ flex: wide ? 2 : undefined }}>
+      <View style={{ flexDirection: 'row' }}>
+        {(topT || topA) && (
+          <View style={{ flex: 2, minWidth: 0 }}>
             <SectionTitle>Top result</SectionTitle>
-            <Pressable onPress={() => topA ? open(topA) : topT && playRadio(topT)}
-              style={({ hovered }: any) => [{ marginHorizontal: wide ? 20 : 16, padding: wide ? 20 : 14, borderRadius: 8, backgroundColor: C.card, gap: wide ? 12 : 14 }, !wide && { flexDirection: 'row', alignItems: 'center' }, hovered && { backgroundColor: C.cardHover }]}>
-              <Art uri={topA ? topPhoto : topT?.art} seed={topA?.title || topT?.title || ''} size={wide ? 92 : 72} round={!!topA} />
-              <View style={{ flex: wide ? undefined : 1, minWidth: 0, gap: 8 }}>
-              <Text numberOfLines={2} style={{ color: C.text, fontSize: wide ? 30 : 22, fontWeight: '800', letterSpacing: -0.6 }}>{topA?.title || topT?.title}</Text>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                {!!topT && <Text numberOfLines={1} style={{ color: C.dim, fontSize: 14, flexShrink: 1 }}>{topT.artist}</Text>}
-                <View style={{ backgroundColor: 'rgba(0,0,0,0.4)', paddingHorizontal: 12, paddingVertical: 4, borderRadius: 14 }}>
-                  <Text style={{ color: C.text, fontSize: 12, fontWeight: '700' }}>{topA ? 'Artist' : 'Song'}</Text>
-                </View>
-              </View>
-              </View>
+            <Pressable onPress={() => (topA ? open(topA) : topT && playRadio(topT))}
+              style={({ hovered }: any) => [{ marginHorizontal: 20, padding: 20, height: 236, borderRadius: 18, backgroundColor: C.card, justifyContent: 'space-between' }, hovered && { backgroundColor: C.cardHover }]}>
+              {({ hovered }: any) => (
+                <>
+                  <Art uri={photo} seed={topA?.title || topT?.title || ''} size={96} round={!!topA} />
+                  <View style={{ paddingRight: 64 }}>
+                    <Text numberOfLines={2} style={{ color: C.text, fontSize: 28, lineHeight: 34, fontWeight: '800', letterSpacing: -0.6 }}>{topA?.title || topT?.title}</Text>
+                    <Text numberOfLines={1} style={[s.sub, { fontSize: 14, marginTop: 4 }]}>{topA ? 'Artist' : `Song · ${topT?.artist}`}</Text>
+                  </View>
+                  {!!topT && <View pointerEvents="box-none" style={{ position: 'absolute', right: 18, bottom: 18, opacity: hovered ? 1 : 0 }}><GreenPlay size={48} onPress={() => playRadio(topT)} /></View>}
+                </>
+              )}
             </Pressable>
           </View>
-          {!!r.songs.length && (
-            <View style={{ flex: wide ? 3 : undefined }}>
-              <SectionTitle>Songs</SectionTitle>
-              {r.songs.slice(0, 4).map((t, i) => <TrackRow key={t.id + i} t={t} i={i} tracks={r.songs} wide={false} />)}
-            </View>
-          )}
-        </View>
-      )}
-      {!topT && !topA && !!r.songs.length && (
-        <>
-          <SectionTitle>Songs</SectionTitle>
-          {r.songs.slice(0, 4).map((t, i) => <TrackRow key={t.id + i} t={t} i={i} tracks={r.songs} wide={false} />)}
-        </>
-      )}
-      {!!r.artists.length && (
-        <Shelf title="Artists">
-          {r.artists.map((g) => <ArtistCard key={g.id} g={g} open={open} />)}
-        </Shelf>
-      )}
-      {!!r.albums.length && (
-        <Shelf title="Albums">
-          {r.albums.map((g) => <Card key={g.id} title={g.title} sub={g.sub} art={g.art} onPress={() => open(g)} />)}
-        </Shelf>
-      )}
+        )}
+        {!!songs.length && (
+          <View style={{ flex: 3, minWidth: 0 }}>
+            <SectionTitle>Songs</SectionTitle>
+            {songs.map((t, i) => <SongRow key={t.id + i} t={t} />)}
+          </View>
+        )}
+      </View>
+      {more}
     </View>
   );
 }

@@ -89,6 +89,11 @@ function loopSilence() {
   keepAlive.play();
 }
 if (keepAlive) keepAlive.loop = true;
+/** Buttons on the lock screen besides play/pause and the seek bar (next and previous need an APK built with patches/expo-audio). */
+const LOCK_BUTTONS = { showNextTrack: true, showPreviousTrack: true, showSeekForward: false, showSeekBackward: false };
+type RemoteCommand = { action: 'next' | 'previous' | 'play' | 'pause' | 'seek'; position?: number | null };
+const onRemote = (p: typeof player, fn: (c: RemoteCommand) => void) => (p as any).addListener('remoteCommand', fn) as { remove: () => void };
+const lockMeta = (t?: Track) => ({ title: t?.title || 'Mujik', artist: t?.artist, albumTitle: t?.album, artworkUrl: t?.art || undefined });
 const SESSION = 'mujik.session';
 const MAX_FAILS = 3;
 const STOPPED = 'Several songs wouldn’t play, so playback stopped. Pick a song to try again.';
@@ -212,7 +217,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       if (startAt > 1) void player.seekTo(startAt);
       setMessage(audio.warn || '');
       ping('play', { title: t.title, artist: t.artist, source: 'stream', full: audio.full });
-      try { player.setActiveForLockScreen(true, { title: t.title, artist: t.artist, albumTitle: t.album, artworkUrl: t.art || undefined }); } catch {}
+      try { player.setActiveForLockScreen(true, lockMeta(t), LOCK_BUTTONS); } catch {}
     } catch (e: any) {
       if (__DEV__) console.warn('playAt', e);
       setResolving(false);
@@ -356,6 +361,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         swapping.current = true;
         silentFor.current = 0;
         loopSilence();
+        if (lockOn.current) keepAlive.updateLockScreenMetadata(lockMeta(queueRef.current[indexRef.current])); // show the next song at once
       } catch {}
       return;
     }
@@ -366,13 +372,13 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       if (ytMode && ytS.playing) {
         wanted.current = true;
         keepAlive.play();
-        const meta = { title: t?.title || 'Mujik', artist: t?.artist, albumTitle: t?.album, artworkUrl: t?.art || undefined };
+        const meta = lockMeta(t);
         const show = () => {
           try {
             // Attach the controls once. Attaching again rebuilds Android's media session on every play and pause, and the
             // lock-screen buttons stop responding; a new song only needs new details.
             if (lockOn.current) keepAlive.updateLockScreenMetadata(meta);
-            else keepAlive.setActiveForLockScreen(true, meta);
+            else keepAlive.setActiveForLockScreen(true, meta, LOCK_BUTTONS);
             lockOn.current = true;
           } catch {}
         };
@@ -426,6 +432,32 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     });
     return () => sub.remove();
   }, []);
+
+  // What is pressed on the lock screen, reported directly by the patched player. Older APKs never send this and rely on the
+  // status listener above, which also covers headphones being unplugged.
+  useEffect(() => {
+    if (Platform.OS === 'web') return;
+    const skip = (c: RemoteCommand) => { if (c.action === 'next') next(); else if (c.action === 'previous') prev(); };
+    const subs = [onRemote(player, skip)];
+    if (keepAlive) subs.push(onRemote(keepAlive, (c) => {
+      skip(c);
+      if (!ytModeRef.current || resumeRef.current) return;
+      if (c.action === 'seek' && typeof c.position === 'number' && silentFor.current) {
+        const pos = Math.max(0, c.position);
+        syncedAt.current = Date.now();
+        seen.current = { pos, at: Date.now() };
+        ytPos.current = pos;
+        yt.send({ t: 'seek', s: pos });
+        setYtS((p) => ({ ...p, pos }));
+      } else if (c.action === 'play' || c.action === 'pause') {
+        const on = c.action === 'play';
+        wanted.current = on;
+        userPaused.current = !on;
+        yt.send({ t: c.action });
+      }
+    }));
+    return () => subs.forEach((s) => s.remove());
+  }, [next, prev]);
 
   // Look the music video up as soon as a song plays, so that pressing the video button switches to it without a search.
   useEffect(() => {

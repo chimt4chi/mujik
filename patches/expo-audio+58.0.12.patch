@@ -1,0 +1,136 @@
+diff --git a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioPlayer.kt b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioPlayer.kt
+index fb2d0b5..1585a14 100644
+--- a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioPlayer.kt
++++ b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioPlayer.kt
+@@ -82,6 +82,20 @@ class AudioPlayer(
+       }
+     }
+ 
++  // Mujik: a single player has no queue of its own, so next and previous are passed on to JS.
++  override val supportsNextTrack: Boolean
++    get() = lockScreenOptions?.showNextTrack == true
++  override val supportsPreviousTrack: Boolean
++    get() = lockScreenOptions?.showPreviousTrack == true
++
++  override fun nextTrack() = remoteCommand("next")
++
++  override fun previousTrack() = remoteCommand("previous")
++
++  override fun remoteCommand(action: String, position: Double?) {
++    emit("remoteCommand", mapOf("action" to action, "position" to position))
++  }
++
+   private var samplingEnabled = false
+   private var visualizer: Visualizer? = null
+   private val context by lazy {
+diff --git a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/LockScreenPlayable.kt b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/LockScreenPlayable.kt
+index 7ac4a57..58ce79d 100644
+--- a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/LockScreenPlayable.kt
++++ b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/LockScreenPlayable.kt
+@@ -26,6 +26,9 @@ interface LockScreenPlayable : Playable {
+ 
+   fun previousTrack() = Unit
+ 
++  // Mujik: a control used on the lock screen, reported to JS ("next", "previous", "play", "pause", "seek" with seconds)
++  fun remoteCommand(action: String, position: Double? = null) = Unit
++
+   fun setActiveForLockScreen(
+     active: Boolean,
+     metadata: Metadata? = null,
+diff --git a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt
+index 53c36f7..d4c1bf7 100644
+--- a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt
++++ b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt
+@@ -296,7 +296,7 @@ class AudioControlsService : MediaSessionService() {
+         CommandButton.Builder(CommandButton.ICON_PREVIOUS)
+           .setDisplayName("Previous Track")
+           .setEnabled(true)
+-          .setSessionCommand(SessionCommand(ACTION_PREVIOUS_TRACK, Bundle.EMPTY))
++          .setPlayerCommand(Player.COMMAND_SEEK_TO_PREVIOUS)
+           .setSlots(CommandButton.SLOT_BACK)
+           .build()
+       )
+@@ -338,7 +338,7 @@ class AudioControlsService : MediaSessionService() {
+         CommandButton.Builder(CommandButton.ICON_NEXT)
+           .setDisplayName("Next Track")
+           .setEnabled(true)
+-          .setSessionCommand(SessionCommand(ACTION_NEXT_TRACK, Bundle.EMPTY))
++          .setPlayerCommand(Player.COMMAND_SEEK_TO_NEXT)
+           .setSlots(CommandButton.SLOT_FORWARD)
+           .build()
+       )
+@@ -419,13 +419,58 @@ class AudioControlsService : MediaSessionService() {
+         seekTo((currentPosition - backwardMs).coerceAtLeast(0))
+       }
+ 
++      // Mujik: report what is pressed on the lock screen to JS, and offer the standard next/previous commands.
++      override fun play() {
++        playable.remoteCommand("play")
++        super.play()
++      }
++
++      override fun pause() {
++        playable.remoteCommand("pause")
++        super.pause()
++      }
++
++      override fun setPlayWhenReady(playWhenReady: Boolean) {
++        playable.remoteCommand(if (playWhenReady) "play" else "pause")
++        super.setPlayWhenReady(playWhenReady)
++      }
++
++      override fun seekTo(positionMs: Long) {
++        playable.remoteCommand("seek", positionMs / 1000.0)
++        super.seekTo(positionMs)
++      }
++
++      override fun seekToNext() = nextTrack()
++
++      override fun seekToNextMediaItem() = nextTrack()
++
++      override fun seekToPrevious() = previousTrack()
++
++      override fun seekToPreviousMediaItem() = previousTrack()
++
+       override fun getAvailableCommands(): Player.Commands {
+         val commands = super.getAvailableCommands().buildUpon()
+         if (isLive) {
+           commands.remove(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)
+         }
++        val next = options?.showNextTrack == true && playable.supportsNextTrack
++        val previous = options?.showPreviousTrack == true && playable.supportsPreviousTrack
++        commands.removeAll(
++          Player.COMMAND_SEEK_TO_NEXT,
++          Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
++          Player.COMMAND_SEEK_TO_PREVIOUS,
++          Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM
++        )
++        if (next) {
++          commands.addAll(Player.COMMAND_SEEK_TO_NEXT, Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
++        }
++        if (previous) {
++          commands.addAll(Player.COMMAND_SEEK_TO_PREVIOUS, Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
++        }
+         return commands.build()
+       }
++
++      override fun isCommandAvailable(command: Int): Boolean = availableCommands.contains(command)
+     }
+   }
+ 
+diff --git a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/MetadataInjectingPlayer.kt b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/MetadataInjectingPlayer.kt
+index 18203a3..c9f014b 100644
+--- a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/MetadataInjectingPlayer.kt
++++ b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/MetadataInjectingPlayer.kt
+@@ -86,6 +86,11 @@ internal class MetadataInjectingPlayer(
+       listener.onMediaMetadataChanged(this@MetadataInjectingPlayer.mediaMetadata)
+     }
+ 
++    // Mujik: the wrapped player's own list lacks next/previous
++    override fun onAvailableCommandsChanged(availableCommands: Player.Commands) {
++      listener.onAvailableCommandsChanged(this@MetadataInjectingPlayer.availableCommands)
++    }
++
+     override fun onEvents(player: Player, events: Player.Events) {
+       listener.onEvents(this@MetadataInjectingPlayer, events)
+     }
