@@ -43,7 +43,7 @@ export type IconName = keyof typeof Ionicons.glyphMap;
 const hash = (s: string) => [...s].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7);
 export const tint = (seed: string) => duskPair(seed)[0];
 
-const fmt = (s: number) => (isFinite(s) && s > 0 ? `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}` : '0:00');
+export const fmt = (s: number) => (isFinite(s) && s > 0 ? `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}` : '0:00');
 
 /* ---------- Artwork (generated tile when there is no cover) ---------- */
 export function Art({ uri: own, size, seed = '', by, round, radius }: { uri?: string; size: number; seed?: string; round?: boolean; radius?: number;
@@ -268,7 +268,7 @@ function DownloadItem({ t, done }: { t: Track; done: (msg: string) => void }) {
 }
 
 /** "⋯" button: add to queue, play next, add to one of your playlists (or a new one), like. */
-export function MoreButton({ t, size = 20, onRemove }: { t: Track; size?: number; onRemove?: () => void }) {
+export function MoreButton({ t, size = 20, color, onRemove }: { t: Track; size?: number; color?: string; onRemove?: () => void }) {
   const { enqueue, playNext, toggleFav, isFav, notify } = useStore();
   const inList = React.useContext(PlaylistCtx);
   const lists = usePlaylists();
@@ -278,7 +278,7 @@ export function MoreButton({ t, size = 20, onRemove }: { t: Track; size?: number
   const done = (msg: string) => { close(); notify(msg); };
   return (
     <>
-      <IconBtn name="ellipsis-horizontal" size={size} onPress={() => setOpen(true)} />
+      <IconBtn name="ellipsis-horizontal" size={size} color={color} onPress={() => setOpen(true)} />
       <Modal visible={open} transparent animationType="fade" onRequestClose={close}>
         <Pressable onPress={close} style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.55)', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
           <Pressable onPress={() => {}} style={{ width: '100%', maxWidth: 340, maxHeight: '80%', backgroundColor: '#2B2142', borderRadius: 28, overflow: 'hidden', paddingVertical: 8, borderWidth: 1, borderColor: 'rgba(247,241,255,0.1)' }}>
@@ -567,7 +567,7 @@ export function Browser({ root, empty, header }: { root: Page | null; empty?: Re
 }
 
 /** Loads an artist's photo in the background; '' until it arrives (or when there isn't one). */
-function useArtistPhoto(id?: string, name?: string): string {
+export function useArtistPhoto(id?: string, name?: string): string {
   const [found, setFound] = useState({ key: '', uri: '' });
   const key = `${id || ''}|${name || ''}`;
   useEffect(() => {
@@ -719,10 +719,10 @@ function AllResults({ r, open }: { r: SearchAll; open: (g: Group) => void }) {
 }
 
 /** The store's message while a song is being fetched; shown as a spinner on the play button, never as text. */
-const LOADING = 'Loading…';
+export const LOADING = 'Loading…';
 
 /* ---------- Sliders ---------- */
-function Slider({ value, onChange, height = 4, knob = true, wave = false, label }: { value: number; onChange: (v: number) => void; height?: number; knob?: boolean; wave?: boolean;
+export function Slider({ value, onChange, height = 4, knob = true, wave = false, label }: { value: number; onChange: (v: number) => void; height?: number; knob?: boolean; wave?: boolean;
   /** Seek bar: text for a position, shown above the pointer. When set, the value is applied on release, not on every move. */
   label?: (v: number) => string }) {
   const [w, setW] = useState(1);
@@ -786,12 +786,12 @@ function Slider({ value, onChange, height = 4, knob = true, wave = false, label 
   );
 }
 
-function Transport({ big }: { big?: boolean }) {
+export function Transport({ big, spread }: { big?: boolean; /** across the whole width */ spread?: boolean }) {
   const { playing, togglePlay, next, prev, shuffle, repeat, toggleShuffle, cycleRepeat, message } = useStore();
   const loading = message === LOADING;
   const sz = big ? 34 : 22;
   return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: big ? 24 : 16 }}>
+    <View style={{ flexDirection: 'row', alignItems: 'center', ...(spread ? { justifyContent: 'space-between' as const, marginHorizontal: -8 } : { gap: big ? 24 : 16 }) }}>
       <IconBtn name="shuffle" size={big ? 26 : 20} color={shuffle ? C.green : C.dim} onPress={toggleShuffle} />
       <IconBtn name="play-skip-back" size={sz} color={big ? C.text : C.dim} onPress={prev} />
       <Pressable onPress={togglePlay} style={({ hovered }: any) => [{
@@ -812,33 +812,42 @@ function Transport({ big }: { big?: boolean }) {
 const lyricOffsets = new Map<string, number>(); // manual sync nudge per song (seconds), remembered on this device
 const OFFSETS_KEY = 'mujik.lyricOffsets';
 const offsetsLoaded = AsyncStorage.getItem(OFFSETS_KEY).then((v) => { for (const [k, n] of Object.entries(JSON.parse(v || '{}'))) lyricOffsets.set(k, n as number); }).catch(() => {});
-/** The lyrics themselves. Desktop shows this in place of the page content (the real player bar stays below); mobile wraps it in a modal. */
-export function LyricsView({ onClose, withControls, fullscreen, onToggleFull }: { onClose: () => void; withControls?: boolean; fullscreen?: boolean; onToggleFull?: () => void }) {
-  const { current, position, duration, seek } = useStore();
+/** The current song's lyrics and which line is being sung. */
+export function useLyrics() {
+  const { current, position, duration } = useStore();
   const [data, setData] = useState<Lyrics | null | undefined>(undefined); // undefined = loading
-  const scroll = useRef<React.ComponentRef<typeof ScrollView>>(null);
-  const ys = useRef<number[]>([]);
   const id = current?.id;
-  useEffect(() => { setVideoOpen(false); }, []); // lyrics are timed to the audio version
   useEffect(() => {
     if (!current) return;
     let live = true;
-    setData(undefined); ys.current = [];
+    setData(undefined);
     getLyrics(current, duration).then((l) => live && setData(l)).catch(() => live && setData(null));
     return () => { live = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id, Math.round(duration)]); // re-pick the version once the real length of the audio is known
+  const [, bump] = useState(0);
+  const refresh = () => bump((n) => n + 1);
+  useEffect(() => { void offsetsLoaded.then(refresh); }, []);
   const lines = data?.synced || [];
   const offset = lyricOffsets.get(id || '') || 0;
-  const [, bump] = useState(0);
+  let active = -1;
+  for (let i = 0; i < lines.length && lines[i].t <= position + offset + 0.2; i++) active = i;
+  return { data, lines, offset, active, refresh };
+}
+/** The lyrics themselves. Desktop shows this in place of the page content (the real player bar stays below); mobile wraps it in a modal. */
+export function LyricsView({ onClose, withControls, fullscreen, onToggleFull }: { onClose: () => void; withControls?: boolean; fullscreen?: boolean; onToggleFull?: () => void }) {
+  const { current, position, duration, seek } = useStore();
+  const { data, lines, offset, active, refresh } = useLyrics();
+  const scroll = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const ys = useRef<number[]>([]);
+  const id = current?.id;
+  useEffect(() => { setVideoOpen(false); }, []); // lyrics are timed to the audio version
+  useEffect(() => { ys.current = []; }, [data]);
   const nudge = (d: number) => {
     lyricOffsets.set(id || '', Math.round(((lyricOffsets.get(id || '') || 0) + d) * 10) / 10);
     AsyncStorage.setItem(OFFSETS_KEY, JSON.stringify(Object.fromEntries(lyricOffsets))).catch(() => {});
-    bump((n) => n + 1);
+    refresh();
   };
-  useEffect(() => { void offsetsLoaded.then(() => bump((n) => n + 1)); }, []);
-  let active = -1;
-  for (let i = 0; i < lines.length && lines[i].t <= position + offset + 0.2; i++) active = i;
   useEffect(() => {
     if (active >= 0 && ys.current[active] !== undefined) scroll.current?.scrollTo({ y: Math.max(0, ys.current[active] - 140), animated: true });
   }, [active]);
@@ -901,7 +910,7 @@ export function LyricsView({ onClose, withControls, fullscreen, onToggleFull }: 
   );
 }
 
-function LyricsModal({ visible, onClose }: { visible: boolean; onClose: () => void }) {
+export function LyricsModal({ visible, onClose }: { visible: boolean; onClose: () => void }) {
   const i = useSafeAreaInsets();
   return (
     <Modal visible={visible} animationType="fade" onRequestClose={onClose}>
@@ -910,7 +919,7 @@ function LyricsModal({ visible, onClose }: { visible: boolean; onClose: () => vo
   );
 }
 /* ---------- Side queue (desktop) ---------- */
-function QueueRow({ t, onPress, active, playing, right, onRemove }: { t: Track; onPress: () => void; active: boolean; playing: boolean; right?: React.ReactNode; onRemove?: () => void }) {
+export function QueueRow({ t, onPress, active, playing, right, onRemove }: { t: Track; onPress: () => void; active: boolean; playing: boolean; right?: React.ReactNode; onRemove?: () => void }) {
   return (
     <Pressable onPress={onPress} style={({ hovered }: any) => [s.trackRow, { paddingHorizontal: 8 }, hovered && { backgroundColor: 'rgba(255,255,255,0.1)' }]}>
       {({ hovered }: any) => (
@@ -930,7 +939,7 @@ function QueueRow({ t, onPress, active, playing, right, onRemove }: { t: Track; 
   );
 }
 /** Search box at the top of the queue: find any song and add it after the ones already queued (before the automatic suggestions). */
-function QueueSearch({ onSearching }: { onSearching: (b: boolean) => void }) {
+export function QueueSearch({ onSearching }: { onSearching: (b: boolean) => void }) {
   const { enqueue, queue } = useStore();
   const [text, setText] = useState('');
   const [res, setRes] = useState<Track[] | null>(null);
@@ -1027,11 +1036,11 @@ export function QueuePanel() {
   );
 }
 /** Shows or hides the video of the song playing; absent when the song has none. */
-function VideoButton({ size }: { size?: number }) {
+export function VideoButton({ size, onOpen }: { size?: number; /** e.g. to close the page covering the video */ onOpen?: () => void }) {
   const { hasVideo, setLyricsOpen } = useStore();
   const open = useVideoOpen();
   if (!hasVideo) return null;
-  return <IconBtn name="videocam-outline" size={size} color={open ? C.green : C.dim} onPress={() => { if (!open) setLyricsOpen(false); setVideoOpen(!open); }} />;
+  return <IconBtn name="videocam-outline" size={size} color={open ? C.green : C.dim} onPress={() => { if (!open) { setLyricsOpen(false); onOpen?.(); } setVideoOpen(!open); }} />;
 }
 
 /* ---------- Desktop: the player docked along the bottom ---------- */
@@ -1068,110 +1077,6 @@ export function PlayBar() {
         <View style={{ width: 100 }}><Slider value={volume} onChange={setVolume} /></View>
       </View>
     </View>
-  );
-}
-
-/* ---------- Mobile mini player + full-screen Now Playing ---------- */
-export function MiniPlayer() {
-  const { current, playing, togglePlay, position, duration, seek, toggleFav, isFav, message, shuffle, repeat, toggleShuffle, cycleRepeat } = useStore();
-  const [open, setOpen] = useState(false);
-  if (!current) return !!message ? <Text style={s.toast}>{message}</Text> : null;
-  const bg = tint(current.title);
-  return (
-    <>
-      {!!message && message !== LOADING && <Text style={s.toast} numberOfLines={1}>{message}</Text>}
-      <Pressable onPress={() => setOpen(true)} style={[s.mini, { backgroundColor: '#2B2142', overflow: 'hidden' }]}>
-        <View pointerEvents="none" style={{ position: 'absolute', left: -40, top: -40, width: 140, height: 140, borderRadius: 70, backgroundColor: bg, opacity: 0.2 }} />
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-          <Art uri={current.art} seed={current.title} by={current.artist} size={44} round />
-          <View style={{ flex: 1, minWidth: 0 }}>
-            <Text numberOfLines={1} style={s.title}>{current.title}</Text>
-            <Text numberOfLines={1} style={[s.sub, { color: 'rgba(255,255,255,0.7)' }]}>{current.artist}</Text>
-          </View>
-          <IconBtn name={isFav(current) ? 'heart' : 'heart-outline'} color={isFav(current) ? C.green : C.text} onPress={() => toggleFav(current)} />
-          <VideoButton />
-          <IconBtn name={playing ? 'pause' : 'play'} size={28} color={C.text} onPress={togglePlay} />
-        </View>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 4 }}>
-          <IconBtn name="shuffle" size={18} color={shuffle ? C.green : 'rgba(255,255,255,0.8)'} onPress={toggleShuffle} />
-          <Text style={[s.time, { color: 'rgba(255,255,255,0.85)', width: 36 }]}>{fmt(position)}</Text>
-          <Slider value={duration > 0 ? position / duration : 0} onChange={(v) => duration > 0 && seek(v * duration)} height={3} />
-          <Text style={[s.time, { color: 'rgba(255,255,255,0.85)', width: 36, textAlign: 'right' }]}>{fmt(duration)}</Text>
-          <View>
-            <IconBtn name="repeat" size={18} color={repeat === 'off' ? 'rgba(255,255,255,0.8)' : C.green} onPress={cycleRepeat} />
-            {repeat === 'one' && <Text style={{ position: 'absolute', right: -2, top: -2, color: C.green, fontSize: 9, fontWeight: '900' }}>1</Text>}
-          </View>
-        </View>
-      </Pressable>
-      <NowPlaying visible={open} onClose={() => setOpen(false)} />
-    </>
-  );
-}
-
-function Vinyl({ size, seed, spinning }: { size: number; seed: string; spinning: boolean }) {
-  const rot = useRef(new Animated.Value(0)).current;
-  useEffect(() => {
-    if (!spinning) return;
-    const a = Animated.loop(Animated.timing(rot, { toValue: 1, duration: 6000, easing: Easing.linear, useNativeDriver: true }));
-    a.start();
-    return () => a.stop();
-  }, [spinning]);
-  const spin = rot.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '360deg'] });
-  return (
-    <Animated.View style={{ position: 'absolute', right: 0, top: size * 0.05, width: size, height: size, borderRadius: size / 2, backgroundColor: '#0D0914', borderWidth: size * 0.04, borderColor: '#1C1429', alignItems: 'center', justifyContent: 'center', transform: [{ rotate: spin }] }}>
-      <LinearGradient colors={duskPair(seed)} style={{ width: size * 0.34, height: size * 0.34, borderRadius: size * 0.17, alignItems: 'center', justifyContent: 'center' }}>
-        <View style={{ width: size * 0.05, height: size * 0.05, borderRadius: size * 0.025, backgroundColor: '#15101E' }} />
-      </LinearGradient>
-    </Animated.View>
-  );
-}
-
-function NowPlaying({ visible, onClose }: { visible: boolean; onClose: () => void }) {
-  const { current, playing, position, duration, seek, preview, toggleFav, isFav, requestOpen } = useStore();
-  const { width, height } = useWindowDimensions();
-  const insets = useSafeAreaInsets();
-  // the cover takes what the controls leave, so the player fills the screen on any phone
-  const art = Math.max(160, Math.min((width - 48) / 1.3, 420, height - insets.top - insets.bottom - 400));
-  const [lyrics, setLyrics] = useState(false);
-  if (!current) return null;
-  return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
-      <LinearGradient colors={[duskPair(current.title)[0] + '88', '#15101E', '#15101E']} locations={[0, 0.65, 1]} style={{ flex: 1, alignItems: 'center' }}>
-        <View style={{ width: '100%', maxWidth: 520, flex: 1, padding: 24, paddingTop: insets.top + 16, paddingBottom: insets.bottom + 16 }}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-            <IconBtn name="chevron-down" size={28} color={C.text} onPress={onClose} />
-            <Text style={{ color: C.dim, fontWeight: '800', fontSize: 11, letterSpacing: 1.4 }}>NOW SPINNING</Text>
-            <View style={{ flexDirection: 'row', gap: 4 }}>
-              <DevicesButton size={24} />
-              <IconBtn name="reader-outline" size={24} color={C.text} onPress={() => setLyrics(true)} />
-            </View>
-          </View>
-          <LyricsModal visible={lyrics} onClose={() => setLyrics(false)} />
-          <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
-            <View style={{ width: art + art * 0.38, height: art, alignItems: 'flex-start' }}>
-              <Vinyl size={art * 0.9} seed={current.title} spinning={playing} />
-              <View style={[s.artShadow, { position: 'absolute', left: 0, top: 0, borderRadius: Math.round(art * 0.2) }]}><Art uri={current.art} seed={current.title} by={current.artist} size={art} radius={Math.round(art * 0.2)} /></View>
-            </View>
-          </View>
-          <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-            <View style={{ flex: 1 }}>
-              <Text numberOfLines={2} style={{ color: C.text, fontSize: 28, fontFamily: F.display, letterSpacing: -0.8 }}>{current.title}</Text>
-              <View style={{ marginTop: 4 }}><ArtistLinks t={current} style={{ color: C.dim, fontSize: 16 }} onOpen={(c) => { onClose(); requestOpen('artist', current, c); }} /></View>
-            </View>
-            <IconBtn name={isFav(current) ? 'heart' : 'heart-outline'} size={28} color={isFav(current) ? C.green : C.text} onPress={() => toggleFav(current)} />
-          </View>
-          <View style={{ marginTop: 18 }}>
-            <Slider wave label={(v) => fmt(v * duration)} value={duration > 0 ? position / duration : 0} onChange={(v) => duration > 0 && seek(v * duration)} height={4} />
-            <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 2 }}>
-              <Text style={s.time}>{fmt(position)}</Text>
-              <Text style={s.time}>{fmt(duration)}</Text>
-            </View>
-          </View>
-          <View style={{ alignItems: 'center', marginTop: 8, marginBottom: 12 }}><Transport big /></View>
-          {preview && <Text style={[s.tag, { alignSelf: 'center', marginBottom: 8 }]}>30-SECOND PREVIEW</Text>}
-        </View>
-      </LinearGradient>
-    </Modal>
   );
 }
 
