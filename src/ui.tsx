@@ -268,7 +268,7 @@ function DownloadItem({ t, done }: { t: Track; done: (msg: string) => void }) {
 }
 
 /** "⋯" button: add to queue, play next, add to one of your playlists (or a new one), like. */
-export function MoreButton({ t, size = 20, color, onRemove }: { t: Track; size?: number; color?: string; onRemove?: () => void }) {
+export function MoreButton({ t, size = 20, color, nowPlaying, onRemove }: { t: Track; size?: number; color?: string; /** for the song on the player: it is already playing, and has its own heart */ nowPlaying?: boolean; onRemove?: () => void }) {
   const { enqueue, playNext, toggleFav, isFav, notify } = useStore();
   const inList = React.useContext(PlaylistCtx);
   const lists = usePlaylists();
@@ -292,10 +292,10 @@ export function MoreButton({ t, size = 20, color, onRemove }: { t: Track; size?:
             </View>
             {view === 'main' ? (
               <View style={{ paddingVertical: 6 }}>
-                <MenuItem icon="list" label="Add to queue" onPress={() => { enqueue(t); close(); }} />
-                <MenuItem icon="play-skip-forward" label="Play next" onPress={() => { playNext(t); close(); }} />
+                {!nowPlaying && <MenuItem icon="list" label="Add to queue" onPress={() => { enqueue(t); close(); }} />}
+                {!nowPlaying && <MenuItem icon="play-skip-forward" label="Play next" onPress={() => { playNext(t); close(); }} />}
                 <MenuItem icon="add-circle-outline" label="Add to playlist" onPress={() => setView('playlists')} />
-                <MenuItem icon={isFav(t) ? 'heart' : 'heart-outline'} label={isFav(t) ? 'Remove from Liked Songs' : 'Add to Liked Songs'} onPress={() => { toggleFav(t); close(); }} color={isFav(t) ? C.green : C.text} />
+                {!nowPlaying && <MenuItem icon={isFav(t) ? 'heart' : 'heart-outline'} label={isFav(t) ? 'Remove from Liked Songs' : 'Add to Liked Songs'} onPress={() => { toggleFav(t); close(); }} color={isFav(t) ? C.green : C.text} />}
                 <DownloadItem t={t} done={done} />
                 {!!onRemove && <MenuItem icon="close-circle-outline" label="Remove from queue" onPress={() => { onRemove(); close(); }} />}
                 {!!inList && <MenuItem icon="trash-outline" label="Remove from this playlist" onPress={() => { removeFromPlaylist(inList, t.id); close(); }} />}
@@ -786,13 +786,13 @@ export function Slider({ value, onChange, height = 4, knob = true, wave = false,
   );
 }
 
-export function Transport({ big, spread }: { big?: boolean; /** across the whole width */ spread?: boolean }) {
+export function Transport({ big, spread, basic }: { big?: boolean; /** across the whole width */ spread?: boolean; /** without shuffle and repeat, for pages opened from a player that has them */ basic?: boolean }) {
   const { playing, togglePlay, next, prev, shuffle, repeat, toggleShuffle, cycleRepeat, message } = useStore();
   const loading = message === LOADING;
   const sz = big ? 34 : 22;
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', ...(spread ? { justifyContent: 'space-between' as const, marginHorizontal: -8 } : { gap: big ? 24 : 16 }) }}>
-      <IconBtn name="shuffle" size={big ? 26 : 20} color={shuffle ? C.green : C.dim} onPress={toggleShuffle} />
+      {!basic && <IconBtn name="shuffle" size={big ? 26 : 20} color={shuffle ? C.green : C.dim} onPress={toggleShuffle} />}
       <IconBtn name="play-skip-back" size={sz} color={big ? C.text : C.dim} onPress={prev} />
       <Pressable onPress={togglePlay} style={({ hovered }: any) => [{
         width: big ? 68 : 36, height: big ? 68 : 36, borderRadius: big ? 28 : 18, backgroundColor: C.green, alignItems: 'center', justifyContent: 'center',
@@ -800,10 +800,10 @@ export function Transport({ big, spread }: { big?: boolean; /** across the whole
         {loading ? <Loader size={big ? 28 : 16} color="#1A0F14" /> : <Icon name={playing ? 'pause' : 'play'} size={big ? 34 : 20} color="#1A0F14" style={playing ? undefined : { marginLeft: big ? 4 : 2 }} />}
       </Pressable>
       <IconBtn name="play-skip-forward" size={sz} color={big ? C.text : C.dim} onPress={next} />
-      <View>
+      {!basic && <View>
         <IconBtn name="repeat" size={big ? 26 : 20} color={repeat === 'off' ? C.dim : C.green} onPress={cycleRepeat} />
         {repeat === 'one' && <Text style={{ position: 'absolute', right: -2, top: -2, color: C.green, fontSize: 10, fontWeight: '900' }}>1</Text>}
-      </View>
+      </View>}
     </View>
   );
 }
@@ -898,7 +898,7 @@ export function LyricsView({ onClose, withControls, fullscreen, onToggleFull }: 
       </View>
       {withControls && (
         <View style={{ margin: 12, paddingHorizontal: 18, paddingVertical: 12, alignItems: 'center', gap: 8, borderRadius: 32, backgroundColor: '#2B2142' }}>
-          <Transport />
+          <Transport basic />
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, width: '100%', maxWidth: 640 }}>
             <Text style={s.time}>{fmt(position)}</Text>
             <Slider value={duration > 0 ? position / duration : 0} onChange={(v) => duration > 0 && seek(v * duration)} />

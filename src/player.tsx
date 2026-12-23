@@ -39,14 +39,13 @@ function useSwipe(on: { left?: () => void; right?: () => void; down?: () => void
 export function MiniPlayer() {
   const { current, playing, togglePlay, position, duration, seek, toggleFav, isFav, message, next, prev } = useStore();
   const [open, setOpen] = useState(false);
-  const [queue, setQueue] = useState(false);
   const swipedAt = useRef(0); // on web the end of a swipe also counts as a click
   const swiped = (go: () => void) => () => { swipedAt.current = Date.now(); go(); };
   const swipe = useSwipe({ left: swiped(next), right: swiped(prev) });
   if (!current) return !!message ? <Text style={s.toast}>{message}</Text> : null;
   return (
     <>
-      {!!message && message !== LOADING && !open && !queue && <Text style={s.toast} numberOfLines={1}>{message}</Text>}
+      {!!message && message !== LOADING && !open && <Text style={s.toast} numberOfLines={1}>{message}</Text>}
       {/* around the button, not in it: a touch the button has taken is only ever offered to what surrounds it */}
       <View {...swipe.handlers} style={{ touchAction: 'pan-y' } as object}>
       <Pressable accessibilityLabel="Open player" onPress={() => { if (Date.now() - swipedAt.current > 300) setOpen(true); }} style={[s.mini, { backgroundColor: '#2B2142', overflow: 'hidden' }]}>
@@ -60,7 +59,6 @@ export function MiniPlayer() {
             </View>
           </Animated.View>
           <IconBtn name={isFav(current) ? 'heart' : 'heart-outline'} color={isFav(current) ? C.green : C.text} onPress={() => toggleFav(current)} />
-          <IconBtn name="list" color={C.text} onPress={() => setQueue(true)} />
           <IconBtn name={playing ? 'pause' : 'play'} size={28} color={C.text} onPress={togglePlay} />
         </View>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
@@ -71,7 +69,6 @@ export function MiniPlayer() {
       </Pressable>
       </View>
       <Sheet visible={open} onClose={() => setOpen(false)}><NowPlaying onClose={() => setOpen(false)} /></Sheet>
-      <Sheet visible={queue} onClose={() => setQueue(false)}><MobileQueue onClose={() => setQueue(false)} /></Sheet>
     </>
   );
 }
@@ -113,7 +110,7 @@ function NowPlaying({ onClose }: { onClose: () => void }) {
           <Text style={{ color: 'rgba(247,241,255,0.65)', fontWeight: '800', fontSize: 11, letterSpacing: 1.2 }}>NOW PLAYING</Text>
           {!!current.album && <Text numberOfLines={1} style={{ color: C.text, fontWeight: '700', fontSize: 13, marginTop: 2 }}>{current.album}</Text>}
         </View>
-        <MoreButton t={current} size={24} color={C.text} />
+        <MoreButton t={current} size={24} color={C.text} nowPlaying />
       </View>
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ alignItems: 'center', paddingBottom: insets.bottom + 24 }}>
         <View style={{ width: inner, minHeight: first, justifyContent: 'space-between' }}>
@@ -142,7 +139,6 @@ function NowPlaying({ onClose }: { onClose: () => void }) {
               <DevicesButton size={22} />
               <View style={{ flexDirection: 'row', gap: 12 }}>
                 <VideoButton size={22} onOpen={onClose} />
-                <IconBtn name="reader-outline" size={22} onPress={() => setLyrics(true)} />
                 <IconBtn name="list" size={22} onPress={() => setQueue(true)} />
               </View>
             </View>
@@ -150,7 +146,7 @@ function NowPlaying({ onClose }: { onClose: () => void }) {
         </View>
         <View style={{ width: Math.min(width, 520) - 32, gap: 16 }}>
           <LyricsCard key={current.id} onOpen={() => setLyrics(true)} />
-          <UpNextCard onOpen={() => setQueue(true)} />
+          <UpNextCard />
           <ArtistAbout key={current.artist} t={current} onOpen={openArtist} />
         </View>
       </ScrollView>
@@ -187,16 +183,13 @@ function LyricsCard({ onOpen }: { onOpen: () => void }) {
   );
 }
 
-/** The next few songs, with a way into the whole queue. */
-function UpNextCard({ onOpen }: { onOpen: () => void }) {
+/** The next few songs. */
+function UpNextCard() {
   const { queue, index, playList } = useStore();
   const coming = queue.slice(index + 1, index + 4);
   return (
     <View style={{ borderRadius: 24, paddingVertical: 16, backgroundColor: C.card }}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 20, marginBottom: 4 }}>
-        <CardTitle>Up next</CardTitle>
-        <Pressable accessibilityRole="button" hitSlop={12} onPress={onOpen}><Text style={{ color: C.amber, fontWeight: '700', fontSize: 13 }}>Open queue</Text></Pressable>
-      </View>
+      <View style={{ paddingHorizontal: 20, marginBottom: 4 }}><CardTitle>Up next</CardTitle></View>
       {coming.length === 0 && <Text style={[s.sub, { paddingHorizontal: 20, paddingVertical: 8 }]}>Finding songs you might like…</Text>}
       {coming.map((t, i) => <QueueRow key={t.id + i} t={t} active={false} playing={false} onPress={() => playList(queue, index + 1 + i)} right={<MoreButton t={t} />} />)}
     </View>
@@ -295,7 +288,7 @@ function MobileQueue({ onClose }: { onClose: () => void }) {
           {!current ? <EmptyState icon="list" title="Your queue is empty" text="Play a song to start a queue." /> : (
             <>
               {label('Now playing')}
-              <QueueRow t={current} active playing={playing} onPress={onClose} right={<MoreButton t={current} />} />
+              <QueueRow t={current} active playing={playing} onPress={onClose} right={<></>} />
               {picked.length > 0 && label('Next in queue')}
               {picked.map((x) => row(x.t, x.qi))}
               {auto.length > 0 && label('Suggested for you')}
@@ -305,7 +298,7 @@ function MobileQueue({ onClose }: { onClose: () => void }) {
           )}
         </ScrollView>
       )}
-      <View style={{ paddingHorizontal: 32, paddingTop: 12, paddingBottom: insets.bottom + 12, borderTopWidth: 1, borderTopColor: 'rgba(247,241,255,0.08)' }}><Transport big spread /></View>
+      <View style={{ paddingHorizontal: 72, paddingTop: 12, paddingBottom: insets.bottom + 12, borderTopWidth: 1, borderTopColor: 'rgba(247,241,255,0.08)' }}><Transport big spread basic /></View>
       <Toast bottom={insets.bottom + 100} />
     </View>
   );
