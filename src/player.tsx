@@ -156,8 +156,9 @@ function NowPlaying({ settled, onClose }: { /** it has finished sliding in */ se
             <View style={{ opacity: video && ready ? 0 : 1 }}><Art uri={current.art} seed={current.title} by={current.artist} size={art} radius={24} /></View>
             {video && !ready && playing && <View style={[StyleSheet.absoluteFill, { alignItems: 'center', justifyContent: 'center', borderRadius: 24, backgroundColor: 'rgba(21,16,30,0.45)' }]}><Loader size={40} /></View>}
           </Animated.View>
+          <LiveLines key={current.id} onOpen={() => setLyrics(true)} />
           <View>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 20 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
               <View style={{ flex: 1, minWidth: 0 }}>
                 <Text numberOfLines={1} style={{ color: C.text, fontSize: 26, fontFamily: F.display, letterSpacing: -0.6 }}>{current.title}</Text>
                 <View style={{ marginTop: 2 }}><ArtistLinks t={current} style={{ color: C.dim, fontSize: 16 }} onOpen={openArtist} /></View>
@@ -190,6 +191,30 @@ function NowPlaying({ settled, onClose }: { /** it has finished sliding in */ se
 
 function CardTitle({ children }: { children: string }) {
   return <Text style={{ color: C.text, fontSize: 17, fontFamily: F.displayB, letterSpacing: -0.2 }}>{children}</Text>;
+}
+
+/** The line being sung and the one after it, in the space between the cover and the title. Empty for a song without timed lyrics. */
+function LiveLines({ onOpen }: { onOpen: () => void }) {
+  const { lines, active } = useLyrics();
+  const [room, setRoom] = useState(0);
+  const [fade] = useState(() => new Animated.Value(1));
+  useEffect(() => {
+    fade.setValue(0);
+    Animated.timing(fade, { toValue: 1, duration: 260, useNativeDriver: Platform.OS !== 'web' }).start();
+  }, [active, fade]);
+  const now = lines[active]?.text || '♪', then = lines[active + 1]?.text;
+  return (
+    <View onLayout={(e) => setRoom(e.nativeEvent.layout.height)} style={{ flex: 1, minHeight: 20, justifyContent: 'center' }}>
+      {lines.length > 0 && room >= 40 && (
+        <Pressable accessibilityLabel="Show lyrics" onPress={onOpen}>
+          <Animated.View style={{ gap: 4, opacity: fade, transform: [{ translateY: fade.interpolate({ inputRange: [0, 1], outputRange: [8, 0] }) }] }}>
+            <Text numberOfLines={room >= 92 ? 2 : 1} style={{ color: C.text, fontSize: 19, lineHeight: 26, fontFamily: F.displayB, letterSpacing: -0.3 }}>{now}</Text>
+            {!!then && room >= 66 && <Text numberOfLines={1} style={{ color: 'rgba(247,241,255,0.5)', fontSize: 16, lineHeight: 23, fontFamily: F.displayB, letterSpacing: -0.2 }}>{then}</Text>}
+          </Animated.View>
+        </Pressable>
+      )}
+    </View>
+  );
 }
 
 /** The lines around the one being sung. Left out when the song has no lyrics. */

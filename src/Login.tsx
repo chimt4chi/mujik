@@ -2,9 +2,8 @@ import React, { useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Loader } from './loading';
-import { Icon } from './icon';
 import { signIn } from './auth';
-import { C, F, Field } from './ui';
+import { AppMark, C, F, Field, Signature } from './ui';
 
 /** Email or phone number + password. Nothing is verified, and an account is created the first time a number/address signs in. */
 export function Login() {
@@ -22,9 +21,7 @@ export function Login() {
       <LinearGradient pointerEvents="none" colors={['rgba(122,59,255,0.28)', 'rgba(21,16,30,0)', 'rgba(255,107,91,0.2)']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }} />
       <View style={{ width: '100%', maxWidth: 420, backgroundColor: C.panel, borderRadius: 32, padding: 32, gap: 8, borderWidth: 1, borderColor: 'rgba(247,241,255,0.08)' }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 14 }}>
-          <LinearGradient colors={[C.green, C.amber]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ width: 48, height: 48, borderRadius: 18, alignItems: 'center', justifyContent: 'center' }}>
-            <Icon name="musical-notes" size={24} color="#1A0F14" />
-          </LinearGradient>
+          <AppMark size={48} />
           <Text style={{ color: C.text, fontSize: 28, fontFamily: F.display, letterSpacing: -0.8 }}>Mujik</Text>
         </View>
         <Text style={{ color: C.text, fontSize: 30, fontFamily: F.display, letterSpacing: -0.8 }}>Sign in</Text>
@@ -42,6 +39,7 @@ export function Login() {
           {busy ? <Loader size={18} color="#1A0F14" /> : <Text style={{ color: '#1A0F14', fontWeight: '800', fontSize: 15 }}>Continue</Text>}
         </Pressable>
       </View>
+      <Signature style={{ marginTop: 22 }} />
     </View>
   );
 }

@@ -3,7 +3,7 @@ import React, { useEffect, useState } from 'react';
 import { Animated, Easing, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Icon } from './icon';
-import { C, F, IconName } from './ui';
+import { C, F, IconName, Signature } from './ui';
 
 export type MenuItem = { label: string; note?: string; icon: IconName; on?: boolean; /** keep the menu open, e.g. while checking for updates */ stay?: boolean; press: () => void };
 
@@ -51,6 +51,7 @@ export function SideMenu({ visible, onClose, name, version, items, foot }: { vis
         <View style={{ borderTopWidth: 1, borderTopColor: 'rgba(247,241,255,0.08)', paddingTop: 8, gap: 4 }}>
           {foot.map((it) => <Row key={it.icon} item={it} close={onClose} />)}
         </View>
+        <Signature style={{ paddingTop: 12, paddingBottom: 4 }} />
       </Animated.View>
     </Modal>
   );

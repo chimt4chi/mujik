@@ -3,7 +3,7 @@ import { setVideoOpen, setVideoReady, showVideoBadge, useVideoOpen } from './vid
 import { AppState, PermissionsAndroid, Platform } from 'react-native';
 import { API_BASE } from './config';
 import { createAudioPlayer, setAudioModeAsync, useAudioPlayerStatus } from 'expo-audio';
-import { Credit, Track, findAudio, findMusicVideo, suggestSongs, youtubeFind } from './api';
+import { Credit, Track, findAudio, findMusicVideos, suggestSongs, youtubeFind } from './api';
 import { yt, YTEvent } from './yt';
 import { runDue } from './timers';
 import { track as ping } from './analytics';
@@ -92,9 +92,13 @@ function loopSilence() {
 if (keepAlive) keepAlive.loop = true;
 /** Buttons on the lock screen besides play/pause and the seek bar (next and previous need an APK built with patches/expo-audio). */
 const LOCK_BUTTONS = { showNextTrack: true, showPreviousTrack: true, showSeekForward: false, showSeekBackward: false };
-type RemoteCommand = { action: 'next' | 'previous' | 'play' | 'pause' | 'seek'; position?: number | null };
+type RemoteCommand = { action: 'next' | 'previous' | 'play' | 'pause' | 'like' | 'seek'; position?: number | null };
 const onRemote = (p: typeof player, fn: (c: RemoteCommand) => void) => (p as any).addListener('remoteCommand', fn) as { remove: () => void };
-const lockMeta = (t?: Track) => ({ title: t?.title || 'Mujik', artist: t?.artist, albumTitle: t?.album, artworkUrl: t?.art || undefined });
+/** `liked` draws the heart button, filled or not (APKs built before it was added ignore it). */
+const lockMeta = (t: Track | undefined, favs: Track[]) => ({
+  title: t?.title || 'Mujik', artist: t?.artist, albumTitle: t?.album, artworkUrl: t?.art || undefined,
+  ...(t ? { liked: favs.some((f) => f.id === t.id) } : {}),
+});
 const SESSION = 'mujik.session';
 const MAX_FAILS = 3;
 const STOPPED = 'Several songs wouldn’t play, so playback stopped. Pick a song to try again.';
@@ -121,6 +125,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const onVideo = useRef(false); // the music video, not the audio upload, is loaded
   const videoWanted = useRef(false);
   const switching = useRef(0); // when the other cut of the song was asked for; until it starts, the player looks stopped but isn't
+  const videoAlts = useRef<string[]>([]); // other videos of the song, for when YouTube refuses to play one here
   const videoShown = useRef(false); // what is loaded is worth looking at: the music video, or a song that has only that
   const ytAltRef = useRef<string[]>([]); // fallback video ids for the current track
   const volRef = useRef(1);
@@ -221,7 +226,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       if (startAt > 1) void player.seekTo(startAt);
       setMessage(audio.warn || '');
       ping('play', { title: t.title, artist: t.artist, source: 'stream', full: audio.full });
-      try { player.setActiveForLockScreen(true, lockMeta(t), LOCK_BUTTONS); } catch {}
+      try { player.setActiveForLockScreen(true, lockMeta(t, favsRef.current), LOCK_BUTTONS); } catch {}
     } catch (e: any) {
       if (__DEV__) console.warn('playAt', e);
       setResolving(false);
@@ -231,6 +236,13 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
   const favsRef = useRef<Track[]>([]);
   useEffect(() => { favsRef.current = favs; }, [favs]);
+  const toggleFav = useCallback((t: Track) => {
+    const all = favsRef.current, liked = all.some((f) => f.id === t.id);
+    const nf = liked ? all.filter((f) => f.id !== t.id) : [...all, t];
+    favsRef.current = nf; // a second press may come before the next render
+    setFavs(nf); saveDoc('favs', nf);
+    ping(liked ? 'unlike' : 'like', { title: t.title, artist: t.artist });
+  }, []);
   const refilling = useRef<Promise<number> | null>(null);
   /** Append songs the listener is likely to want next (related to the current song + their most played artists). Returns how many were added. */
   const refill = useCallback((): Promise<number> => {
@@ -311,8 +323,13 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         return;
       }
       if (e.error !== undefined) {
+        if (onVideo.current) {
+          const other = videoAlts.current.shift();
+          if (other) { switching.current = Date.now(); yt.send({ t: 'load', id: other, ...(ytPos.current > 1 ? { start: ytPos.current } : {}) }); return; }
+          onVideo.current = videoShown.current = false; setVideoOpen(false); // back to the audio upload
+          setMessage('YouTube doesn’t allow this video to play here.'); setTimeout(() => setMessage(''), 4000);
+        }
         const alt = ytAltRef.current.shift();
-        if (onVideo.current) { onVideo.current = videoShown.current = false; setVideoOpen(false); } // back to the audio upload
         if (alt) { yt.send({ t: 'load', id: alt }); return; } // e.g. embedding disabled: try the next match
         const i = indexRef.current, t = queueRef.current[i];
         const giveUp = () => {
@@ -374,7 +391,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         swapping.current = true;
         silentFor.current = 0;
         loopSilence();
-        if (lockOn.current) keepAlive.updateLockScreenMetadata(lockMeta(queueRef.current[indexRef.current])); // show the next song at once
+        if (lockOn.current) keepAlive.updateLockScreenMetadata(lockMeta(queueRef.current[indexRef.current], favsRef.current)); // show the next song at once
       } catch {}
       return;
     }
@@ -385,7 +402,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       if (ytMode && ytS.playing) {
         wanted.current = true;
         keepAlive.play();
-        const meta = lockMeta(t);
+        const meta = lockMeta(t, favsRef.current);
         const show = () => {
           try {
             // Attach the controls once. Attaching again rebuilds Android's media session on every play and pause, and the
@@ -451,7 +468,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   // status listener above, which also covers headphones being unplugged.
   useEffect(() => {
     if (Platform.OS === 'web') return;
-    const skip = (c: RemoteCommand) => { if (c.action === 'next') next(); else if (c.action === 'previous') prev(); };
+    const skip = (c: RemoteCommand) => {
+      if (c.action === 'next') next(); else if (c.action === 'previous') prev();
+      else if (c.action === 'like') { const t = queueRef.current[indexRef.current]; if (t) toggleFav(t); }
+    };
     const subs = [onRemote(player, skip)];
     if (keepAlive) subs.push(onRemote(keepAlive, (c) => {
       skip(c);
@@ -471,12 +491,22 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       }
     }));
     return () => subs.forEach((s) => s.remove());
-  }, [next, prev]);
+  }, [next, prev, toggleFav]);
+  // Liked or unliked, here or on the lock screen: fill or empty the heart there.
+  const curLiked = favs.some((f) => f.id === curId);
+  useEffect(() => {
+    const t = queueRef.current[indexRef.current];
+    if (Platform.OS === 'web' || !t) return;
+    try {
+      if (!ytModeRef.current) player.updateLockScreenMetadata(lockMeta(t, favsRef.current));
+      else if (lockOn.current) keepAlive?.updateLockScreenMetadata(lockMeta(t, favsRef.current));
+    } catch {}
+  }, [curLiked]);
 
   // Look the music video up as soon as a song plays, so that pressing the video button switches to it without a search.
   useEffect(() => {
     const t = queueRef.current[indexRef.current];
-    if (ytMode && ytS.playing && t) void findMusicVideo(t).catch(() => {});
+    if (ytMode && ytS.playing && t) void findMusicVideos(t).catch(() => {});
   }, [ytMode, ytS.playing, curId]);
 
   // While the video is on screen, swap the audio upload (just the cover art) for the official music video.
@@ -499,9 +529,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     }
     if (videoFor.current === t.id) return;
     videoFor.current = t.id;
-    void findMusicVideo(t).catch(() => '').then((id) => {
+    void findMusicVideos(t).catch(() => [] as string[]).then(([id, ...others]) => {
       if (queueRef.current[indexRef.current] !== t || !ytModeRef.current || !videoWanted.current) return;
       if (!id) { setVideoOpen(false); setMessage('No music video found for this song.'); setTimeout(() => setMessage(''), 4000); return; }
+      videoAlts.current = others;
       videoShown.current = true;
       if (id === ytIdRef.current) { showVideoBadge(t.art); setVideoReady(true); return; }
       ytAltRef.current = [ytIdRef.current, ...ytAltRef.current]; // if the video refuses to embed, go back to the audio
@@ -596,12 +627,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     volume,
     setVolume: (v) => { const x = Math.max(0, Math.min(1, v)); player.volume = x; volRef.current = x; yt.send({ t: 'vol', v: x }); setVolumeState(x); },
     isFav: (t) => favs.some((f) => f.id === t.id),
-    toggleFav: (t) => {
-      const liked = favs.some((f) => f.id === t.id);
-      const nf = liked ? favs.filter((f) => f.id !== t.id) : [...favs, t];
-      setFavs(nf); saveDoc('favs', nf);
-      ping(liked ? 'unlike' : 'like', { title: t.title, artist: t.artist });
-    },
+    toggleFav,
     shuffle, repeat,
     toggleShuffle: () => setShuffle((v) => !v),
     cycleRepeat: () => setRepeat((r) => (r === 'off' ? 'all' : r === 'all' ? 'one' : 'off')),

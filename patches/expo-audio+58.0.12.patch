@@ -23,25 +23,48 @@ index fb2d0b5..1585a14 100644
    private var samplingEnabled = false
    private var visualizer: Visualizer? = null
    private val context by lazy {
+diff --git a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioRecords.kt b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioRecords.kt
+index b6b3b73..8717dda 100644
+--- a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioRecords.kt
++++ b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioRecords.kt
+@@ -57,7 +57,9 @@ class Metadata(
+   @Field val title: String?,
+   @Field val artist: String?,
+   @Field val albumTitle: String?,
+-  @Field val artworkUrl: URL?
++  @Field val artworkUrl: URL?,
++  // Mujik: whether the song is in the liked songs; null leaves the heart button out
++  @Field val liked: Boolean? = null
+ ) : Record
+ 
+ enum class AndroidOutputFormat(val value: String) : Enumerable {
 diff --git a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/LockScreenPlayable.kt b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/LockScreenPlayable.kt
-index 7ac4a57..58ce79d 100644
+index 7ac4a57..877cd09 100644
 --- a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/LockScreenPlayable.kt
 +++ b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/LockScreenPlayable.kt
 @@ -26,6 +26,9 @@ interface LockScreenPlayable : Playable {
  
    fun previousTrack() = Unit
  
-+  // Mujik: a control used on the lock screen, reported to JS ("next", "previous", "play", "pause", "seek" with seconds)
++  // Mujik: a control used on the lock screen, reported to JS ("next", "previous", "play", "pause", "like", "seek" with seconds)
 +  fun remoteCommand(action: String, position: Double? = null) = Unit
 +
    fun setActiveForLockScreen(
      active: Boolean,
      metadata: Metadata? = null,
 diff --git a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt
-index 53c36f7..b46e38e 100644
+index 53c36f7..61b2b24 100644
 --- a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt
 +++ b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt
-@@ -192,7 +192,8 @@ class AudioControlsService : MediaSessionService() {
+@@ -94,6 +94,7 @@ class AudioControlsService : MediaSessionService() {
+         ACTION_SEEK_BACKWARD -> seekBackward()
+         ACTION_NEXT_TRACK -> nextTrack()
+         ACTION_PREVIOUS_TRACK -> previousTrack()
++        ACTION_LIKE -> like() // Mujik
+       }
+     }
+ 
+@@ -192,7 +193,8 @@ class AudioControlsService : MediaSessionService() {
      val style = MediaStyleNotificationHelper.MediaStyle(session)
  
      // Older Android system UI expects explicit notification actions for transport controls.
@@ -51,7 +74,29 @@ index 53c36f7..b46e38e 100644
        val compactViewIndices = mutableListOf<Int>()
        var currentIndex = 0
  
-@@ -291,15 +292,10 @@ class AudioControlsService : MediaSessionService() {
+@@ -262,6 +264,21 @@ class AudioControlsService : MediaSessionService() {
+         compactViewIndices.add(currentIndex)
+       }
+ 
++      // Mujik: like, shown when the notification is expanded
++      currentMetadata?.liked?.let { liked ->
++        builder.addAction(
++          NotificationCompat.Action(
++            if (liked) {
++              androidx.media3.session.R.drawable.media3_icon_heart_filled
++            } else {
++              androidx.media3.session.R.drawable.media3_icon_heart_unfilled
++            },
++            if (liked) "Remove from liked songs" else "Add to liked songs",
++            buildActionPendingIntent(ACTION_LIKE)
++          )
++        )
++      }
++
+       style.setShowActionsInCompactView(*compactViewIndices.toIntArray())
+     }
+ 
+@@ -291,15 +308,10 @@ class AudioControlsService : MediaSessionService() {
  
      val playable = currentPlayable
  
@@ -70,7 +115,7 @@ index 53c36f7..b46e38e 100644
      } else if (currentOptions?.showSeekBackward == true) {
        val backwardSeconds = seekIntervalMs(currentOptions?.seekBackwardIntervalSeconds) / 1000.0
        mediaButtons.add(
-@@ -334,14 +330,7 @@ class AudioControlsService : MediaSessionService() {
+@@ -334,14 +346,7 @@ class AudioControlsService : MediaSessionService() {
      )
  
      if (currentOptions?.showNextTrack == true && playable?.supportsNextTrack == true) {
@@ -86,7 +131,26 @@ index 53c36f7..b46e38e 100644
      } else if (currentOptions?.showSeekForward == true) {
        val forwardSeconds = seekIntervalMs(currentOptions?.seekForwardIntervalSeconds) / 1000.0
        mediaButtons.add(
-@@ -419,13 +408,58 @@ class AudioControlsService : MediaSessionService() {
+@@ -354,6 +359,18 @@ class AudioControlsService : MediaSessionService() {
+       )
+     }
+ 
++    // Mujik: in the overflow slot, so it never takes the place of next or previous
++    currentMetadata?.liked?.let { liked ->
++      mediaButtons.add(
++        CommandButton.Builder(if (liked) CommandButton.ICON_HEART_FILLED else CommandButton.ICON_HEART_UNFILLED)
++          .setDisplayName(if (liked) "Remove from liked songs" else "Add to liked songs")
++          .setEnabled(true)
++          .setSessionCommand(SessionCommand(ACTION_LIKE, Bundle.EMPTY))
++          .setSlots(CommandButton.SLOT_OVERFLOW)
++          .build()
++      )
++    }
++
+     session.setCustomLayout(mediaButtons)
+     session.setMediaButtonPreferences(mediaButtons)
+   }
+@@ -419,13 +436,58 @@ class AudioControlsService : MediaSessionService() {
          seekTo((currentPosition - backwardMs).coerceAtLeast(0))
        }
  
@@ -145,6 +209,65 @@ index 53c36f7..b46e38e 100644
      }
    }
  
+@@ -488,9 +550,16 @@ class AudioControlsService : MediaSessionService() {
+     if (playable != currentPlayable || metadata == currentMetadata) {
+       return
+     }
++    val likedChanged = metadata?.liked != currentMetadata?.liked
+     currentMetadata = metadata
+     sessionMetadataPlayer?.updateMetadata(metadata)
+     updateArtwork(metadata)
++    if (likedChanged) { // Mujik: redraw the heart; the unchanged artwork above does not cause an update
++      appContext?.mainQueue?.launch {
++        updateSessionCustomLayout(playable.player.isPlaying)
++        postOrStartForegroundNotification(startInForeground = false)
++      }
++    }
+   }
+ 
+   private fun clearSessionInternal() {
+@@ -583,6 +652,11 @@ class AudioControlsService : MediaSessionService() {
+     currentPlayable?.takeIf { it.supportsPreviousTrack }?.previousTrack()
+   }
+ 
++  // Mujik
++  fun like() {
++    currentPlayable?.remoteCommand("like")
++  }
++
+   fun supportsNextTrack(): Boolean {
+     return currentPlayable?.supportsNextTrack == true
+   }
+@@ -693,5 +767,6 @@ class AudioControlsService : MediaSessionService() {
+     const val ACTION_SEEK_BACKWARD = "expo.modules.audio.action.SEEK_BACKWARD"
+     const val ACTION_NEXT_TRACK = "expo.modules.audio.action.NEXT_TRACK"
+     const val ACTION_PREVIOUS_TRACK = "expo.modules.audio.action.PREVIOUS_TRACK"
++    const val ACTION_LIKE = "expo.modules.audio.action.LIKE" // Mujik
+   }
+ }
+diff --git a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioMediaSessionCallback.kt b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioMediaSessionCallback.kt
+index ee83be1..6002d9e 100644
+--- a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioMediaSessionCallback.kt
++++ b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioMediaSessionCallback.kt
+@@ -38,6 +38,7 @@ class AudioMediaSessionCallback(
+       val availableSessionCommands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon()
+         .add(SessionCommand(AudioControlsService.ACTION_SEEK_BACKWARD, Bundle.EMPTY))
+         .add(SessionCommand(AudioControlsService.ACTION_SEEK_FORWARD, Bundle.EMPTY))
++        .add(SessionCommand(AudioControlsService.ACTION_LIKE, Bundle.EMPTY)) // Mujik
+         .apply {
+           if (service.supportsPreviousTrack()) {
+             add(SessionCommand(AudioControlsService.ACTION_PREVIOUS_TRACK, Bundle.EMPTY))
+@@ -80,6 +81,10 @@ class AudioMediaSessionCallback(
+         service.previousTrack()
+         Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+       }
++      AudioControlsService.ACTION_LIKE -> { // Mujik
++        service.like()
++        Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
++      }
+       else -> super.onCustomCommand(session, controller, command, args)
+     }
+   }
 diff --git a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/MetadataInjectingPlayer.kt b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/MetadataInjectingPlayer.kt
 index 18203a3..d94363e 100644
 --- a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/MetadataInjectingPlayer.kt

@@ -1,5 +1,6 @@
 import { after } from './timers';
 import { Platform } from 'react-native';
+import { Script, canConvert, convertLine, lettersOf } from './translit';
 export type YTVideo = { id: string; title: string; channel: string; secs: number };
 
 import { getPlaylist } from './playlists';
@@ -668,7 +669,19 @@ async function lb(path: string, opts: { token?: string; body?: unknown } = {}): 
 /* ---------- Lyrics (LRCLib) ---------- */
 export type LyricLine = { t: number; text: string };
 /** synced: time-stamped lines (empty when only plain text exists); seconds: length of the recording the lyrics were timed against */
-export type Lyrics = { synced: LyricLine[]; plain: string; seconds?: number };
+export type Lyrics = {
+  synced: LyricLine[]; plain: string; seconds?: number; script: Script;
+  /** The same song typed out in other letters by people, timed for the same recording. */
+  typed: Partial<Record<Script, LyricLine[]>>;
+};
+/** The letters these lyrics can be shown in, their own first. */
+export const lyricScripts = (l: Lyrics): Script[] =>
+  [l.script, ...(['latin', 'deva'] as Script[]).filter((x) => x !== l.script && (l.typed[x] || canConvert(l.script, x)))];
+export function lyricsIn(l: Lyrics, to: Script): Lyrics {
+  if (to === l.script || !lyricScripts(l).includes(to)) return l;
+  const change = (x: string) => convertLine(x, l.script, to);
+  return { ...l, synced: l.typed[to] ?? l.synced.map((x) => ({ t: x.t, text: change(x.text) })), plain: l.plain.split('\n').map(change).join('\n') };
+}
 type LrcCand = { duration?: number; syncedLyrics?: string; plainLyrics?: string };
 const lyricsCache = new Map<string, Promise<LrcCand[]>>();
 
@@ -726,10 +739,20 @@ export async function getLyrics(t: Track, playing = 0): Promise<Lyrics | null> {
   let timed = byGap.filter((c) => c.syncedLyrics && gap(c) <= 2);
   if (!timed.length) timed = byGap.filter((c) => c.syncedLyrics && gap(c) <= 6).slice(0, 1);
   const synced = typical(timed);
-  if (synced) return { synced: synced.lines, plain: (synced.c.plainLyrics || '').trim(), seconds: synced.c.duration };
+  if (synced) {
+    const textScript = (c: LrcCand) => lettersOf(c.plainLyrics || c.syncedLyrics!.replace(/\[.*?\]/g, ''));
+    const script = textScript(synced.c), typed: Lyrics['typed'] = {};
+    for (const x of ['latin', 'deva'] as Script[]) {
+      const same = x === script ? undefined : typical(timed.filter((c) => textScript(c) === x));
+      // about as many lines, or it is another edit of the song (or a few words of it)
+      if (same && Math.abs(same.lines.length - synced.lines.length) <= synced.lines.length * 0.25) typed[x] = same.lines;
+    }
+    return { synced: synced.lines, plain: (synced.c.plainLyrics || '').trim(), seconds: synced.c.duration, script, typed };
+  }
   const plain = byGap.find((c) => c.plainLyrics?.trim() || c.syncedLyrics);
   if (!plain) return null;
-  return { synced: [], plain: (plain.plainLyrics || parseLrc(plain.syncedLyrics || '').map((l) => l.text).join('\n')).trim(), seconds: plain.duration };
+  const text = (plain.plainLyrics || parseLrc(plain.syncedLyrics || '').map((l) => l.text).join('\n')).trim();
+  return { synced: [], plain: text, seconds: plain.duration, script: lettersOf(text), typed: {} };
 }
 /* ---------- Artist stats (subscribers + bio from Verome / YouTube Music) ---------- */
 export type ArtistInfo = { subscribers?: string; about?: string };
@@ -1102,34 +1125,45 @@ export async function youtubeFind(t: Track): Promise<string[]> {
   return pick.slice(0, 5).map((x) => x.v.id);
 }
 
-const musicVideos = new Map<string, Promise<string>>();
-/** The song's official music video ('' when none is found). Playback itself uses the audio upload, which only shows the cover. */
-export function findMusicVideo(t: Track): Promise<string> {
+const musicVideos = new Map<string, Promise<string[]>>();
+/** Music videos of the song, best first (none found: empty). Playback itself uses the audio upload, which only shows the cover. */
+export function findMusicVideos(t: Track): Promise<string[]> {
   let hit = musicVideos.get(t.id);
   if (!hit) {
-    hit = searchMusicVideo(t);
+    hit = searchMusicVideos(t);
     musicVideos.set(t.id, hit);
     hit.catch(() => musicVideos.delete(t.id));
   }
   return hit;
 }
-async function searchMusicVideo(t: Track): Promise<string> {
+async function searchMusicVideos(t: Track): Promise<string[]> {
   const name = t.title.replace(/\s*[([].*$/, ''); // drop "(feat. …)" / "(From …)"
   const vids = await veromeVideos(`${t.artist.split(',')[0]} ${name} official music video`);
-  const want = norm(name), by = norm(t.artist);
+  return rankMusicVideos(vids, name, t.artist, t.ms / 1000);
+}
+export function rankMusicVideos(vids: YTVideo[], name: string, artist: string, length: number): string[] {
+  const want = norm(name), by = norm(artist), first = norm(artist.split(',')[0]), tight = first.replace(/ /g, '');
   const score = (v: YTVideo) => {
     const title = norm(v.title), ch = norm(v.channel).replace(/ ?(vevo|official)$/, '');
-    if (!title.includes(want) || / - Topic$/.test(v.channel) || /\b(audio|lyrics?|lyrical|visuali[sz]er|jukebox|cover|karaoke|reaction|remix|slowed|reverb|8d|teaser|trailer|preview|behind|story|interview|shorts?)\b/i.test(v.title) || v.secs > 720) return 0;
+    if (!` ${title} `.includes(` ${want} `) || / - Topic$/.test(v.channel) || v.secs > 720
+      || /\b(audio|jukebox|cover|karaoke|instrumental|reaction|remix|mashup|slowed|reverb|8d|teaser|trailer|preview|promo|bts|behind|making|story|interview|shorts?|demo|live|concert|unplugged|sings|performs|reprise|dance|choreography|status|tutorial)\b/i.test(v.title)) return 0;
     // teasers and clips are far shorter than the song
-    if (v.secs && v.secs < (t.ms ? (t.ms / 1000) * 0.75 : 100)) return 0;
+    if (v.secs && v.secs < (length ? length * 0.6 : 100)) return 0;
+    const chTight = ch.replace(/ /g, '');
+    // fan channels put "VEVO" in their names too
+    const official = (/vevo/i.test(v.channel) && chTight === tight) || /t series|sony|zee music|yrf|saregama|tips|records/i.test(v.channel.replace(/-/g, ' '));
+    const own = !!ch && (chTight === tight || by.includes(ch));
     let n = 0;
-    if (/official (music )?video|full (video )?song|video song/i.test(v.title)) n += 3;
-    if (ch && (by.includes(ch) || ch.includes(by.split(' ')[0]))) n += 2;
-    if (/vevo|t series|sony|zee music|yrf|saregama|tips|records/i.test(v.channel.replace(/-/g, ' '))) n += 2;
+    if (/(music|official) video|full (video )?song|video song|full video/i.test(v.title)) n += 3;
+    if (own) n += chTight === tight ? 4 : 2;
+    if (official) n += 2;
+    if (title.includes(first)) n += 1;
+    if (v.secs && length && (v.secs < length * 0.75 || v.secs > length * 1.6)) n -= 1;
+    // a lyric video is better than none, from the artist or the label only
+    if (/\b(lyrics?|lyrical|visuali[sz]er)\b/i.test(v.title)) n = own || official ? 1.5 : 0;
     return n;
   };
-  const best = vids.map((v, i) => ({ v, n: score(v) - i * 0.1 })).sort((a, b) => b.n - a.n)[0];
-  return best && best.n > 1 ? best.v.id : '';
+  return vids.map((v, i) => ({ v, n: score(v) - i * 0.05 })).filter((x) => x.n > 1).sort((x, y) => y.n - x.n).slice(0, 4).map((x) => x.v.id);
 }
 
 export type SongStats = { /** YouTube views of the song's own upload, e.g. "729M" */ views: string; /** the same as a number, for sorting */ count: number; /** length in ms (0 when unknown) */ ms: number };

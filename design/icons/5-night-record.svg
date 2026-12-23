@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024"><defs>
+<linearGradient id="i5dusk" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#4A2B6B"/><stop offset=".55" stop-color="#2A1B45"/><stop offset="1" stop-color="#15101E"/></linearGradient>
+<linearGradient id="i5hot" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFB547"/><stop offset="1" stop-color="#FF6B5B"/></linearGradient>
+<linearGradient id="i5hotU" gradientUnits="userSpaceOnUse" x1="250" y1="220" x2="780" y2="820"><stop offset="0" stop-color="#FFB547"/><stop offset="1" stop-color="#FF6B5B"/></linearGradient>
+<linearGradient id="i5coral" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FFB547"/><stop offset=".5" stop-color="#FF6B5B"/><stop offset="1" stop-color="#C93F7A"/></linearGradient>
+<linearGradient id="i5sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1B1230"/><stop offset=".6" stop-color="#5A2A6E"/><stop offset="1" stop-color="#B0456F"/></linearGradient>
+</defs><rect width="1024" height="1024" fill="url(#i5dusk)"/><mask id="i5m"><rect width="1024" height="1024" fill="#000"/><circle cx="500" cy="524" r="320" fill="#fff"/><circle cx="628" cy="420" r="232" fill="#000"/></mask>
+<g mask="url(#i5m)"><circle cx="500" cy="524" r="320" fill="url(#i5hotU)"/><g fill="none" stroke="#2A1B45" stroke-opacity=".38" stroke-width="12"><circle cx="500" cy="524" r="276"/><circle cx="500" cy="524" r="236"/></g></g><circle cx="628" cy="420" r="62" fill="#F7F1FF"/><circle cx="628" cy="420" r="18" fill="#2A1B45"/></svg>

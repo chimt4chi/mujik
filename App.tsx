@@ -21,7 +21,7 @@ import { Track, UserError, albumTracks, artistCredits, resolveArtistId, artistPa
 import { StoreProvider, useStore } from './src/store';
 import { ConnectProvider, RemoteBar } from './src/connect';
 import { YouTubeHost } from './src/YouTubeHost';
-import { Art, Browser, IconBtn, LyricsView, NewPlaylistBox, QueuePanel, C, F, duskPair, softPair, Card, EmptyState, GreenPlay, IconName, Page, PlayBar, Pill, QuickPick, Shelf, tint, useWide } from './src/ui';
+import { Art, Browser, IconBtn, LyricsView, NewPlaylistBox, QueuePanel, C, F, duskPair, softPair, Card, EmptyState, GreenPlay, IconName, Page, PlayBar, Pill, QuickPick, Shelf, tint, useWide, AppMark, Signature } from './src/ui';
 import { MiniPlayer, PlayerSheet } from './src/player';
 import { StatsScreen } from './src/StatsScreen';
 import { Onboarding } from './src/Onboarding';
@@ -359,7 +359,7 @@ function LibraryTab({ lib, setLib }: { lib: Lib; setLib: (l: Lib) => void }) {
 function Logo({ compact }: { compact?: boolean }) {
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: compact ? 'center' : undefined, gap: 10 }}>
-      <View style={st.logo}><Icon name="musical-notes" size={20} color="#1A0F14" /></View>
+      <AppMark size={36} />
       {!compact && <Text style={{ color: C.text, fontSize: 22, fontWeight: '900', letterSpacing: -0.5 }}>Mujik</Text>}
     </View>
   );
@@ -388,9 +388,7 @@ function Sidebar({ nav, go }: { nav: Nav; go: (n: Partial<Nav>) => void; collaps
   ];
   return (
     <View style={{ width: 88, alignItems: 'center', paddingTop: 12, gap: 6 }}>
-      <LinearGradient colors={[C.green, C.amber]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ width: 48, height: 48, borderRadius: 18, alignItems: 'center', justifyContent: 'center', marginBottom: 20 }}>
-        <Text style={{ color: '#1A0F14', fontSize: 24, fontFamily: F.display }}>m</Text>
-      </LinearGradient>
+      <AppMark size={48} style={{ marginBottom: 20 }} />
       {items.map((it) => (
         <Pressable key={it.label} accessibilityLabel={it.label} onPress={it.press}
           style={({ hovered }: any) => ({ width: 66, paddingTop: 11, paddingBottom: 8, borderRadius: 22, alignItems: 'center', gap: 4, backgroundColor: it.on ? C.cardHover : hovered ? 'rgba(247,241,255,0.06)' : 'transparent' })}>
@@ -470,6 +468,7 @@ function AccountButton() {
               <Icon name="log-out-outline" size={20} color={C.dim} />
               <Text style={{ color: C.text, fontSize: 15, fontWeight: '600' }}>Sign out</Text>
             </Pressable>
+            <Signature style={{ paddingVertical: 12, borderTopWidth: 1, borderTopColor: 'rgba(255,255,255,0.1)' }} />
           </Pressable>
         </Pressable>
       </Modal>
@@ -669,7 +668,6 @@ const st = StyleSheet.create({
   hidden: { display: 'none' },
   topBar: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingLeft: 8, paddingRight: 16, paddingVertical: 10 },
   avatar: { width: 34, height: 34, borderRadius: 17, backgroundColor: C.green, alignItems: 'center', justifyContent: 'center', borderWidth: 2, borderColor: 'transparent' },
-  logo: { width: 34, height: 34, borderRadius: 17, backgroundColor: C.green, alignItems: 'center', justifyContent: 'center' },
   sidePanel: { backgroundColor: C.panel, borderRadius: 28, padding: 12 },
   navItem: { flexDirection: 'row', alignItems: 'center', gap: 16, paddingVertical: 10, paddingHorizontal: 8 },
   libItem: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 8, borderRadius: 6 },

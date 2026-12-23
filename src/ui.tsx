@@ -1,6 +1,7 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
   Animated, Easing, FlatList, Image, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions,
+  type ImageStyle, type StyleProp, type ViewStyle,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -9,7 +10,8 @@ import { Icon } from './icon';
 import { setVideoOpen, useVideoOpen } from './video';
 import { Ghost, LinesGhost, Loader } from './loading';
 import { pushBack } from './back';
-import { UserError, Credit, artistCredits, resolveArtistId, ArtistPage, Group, Playlist, SearchAll, Track, albumTracks, artistPage, artistPhoto, releaseTracks, findArtistId, playlistTracks, findCover, getLyrics, Lyrics, artistInfo, ArtistInfo, tasteSongs , SongStats, songStats, downloadLink } from './api';
+import { SCRIPT_NAMES, Script } from './translit';
+import { UserError, Credit, artistCredits, resolveArtistId, ArtistPage, Group, Playlist, SearchAll, Track, albumTracks, artistPage, artistPhoto, releaseTracks, findArtistId, playlistTracks, findCover, getLyrics, lyricScripts, lyricsIn, Lyrics, artistInfo, ArtistInfo, tasteSongs , SongStats, songStats, downloadLink } from './api';
 import { useStore } from './store';
 import { DevicesButton, deviceName, useConnect } from './connect';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -39,6 +41,20 @@ export const softPair = (seed: string, keep = 0.45): [string, string] => { const
 const NATIVE = Platform.OS !== 'web';
 export const useWide = () => useWindowDimensions().width >= 900;
 export type IconName = keyof typeof Ionicons.glyphMap;
+/** The app icon (drawn by scripts/make-icons.ps1). */
+export const AppMark = ({ size, style }: { size: number; style?: StyleProp<ImageStyle> }) =>
+  <Image accessibilityLabel="Mujik" source={require('../assets/logo.png')} style={[{ width: size, height: size }, style]} />;
+/** The maker's name, signed next to a few bars of sound. */
+export function Signature({ style }: { style?: StyleProp<ViewStyle> }) {
+  return (
+    <View accessible accessibilityLabel="Made by Rohit" style={[{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 }, style]}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2 }}>
+        {[6, 12, 8, 14].map((h, i) => <View key={i} style={{ width: 2.5, height: h, borderRadius: 2, backgroundColor: i < 2 ? C.amber : C.green }} />)}
+      </View>
+      <Text style={{ color: C.faint, fontSize: 12 }}>Made by <Text style={{ color: C.text, fontSize: 14, fontFamily: F.displayB, letterSpacing: -0.2 }}>Rohit</Text></Text>
+    </View>
+  );
+}
 
 const hash = (s: string) => [...s].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7);
 export const tint = (seed: string) => duskPair(seed)[0];
@@ -837,10 +853,24 @@ export function Transport({ big, spread }: { big?: boolean; /** across the whole
 const lyricOffsets = new Map<string, number>(); // manual sync nudge per song (seconds), remembered on this device
 const OFFSETS_KEY = 'mujik.lyricOffsets';
 const offsetsLoaded = AsyncStorage.getItem(OFFSETS_KEY).then((v) => { for (const [k, n] of Object.entries(JSON.parse(v || '{}'))) lyricOffsets.set(k, n as number); }).catch(() => {});
+/** The letters lyrics are shown in, for every song that has them; null = as written. Remembered on this device. */
+const LETTERS_KEY = 'mujik.lyricLetters';
+let letters: Script | null = null;
+const lettersSubs = new Set<() => void>();
+const setLetters = (x: Script | null, save = true) => {
+  letters = x;
+  if (save) (x ? AsyncStorage.setItem(LETTERS_KEY, x) : AsyncStorage.removeItem(LETTERS_KEY)).catch(() => {});
+  lettersSubs.forEach((f) => f());
+};
+AsyncStorage.getItem(LETTERS_KEY).then((v) => { if (v === 'latin' || v === 'deva') setLetters(v, false); }).catch(() => {});
 /** The current song's lyrics and which line is being sung. */
 export function useLyrics() {
   const { current, position, duration } = useStore();
-  const [data, setData] = useState<Lyrics | null | undefined>(undefined); // undefined = loading
+  const [own, setData] = useState<Lyrics | null | undefined>(undefined); // undefined = loading
+  const wanted = useSyncExternalStore((f) => { lettersSubs.add(f); return () => { lettersSubs.delete(f); }; }, () => letters, () => null);
+  const data = useMemo(() => (own && wanted ? lyricsIn(own, wanted) : own), [own, wanted]);
+  const scripts = useMemo(() => (own ? lyricScripts(own) : []), [own]);
+  const script = wanted && scripts.includes(wanted) ? wanted : scripts[0];
   const id = current?.id;
   // the video is another cut of the song, so a sync nudge made for one does not fit the other
   const video = useVideoOpen();
@@ -863,12 +893,12 @@ export function useLyrics() {
   const offset = lyricOffsets.get(nudgeKey) || 0;
   let active = -1;
   for (let i = 0; i < lines.length && lines[i].t <= position + offset + 0.2; i++) active = i;
-  return { data, lines, offset, nudgeKey, active, refresh };
+  return { data, lines, offset, nudgeKey, active, refresh, scripts, script };
 }
 /** The lyrics themselves. Desktop shows this in place of the page content (the real player bar stays below); mobile wraps it in a modal. */
 export function LyricsView({ onClose, withControls, fullscreen, onToggleFull }: { onClose: () => void; withControls?: boolean; fullscreen?: boolean; onToggleFull?: () => void }) {
   const { current, seek } = useStore();
-  const { data, lines, offset, nudgeKey, active, refresh } = useLyrics();
+  const { data, lines, offset, nudgeKey, active, refresh, scripts, script } = useLyrics();
   const scroll = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const ys = useRef<number[]>([]);
   // on desktop the lyrics take the place of the video; on the phone they open over it and it plays on
@@ -889,6 +919,14 @@ export function LyricsView({ onClose, withControls, fullscreen, onToggleFull }: 
       <LinearGradient pointerEvents="none" colors={[c1 + '33', c1 + '00']} start={{ x: 0, y: 0 }} end={{ x: 0.6, y: 0.8 }} style={StyleSheet.absoluteFill} />
       <LinearGradient pointerEvents="none" colors={[c2 + '26', c2 + '00']} start={{ x: 1, y: 0.2 }} end={{ x: 0.4, y: 0.9 }} style={StyleSheet.absoluteFill} />
       <View style={{ position: 'absolute', top: 12, right: 12, zIndex: 2, flexDirection: 'row', alignItems: 'center', gap: 4, padding: 4, borderRadius: 999, backgroundColor: 'rgba(31,24,48,0.85)' }}>
+        {scripts.length > 1 && (
+          <Pressable accessibilityRole="button" accessibilityLabel="Lyrics language" hitSlop={6}
+            onPress={() => { const next = scripts[(scripts.indexOf(script) + 1) % scripts.length]; setLetters(next === scripts[0] ? null : next); }}
+            style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 6, height: 40, paddingHorizontal: 12, borderRadius: 999, backgroundColor: 'rgba(247,241,255,0.08)', opacity: pressed ? 0.6 : 1 })}>
+            <Icon name="language-outline" size={16} color={C.text} />
+            <Text style={{ color: C.text, fontSize: 13, fontWeight: '700' }}>{SCRIPT_NAMES[script]}</Text>
+          </Pressable>
+        )}
         {lines.length > 0 && (
           <View style={{ flexDirection: 'row', alignItems: 'center', borderRadius: 999, backgroundColor: 'rgba(247,241,255,0.08)' }}>
             <IconBtn name="remove" size={18} color={C.text} onPress={() => nudge(-0.5)} />
