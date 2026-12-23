@@ -5,6 +5,7 @@ import { API_BASE } from './config';
 import { createAudioPlayer, setAudioModeAsync, useAudioPlayerStatus } from 'expo-audio';
 import { Credit, Track, findAudio, findMusicVideo, suggestSongs, youtubeFind } from './api';
 import { yt, YTEvent } from './yt';
+import { runDue } from './timers';
 import { track as ping } from './analytics';
 import { extendListen, getHistory, loadHistory, recordListen } from './stats';
 import { loadDoc, saveDoc, flushDocs } from './persist';
@@ -397,6 +398,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     if (!keepAlive) return;
     // Pause and play on the lock screen act on this silent player; pass them on to the song.
     const sub = keepAlive.addListener('playbackStatusUpdate', (st) => {
+      runDue(); // ordinary timers are frozen while the phone is locked
       // the end of the silent file is not a press on the lock screen: carry on until the song itself ends
       if (st.didJustFinish) { if (wanted.current) { swapping.current = true; silentFor.current = 0; loopSilence(); } return; }
       if (st.isBuffering || !st.isLoaded || (st.duration > 5 && st.currentTime >= st.duration - 0.5)) return;

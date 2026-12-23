@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from 'react';
-import { Image, View } from 'react-native';
+import { Image, TurboModuleRegistry, View } from 'react-native';
 import { useVideoOpen, useVideoRect, useVideoVeil } from './video';
 import { WebView as RNWebView } from 'react-native-webview';
 
@@ -37,10 +37,20 @@ function onYouTubeIframeAPIReady(){
 var s=document.createElement('script');s.src='https://www.youtube.com/iframe_api';document.head.appendChild(s);
 </script></body></html>`;
 
+/**
+ * React Native holds back everything sent to a view while the app is hidden, so with the phone locked "load the next song", play
+ * and pause only arrived once the app was opened again. The patched web view (patches/react-native-webview) takes scripts through
+ * its module instead, which always runs. APKs built before that lack it and keep the ordinary way.
+ */
+const direct = TurboModuleRegistry.get<any>('RNCWebViewModule');
+
 export function YouTubeHost() {
   const ref = useRef<any>(null);
   useEffect(() => {
-    yt.send = (c) => ref.current?.injectJavaScript(`run(${JSON.stringify(c)});true;`);
+    yt.send = (c) => {
+      const js = `run(${JSON.stringify(c)});true;`;
+      if (typeof direct?.runScript === 'function') direct.runScript(js); else ref.current?.injectJavaScript(js);
+    };
     return () => { yt.send = () => {}; };
   }, []);
   // shown above the mini player when the video is asked for; otherwise see-through. Only the style changes, so the song carries on.

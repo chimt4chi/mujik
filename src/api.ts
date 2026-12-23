@@ -1,3 +1,4 @@
+import { after } from './timers';
 import { Platform } from 'react-native';
 export type YTVideo = { id: string; title: string; channel: string; secs: number };
 
@@ -41,14 +42,14 @@ async function verome(path: string, params: Record<string, string | number> = {}
 }
 async function veromeOnce(path: string, params: Record<string, string | number>, timeoutMs: number): Promise<any> {
   const ctl = new AbortController();
-  const timer = setTimeout(() => ctl.abort(), timeoutMs);
+  const done = after(timeoutMs, () => ctl.abort());
   try {
     // always English: left alone the server picks the language of the listener's country, and names stop matching
     const qs = new URLSearchParams(Object.entries({ language: 'en', ...params }).map(([k, v]) => [k, String(v)]));
     const r = await fetch(`${VEROME}${path}?${qs}`, { signal: ctl.signal });
     if (!r.ok) throw new Error(`Verome API error ${r.status}`);
     return await r.json();
-  } finally { clearTimeout(timer); }
+  } finally { done(); }
 }
 
 /** YouTube Music returns 60px thumbnails (…=w60-h60-…); the same URL serves larger sizes when the size is rewritten. */
@@ -69,7 +70,7 @@ const MB = 'https://musicbrainz.org/ws/2';
 const LB = 'https://api.listenbrainz.org/1'; // only for artist popularity
 /** Your project URL or email, sent in the MusicBrainz User-Agent on native builds so they can contact you. */
 const CONTACT = 'https://example.com/mujik';
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const sleep = (ms: number) => new Promise<void>((r) => { after(ms, r); });
 
 const covers = new Map<string, Promise<string>>();
 /** A cover found by song name, for tracks whose own artwork is missing (the Cover Art Archive has many gaps). */
@@ -183,11 +184,11 @@ export function mb(path: string, params: Record<string, string | number> = {}, o
       await slot(job);
       // MusicBrainz sometimes stalls for several seconds; give up after 4s and retry in the next slot.
       const ctl = new AbortController();
-      const timer = setTimeout(() => ctl.abort(), 4000);
+      const done = after(4000, () => ctl.abort());
       let r: Response;
       try { r = await fetch(url, { headers, signal: ctl.signal }); }
       catch (e) { if (i === 2) throw e; continue; }
-      finally { clearTimeout(timer); }
+      finally { done(); }
       if (r.status === 503) continue;   // busy: the next slot is already ~1s away
       if (!r.ok) throw new Error(`MusicBrainz error ${r.status}`);
       return r.json();
@@ -320,11 +321,11 @@ async function labsSongs(q: string): Promise<Track[]> {
 /** Apple's catalogue ranks by popularity+relevance much like Spotify ("bang bang" -> Jessie J, K'naan, Nancy Sinatra...). Used as the main candidate source. */
 async function itunes(term: string, entity: string, limit: number): Promise<any[]> {
   const ctl = new AbortController();
-  const timer = setTimeout(() => ctl.abort(), 5000);
+  const done = after(5000, () => ctl.abort());
   try {
     const r = await fetch('https://itunes.apple.com/search?' + new URLSearchParams({ term, media: 'music', entity, limit: String(limit) }), { signal: ctl.signal });
     return (await r.json()).results || [];
-  } catch { return []; } finally { clearTimeout(timer); }
+  } catch { return []; } finally { done(); }
 }
 
 const itunesTrack = (x: any): Track => ({
@@ -334,7 +335,7 @@ const itunesTrack = (x: any): Track => ({
 
 async function itunesSongs(q: string): Promise<Track[]> {
   const ctl = new AbortController();
-  const timer = setTimeout(() => ctl.abort(), 5000);
+  const done = after(5000, () => ctl.abort());
   try {
     const r = await fetch('https://itunes.apple.com/search?' + new URLSearchParams({ term: q, media: 'music', entity: 'song', limit: '40' }), { signal: ctl.signal });
     const rows: any[] = (await r.json()).results || [];
@@ -347,7 +348,7 @@ async function itunesSongs(q: string): Promise<Track[]> {
         id: 'it:' + x.trackId, title: x.trackName, artist: x.artistName, album: x.collectionName || '',
         art: (x.artworkUrl100 || '').replace('100x100', '300x300'), ms: x.trackTimeMillis || 0,
       }));
-  } catch { return []; } finally { clearTimeout(timer); }
+  } catch { return []; } finally { done(); }
 }
 
 const ytRows = async (q: string, filter: string): Promise<any[]> => (await verome('/api/search', { q, filter, fallback: 0 })).results || [];
@@ -683,13 +684,13 @@ function parseLrc(lrc: string): LyricLine[] {
 
 async function lrclib(params: Record<string, string>): Promise<LrcCand[]> {
   const ctl = new AbortController();
-  const timer = setTimeout(() => ctl.abort(), 12000);
+  const done = after(12000, () => ctl.abort());
   try {
     const r = await fetch('https://lrclib.net/api/search?' + new URLSearchParams(params), { signal: ctl.signal });
     if (!r.ok) throw new Error(`LRCLib ${r.status}`);
     const d = await r.json();
     return Array.isArray(d) ? d : [];
-  } finally { clearTimeout(timer); }
+  } finally { done(); }
 }
 
 /** The version whose first and middle lines start closest to the median of all versions (ties: closest length). */

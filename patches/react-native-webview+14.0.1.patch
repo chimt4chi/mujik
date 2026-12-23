@@ -1,8 +1,29 @@
 diff --git a/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/RNCWebView.java b/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/RNCWebView.java
-index 80c6803..adc8f86 100644
+index 80c6803..2022eea 100644
 --- a/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/RNCWebView.java
 +++ b/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/RNCWebView.java
-@@ -112,6 +112,12 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
+@@ -89,6 +89,20 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
+         super(reactContext);
+         mMessagingJSModule = ((ThemedReactContext) this.getContext()).getReactApplicationContext().getJSModule(RNCWebViewMessagingModule.class);
+         progressChangedFilter = new ProgressChangedFilter();
++        sCurrent = new java.lang.ref.WeakReference<>(this);
++    }
++
++    // Mujik: the app has one web view (its YouTube player). View commands are held back by React Native while the app is in the
++    // background, so scripts reach it from the module, straight on the main thread.
++    private static java.lang.ref.WeakReference<RNCWebView> sCurrent = new java.lang.ref.WeakReference<>(null);
++
++    static void runScript(String script) {
++        new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
++            RNCWebView view = sCurrent.get();
++            if (view != null) {
++                view.evaluateJavascriptWithFallback(script);
++            }
++        });
+     }
+ 
+     public void setBasicAuthCredential(RNCBasicAuthCredential credential) {
+@@ -112,6 +126,12 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
          // do nothing
      }
  
@@ -15,3 +36,43 @@ index 80c6803..adc8f86 100644
      @Override
      public void onHostPause() {
          // do nothing
+@@ -416,6 +436,9 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
+ 
+     @Override
+     public void destroy() {
++        if (sCurrent.get() == this) {
++            sCurrent.clear();
++        }
+         if (mWebChromeClient != null) {
+             mWebChromeClient.onHideCustomView();
+         }
+diff --git a/node_modules/react-native-webview/android/src/newarch/com/reactnativecommunity/webview/RNCWebViewModule.java b/node_modules/react-native-webview/android/src/newarch/com/reactnativecommunity/webview/RNCWebViewModule.java
+index ca9ff96..100459a 100644
+--- a/node_modules/react-native-webview/android/src/newarch/com/reactnativecommunity/webview/RNCWebViewModule.java
++++ b/node_modules/react-native-webview/android/src/newarch/com/reactnativecommunity/webview/RNCWebViewModule.java
+@@ -23,6 +23,12 @@ public class RNCWebViewModule extends NativeRNCWebViewModuleSpec {
+         mRNCWebViewModuleImpl.shouldStartLoadWithLockIdentifier(shouldStart, lockIdentifier);
+     }
+ 
++    // Mujik
++    @Override
++    public void runScript(String script) {
++        RNCWebView.runScript(script);
++    }
++
+     public boolean startPhotoPickerIntent(final ValueCallback<Uri[]> callback, final String[] acceptTypes, final boolean allowMultiple, final boolean isCaptureEnabled) {
+         return mRNCWebViewModuleImpl.startPhotoPickerIntent(acceptTypes, allowMultiple, callback, isCaptureEnabled);
+     }
+diff --git a/node_modules/react-native-webview/src/NativeRNCWebViewModule.ts b/node_modules/react-native-webview/src/NativeRNCWebViewModule.ts
+index 146bdf3..6396299 100644
+--- a/node_modules/react-native-webview/src/NativeRNCWebViewModule.ts
++++ b/node_modules/react-native-webview/src/NativeRNCWebViewModule.ts
+@@ -4,6 +4,8 @@ import { Double } from 'react-native/Libraries/Types/CodegenTypes';
+ 
+ export interface Spec extends TurboModule {
+   shouldStartLoadWithLockIdentifier(shouldStart: boolean, lockIdentifier: Double): void;
++  // Mujik: runs a script in the page even while the app is in the background
++  runScript(script: string): void;
+ }
+ 
+ export default TurboModuleRegistry.getEnforcing<Spec>('RNCWebViewModule');
