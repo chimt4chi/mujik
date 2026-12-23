@@ -76,9 +76,9 @@ export function Art({ uri: own, size, seed = '', by, round, radius }: { uri?: st
 }
 
 /* ---------- Small pieces ---------- */
-export function IconBtn({ name, onPress, size = 22, color = C.dim, style }: { name: IconName; onPress: () => void; size?: number; color?: string; style?: object }) {
+export function IconBtn({ name, label, onPress, size = 22, color = C.dim, style }: { name: IconName; label?: string; onPress: () => void; size?: number; color?: string; style?: object }) {
   return (
-    <Pressable onPress={onPress} hitSlop={8} style={({ hovered, pressed }: any) => [s.iconBtn, { opacity: pressed ? 0.6 : 1 }, style]}>
+    <Pressable accessibilityLabel={label} onPress={onPress} hitSlop={8} style={({ hovered, pressed }: any) => [s.iconBtn, { opacity: pressed ? 0.6 : 1 }, style]}>
       {({ hovered }: any) => <Icon name={name} size={size} color={hovered ? C.text : color} />}
     </Pressable>
   );
@@ -842,10 +842,16 @@ export function useLyrics() {
   const { current, position, duration } = useStore();
   const [data, setData] = useState<Lyrics | null | undefined>(undefined); // undefined = loading
   const id = current?.id;
+  // the video is another cut of the song, so a sync nudge made for one does not fit the other
+  const video = useVideoOpen();
+  const nudgeKey = (id || '') + (video ? '|video' : '');
+  const loadedFor = useRef<string | undefined>(undefined);
   useEffect(() => {
     if (!current) return;
     let live = true;
-    setData(undefined);
+    // switching between audio and video keeps the lyrics up while the version for the new length is picked
+    if (loadedFor.current !== id) setData(undefined);
+    loadedFor.current = id;
     getLyrics(current, duration).then((l) => live && setData(l)).catch(() => live && setData(null));
     return () => { live = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -854,22 +860,22 @@ export function useLyrics() {
   const refresh = () => bump((n) => n + 1);
   useEffect(() => { void offsetsLoaded.then(refresh); }, []);
   const lines = data?.synced || [];
-  const offset = lyricOffsets.get(id || '') || 0;
+  const offset = lyricOffsets.get(nudgeKey) || 0;
   let active = -1;
   for (let i = 0; i < lines.length && lines[i].t <= position + offset + 0.2; i++) active = i;
-  return { data, lines, offset, active, refresh };
+  return { data, lines, offset, nudgeKey, active, refresh };
 }
 /** The lyrics themselves. Desktop shows this in place of the page content (the real player bar stays below); mobile wraps it in a modal. */
 export function LyricsView({ onClose, withControls, fullscreen, onToggleFull }: { onClose: () => void; withControls?: boolean; fullscreen?: boolean; onToggleFull?: () => void }) {
   const { current, seek } = useStore();
-  const { data, lines, offset, active, refresh } = useLyrics();
+  const { data, lines, offset, nudgeKey, active, refresh } = useLyrics();
   const scroll = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const ys = useRef<number[]>([]);
-  const id = current?.id;
-  useEffect(() => { setVideoOpen(false); }, []); // lyrics are timed to the audio version
+  // on desktop the lyrics take the place of the video; on the phone they open over it and it plays on
+  useEffect(() => { if (!withControls) setVideoOpen(false); }, [withControls]);
   useEffect(() => { ys.current = []; }, [data]);
   const nudge = (d: number) => {
-    lyricOffsets.set(id || '', Math.round(((lyricOffsets.get(id || '') || 0) + d) * 10) / 10);
+    lyricOffsets.set(nudgeKey, Math.round(((lyricOffsets.get(nudgeKey) || 0) + d) * 10) / 10);
     AsyncStorage.setItem(OFFSETS_KEY, JSON.stringify(Object.fromEntries(lyricOffsets))).catch(() => {});
     refresh();
   };
@@ -903,7 +909,10 @@ export function LyricsView({ onClose, withControls, fullscreen, onToggleFull }: 
                 // the further a line is from the one being sung, the fainter it gets
                 const fade = Math.max(0.2, 0.62 - Math.abs(i - Math.max(active, 0)) * 0.08) * (i < active ? 0.75 : 1);
                 return (
-                  <Pressable key={i} onPress={() => seek(Math.max(0, l.t - offset))} onLayout={(e) => { ys.current[i] = e.nativeEvent.layout.y; }}
+                  <Pressable key={i} onPress={() => seek(Math.max(0, l.t - offset))} onLayout={(e) => {
+                    const y = ys.current[i] = e.nativeEvent.layout.y;
+                    if (on) scroll.current?.scrollTo({ y: Math.max(0, y - 140), animated: false }); // open at the line being sung
+                  }}
                     style={({ hovered }: any) => [{ flexDirection: 'row', gap: 14, paddingVertical: 10, paddingHorizontal: 14, borderRadius: 22 }, on ? { backgroundColor: 'rgba(247,241,255,0.07)' } : hovered && { backgroundColor: 'rgba(247,241,255,0.04)' }]}>
                     <View style={{ width: 4, borderRadius: 2, backgroundColor: on ? C.amber : 'transparent' }} />
                     <Text style={{ flex: 1, fontSize: on ? 30 : 24, lineHeight: on ? 40 : 34, fontFamily: on ? F.display : F.displayB, letterSpacing: -0.5, color: on ? C.text : `rgba(247,241,255,${fade.toFixed(2)})` }}>

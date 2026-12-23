@@ -13,6 +13,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { Icon } from './src/icon';
 import { HomeGhost, Loader } from './src/loading';
 import { pushBack } from './src/back';
+import { MenuItem, SideMenu } from './src/SideMenu';
 import { VideoScreen } from './src/VideoScreen';
 import { setVideoOpen, useVideoOpen } from './src/video';
 import { useHistory } from './src/stats';
@@ -36,6 +37,8 @@ type Kind = 'all' | 'audius' | 'recording' | 'artist' | 'release-group';
 const appVersion = require('./version.json').version as string;
 const KINDS: readonly (readonly [Kind, string])[] = [['all', 'All'], ['recording', 'Songs'], ['artist', 'Artists'], ['release-group', 'Albums'], ['audius', 'Free downloads']];
 const LIBS: readonly (readonly [Lib, string])[] = [['stats', 'Your stats'], ['favorites', 'Liked Songs'], ['playlists', 'Playlists']];
+/** What the phone's Library tab holds; the other pages are opened from the side menu. */
+const inLibrary = (l: Lib) => l === 'favorites' || l === 'playlists';
 const GENRES: [string, string][] = [
   ['Pop', '#8d67ab'], ['Hip-Hop', '#ba5d07'], ['Electronic', '#0d73ec'], ['Lo-fi', '#477d95'], ['Rock', '#e61e32'], ['Chill', '#1e3264'],
   ['Jazz', '#503750'], ['Classical', '#7d4b32'], ['Workout', '#af2896'], ['Focus', '#006450'], ['R&B', '#dc148c'], ['Indie', '#8c1932'],
@@ -343,8 +346,8 @@ function LibraryTab({ lib, setLib }: { lib: Lib; setLib: (l: Lib) => void }) {
   }, [lib, favs, queue]);
   return (
     <View style={{ flex: 1 }}>
-      <Text style={st.pageTitle}>{wide ? LIBS.find(([k]) => k === lib)?.[1] ?? 'Your Library' : 'Your Library'}</Text>
-      {!wide && <Pills items={[...LIBS, ['queue', 'Queue'] as const]} value={lib} onChange={setLib} />}
+      <Text style={st.pageTitle}>{!wide && inLibrary(lib) ? 'Your Library' : lib === 'queue' ? 'Queue' : LIBS.find(([k]) => k === lib)?.[1]}</Text>
+      {!wide && inLibrary(lib) && <Pills items={LIBS.filter(([k]) => inLibrary(k))} value={lib} onChange={setLib} />}
       {lib === 'stats' ? <StatsScreen /> : (
         <Browser root={root} empty={<EmptyState icon="library-outline" title="Nothing here yet" text="Songs you like or queue will show up here." />} />
       )}
@@ -396,7 +399,7 @@ function Sidebar({ nav, go }: { nav: Nav; go: (n: Partial<Nav>) => void; collaps
         </Pressable>
       ))}
       <View style={{ flex: 1 }} />
-      <TopBar rail />
+      <AccountButton />
     </View>
   );
 }
@@ -407,8 +410,36 @@ function Screen({ children, style }: { children: React.ReactNode; style?: object
   return <View style={[{ flex: 1, backgroundColor: C.bg, paddingTop: i.top, paddingBottom: i.bottom, paddingLeft: i.left, paddingRight: i.right }, style]}>{children}</View>;
 }
 
-/** Phone: logo and account button on top. Desktop (`rail`): the account sits at the foot of the left rail. */
-function TopBar({ rail }: { rail?: boolean }) {
+/** Phone: the menu button and the logo. */
+function TopBar({ nav, go, onEditTastes }: { nav: Nav; go: (n: Partial<Nav>) => void; onEditTastes: () => void }) {
+  const { auth } = useAuth();
+  const { notify, favs } = useStore();
+  const [open, setOpen] = useState(false);
+  const [checking, setChecking] = useState(false);
+  const page = (label: string, icon: IconName, lib: Lib, note?: string): MenuItem => ({ label, icon, note, on: nav.tab === 'library' && nav.lib === lib, press: () => go({ tab: 'library', lib }) });
+  const check = async () => { setChecking(true); const m = await checkNow(notify); setChecking(false); setOpen(false); notify(m); };
+  return (
+    <View style={st.topBar}>
+      <IconBtn name="menu-outline" label="Menu" size={26} color={C.text} onPress={() => setOpen(true)} />
+      <Logo />
+      <SideMenu visible={open} onClose={() => setOpen(false)} name={userLabel(auth?.user)} version={`${appVersion} · ${updateLabel()}`}
+        items={[
+          page('Liked songs', 'heart-outline', 'favorites', favs.length ? String(favs.length) : undefined),
+          page('Playlists', 'albums-outline', 'playlists'),
+          page('Queue', 'list', 'queue'),
+          page('Your stats', 'stats-chart-outline', 'stats'),
+          { label: 'Edit tastes', icon: 'options-outline', press: onEditTastes },
+        ]}
+        foot={[
+          ...(Platform.OS !== 'web' ? [{ label: checking ? 'Checking…' : 'Check for updates', icon: 'cloud-download-outline' as const, stay: true, press: () => { if (!checking) void check(); } }] : []),
+          { label: 'Sign out', icon: 'log-out-outline', press: () => { void signOut(); } },
+        ]} />
+    </View>
+  );
+}
+
+/** Desktop: the account, at the foot of the left rail. */
+function AccountButton() {
   const insets = useSafeAreaInsets();
   const { auth } = useAuth();
   const [open, setOpen] = useState(false);
@@ -416,14 +447,13 @@ function TopBar({ rail }: { rail?: boolean }) {
   const { notify } = useStore();
   const [checking, setChecking] = useState(false);
   return (
-    <View style={rail ? { alignItems: 'center', paddingBottom: 12 } : st.topBar}>
-      {!rail && <Logo />}
+    <View style={{ alignItems: 'center', paddingBottom: 12 }}>
       <Pressable onPress={() => setOpen(true)} accessibilityLabel="Account" style={{ alignItems: 'center', gap: 6 }}>
         <View style={st.avatar}><Text style={{ color: '#1A0F14', fontWeight: '800' }}>{(who[0] || 'M').toUpperCase()}</Text></View>
-        {rail && <Text numberOfLines={1} style={{ color: C.dim, fontSize: 11, fontWeight: '700', maxWidth: 80 }}>{who}</Text>}
+        <Text numberOfLines={1} style={{ color: C.dim, fontSize: 11, fontWeight: '700', maxWidth: 80 }}>{who}</Text>
       </Pressable>
       <Modal visible={open} transparent animationType="fade" onRequestClose={() => setOpen(false)}>
-        <Pressable onPress={() => setOpen(false)} style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.4)', alignItems: rail ? 'flex-start' : 'flex-end', justifyContent: rail ? 'flex-end' : 'flex-start', padding: 12, paddingTop: insets.top + 12 }}>
+        <Pressable onPress={() => setOpen(false)} style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.4)', alignItems: 'flex-start', justifyContent: 'flex-end', padding: 12, paddingTop: insets.top + 12 }}>
           <Pressable onPress={() => {}} style={{ width: 280, backgroundColor: '#2B2142', borderRadius: 8, overflow: 'hidden' }}>
             <View style={{ padding: 16, borderBottomWidth: 1, borderBottomColor: 'rgba(255,255,255,0.1)' }}>
               <Text style={{ color: C.dim, fontSize: 12 }}>Signed in as</Text>
@@ -448,16 +478,16 @@ function TopBar({ rail }: { rail?: boolean }) {
 }
 function BottomTabs({ nav, go }: { nav: Nav; go: (n: Partial<Nav>) => void }) {
   const tabs: [Tab, string, IconName, IconName][] = [
-    ['home', 'Home', 'home-outline', 'home'], ['search', 'Search', 'search-outline', 'search'], ['library', 'Your Library', 'library-outline', 'library'],
+    ['home', 'Home', 'home-outline', 'home'], ['search', 'Search', 'search-outline', 'search'], ['library', 'Library', 'library-outline', 'library'],
   ];
   return (
     <View style={st.tabs}>
       {tabs.map(([k, label, off, on]) => {
-        const active = nav.tab === k;
+        const active = nav.tab === k && (k !== 'library' || inLibrary(nav.lib));
         return (
-          <Pressable key={k} onPress={() => go({ tab: k })} style={[st.tab, active && { backgroundColor: 'rgba(255,181,71,0.14)' }]}>
+          <Pressable key={k} onPress={() => go(k === 'library' && !inLibrary(nav.lib) ? { tab: k, lib: 'favorites' } : { tab: k })} style={[st.tab, active && { backgroundColor: 'rgba(255,181,71,0.14)' }]}>
             <Icon name={active ? on : off} size={23} color={active ? C.amber : C.dim} />
-            <Text style={{ color: active ? C.amber : C.dim, fontSize: 11, marginTop: 2, fontWeight: '700' }}>{label === 'Your Library' ? 'Shelf' : label}</Text>
+            <Text style={{ color: active ? C.amber : C.dim, fontSize: 11, marginTop: 2, fontWeight: '700' }}>{label}</Text>
           </Pressable>
         );
       })}
@@ -565,7 +595,7 @@ function Shell() {
   const main = (
     <View style={[st.main, !wide && { borderRadius: 0 }]}>
       <LinearGradient colors={[glow + '40', 'rgba(21,16,30,0)']} style={st.mainGlow} pointerEvents="none" />
-      {!wide && <TopBar />}
+      {!wide && <TopBar nav={nav} go={go} onEditTastes={onEditTastes} />}
       <View style={{ flex: 1 }}>
         {/* keep tabs mounted so results survive tab switches */}
         <View style={[st.pane, nav.tab !== 'home' && st.hidden]}><HomeTab go={go} prefs={prefs ?? { languages: [], genres: [], artists: [] }} onEdit={onEditTastes} /></View>
@@ -637,7 +667,7 @@ const st = StyleSheet.create({
   mainGlow: { position: 'absolute', top: 0, left: 0, right: 0, height: 300 },
   pane: { flex: 1 },
   hidden: { display: 'none' },
-  topBar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingVertical: 12 },
+  topBar: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingLeft: 8, paddingRight: 16, paddingVertical: 10 },
   avatar: { width: 34, height: 34, borderRadius: 17, backgroundColor: C.green, alignItems: 'center', justifyContent: 'center', borderWidth: 2, borderColor: 'transparent' },
   logo: { width: 34, height: 34, borderRadius: 17, backgroundColor: C.green, alignItems: 'center', justifyContent: 'center' },
   sidePanel: { backgroundColor: C.panel, borderRadius: 28, padding: 12 },

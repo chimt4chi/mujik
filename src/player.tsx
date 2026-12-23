@@ -176,8 +176,7 @@ function NowPlaying({ settled, onClose }: { /** it has finished sliding in */ se
           </View>
         </View>
         <View style={{ width: Math.min(width, 520) - 32, gap: 16 }}>
-          {/* lyrics are timed to the audio version */}
-          {!video && <LyricsCard key={current.id} onOpen={() => setLyrics(true)} />}
+          <LyricsCard key={current.id} onOpen={() => setLyrics(true)} />
           <UpNextCard />
           <ArtistAbout key={current.artist} t={current} onOpen={openArtist} />
         </View>

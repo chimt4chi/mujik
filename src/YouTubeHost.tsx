@@ -44,6 +44,8 @@ var s=document.createElement('script');s.src='https://www.youtube.com/iframe_api
  */
 const direct = TurboModuleRegistry.get<any>('RNCWebViewModule');
 
+const scrolled = Animated.multiply(videoScroll, -1);
+
 export function YouTubeHost() {
   const ref = useRef<any>(null);
   useEffect(() => {
@@ -62,10 +64,12 @@ export function YouTubeHost() {
   // the outer box cuts off what scrolls under the header, the middle one is the picture's place, the inner one holds YouTube's page
   return (
     <View pointerEvents="none" style={placed
-      ? { position: 'absolute', left: 0, right: 0, top, bottom: 0, overflow: 'hidden', zIndex: ready ? 1 : -1, opacity: ready ? 1 : 0.01 }
+      ? { position: 'absolute', left: 0, right: 0, top, bottom: 0, overflow: 'hidden', opacity: ready ? 1 : 0.01,
+          // Android compares these with the player page's own (20 in src/player.tsx), although that sits deeper in the tree: lower, and the page covers the video
+          zIndex: ready ? 30 : -1, elevation: ready ? 30 : 0 }
       : { position: 'absolute', width: 200, height: 200, bottom: 0, right: 0, opacity: 0.01, zIndex: -1 }}>
       <Animated.View style={placed
-        ? { position: 'absolute', left: at.x, top: at.y - top, width: at.w, height: at.h, borderRadius: 24, overflow: 'hidden', backgroundColor: '#000', transform: [{ translateY: Animated.multiply(videoScroll, -1) }] }
+        ? { position: 'absolute', left: at.x, top: at.y - top, width: at.w, height: at.h, borderRadius: 24, overflow: 'hidden', backgroundColor: '#000', transform: [{ translateY: scrolled }] }
         : { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, transform: [{ translateY: 0 }] }}>
       <View style={{ position: 'absolute', left: 0, right: 0, top: placed ? -VIDEO_CROP : 0, bottom: placed ? -VIDEO_CROP : 0 }}>
       <WebView
