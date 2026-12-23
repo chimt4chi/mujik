@@ -446,7 +446,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       if (!ytModeRef.current || resumeRef.current) return;
       if (c.action === 'seek' && typeof c.position === 'number' && silentFor.current) {
         const pos = Math.max(0, c.position);
-        syncedAt.current = Date.now();
+        syncedAt.current = Date.now() + 3000; // time for the song to get there; until then its old position must not pull the bar back
         seen.current = { pos, at: Date.now() };
         ytPos.current = pos;
         yt.send({ t: 'seek', s: pos });

@@ -38,28 +38,55 @@ index 7ac4a57..58ce79d 100644
      active: Boolean,
      metadata: Metadata? = null,
 diff --git a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt
-index 53c36f7..d4c1bf7 100644
+index 53c36f7..b46e38e 100644
 --- a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt
 +++ b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt
-@@ -296,7 +296,7 @@ class AudioControlsService : MediaSessionService() {
-         CommandButton.Builder(CommandButton.ICON_PREVIOUS)
-           .setDisplayName("Previous Track")
-           .setEnabled(true)
+@@ -192,7 +192,8 @@ class AudioControlsService : MediaSessionService() {
+     val style = MediaStyleNotificationHelper.MediaStyle(session)
+ 
+     // Older Android system UI expects explicit notification actions for transport controls.
+-    if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.S_V2) {
++    // Mujik: so do some phone makers' lock screens on newer versions; Android's own ignores them there.
++    run {
+       val compactViewIndices = mutableListOf<Int>()
+       var currentIndex = 0
+ 
+@@ -291,15 +292,10 @@ class AudioControlsService : MediaSessionService() {
+ 
+     val playable = currentPlayable
+ 
++    // Mujik: next and previous are left out. As buttons here Media3 publishes them as custom actions and withdraws the standard
++    // ones, and many phones' lock screens only show the standard ones.
+     if (currentOptions?.showPreviousTrack == true && playable?.supportsPreviousTrack == true) {
+-      mediaButtons.add(
+-        CommandButton.Builder(CommandButton.ICON_PREVIOUS)
+-          .setDisplayName("Previous Track")
+-          .setEnabled(true)
 -          .setSessionCommand(SessionCommand(ACTION_PREVIOUS_TRACK, Bundle.EMPTY))
-+          .setPlayerCommand(Player.COMMAND_SEEK_TO_PREVIOUS)
-           .setSlots(CommandButton.SLOT_BACK)
-           .build()
-       )
-@@ -338,7 +338,7 @@ class AudioControlsService : MediaSessionService() {
-         CommandButton.Builder(CommandButton.ICON_NEXT)
-           .setDisplayName("Next Track")
-           .setEnabled(true)
+-          .setSlots(CommandButton.SLOT_BACK)
+-          .build()
+-      )
++      // the player's own previous command
+     } else if (currentOptions?.showSeekBackward == true) {
+       val backwardSeconds = seekIntervalMs(currentOptions?.seekBackwardIntervalSeconds) / 1000.0
+       mediaButtons.add(
+@@ -334,14 +330,7 @@ class AudioControlsService : MediaSessionService() {
+     )
+ 
+     if (currentOptions?.showNextTrack == true && playable?.supportsNextTrack == true) {
+-      mediaButtons.add(
+-        CommandButton.Builder(CommandButton.ICON_NEXT)
+-          .setDisplayName("Next Track")
+-          .setEnabled(true)
 -          .setSessionCommand(SessionCommand(ACTION_NEXT_TRACK, Bundle.EMPTY))
-+          .setPlayerCommand(Player.COMMAND_SEEK_TO_NEXT)
-           .setSlots(CommandButton.SLOT_FORWARD)
-           .build()
-       )
-@@ -419,13 +419,58 @@ class AudioControlsService : MediaSessionService() {
+-          .setSlots(CommandButton.SLOT_FORWARD)
+-          .build()
+-      )
++      // the player's own next command
+     } else if (currentOptions?.showSeekForward == true) {
+       val forwardSeconds = seekIntervalMs(currentOptions?.seekForwardIntervalSeconds) / 1000.0
+       mediaButtons.add(
+@@ -419,13 +408,58 @@ class AudioControlsService : MediaSessionService() {
          seekTo((currentPosition - backwardMs).coerceAtLeast(0))
        }
  
@@ -119,10 +146,28 @@ index 53c36f7..d4c1bf7 100644
    }
  
 diff --git a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/MetadataInjectingPlayer.kt b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/MetadataInjectingPlayer.kt
-index 18203a3..c9f014b 100644
+index 18203a3..d94363e 100644
 --- a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/MetadataInjectingPlayer.kt
 +++ b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/MetadataInjectingPlayer.kt
-@@ -86,6 +86,11 @@ internal class MetadataInjectingPlayer(
+@@ -3,10 +3,17 @@ package expo.modules.audio.service
+ import android.os.Handler
+ import android.os.Looper
+ import androidx.core.net.toUri
++import androidx.media3.common.AudioAttributes
++import androidx.media3.common.DeviceInfo
+ import androidx.media3.common.FlagSet
+ import androidx.media3.common.ForwardingPlayer
++import androidx.media3.common.MediaItem
+ import androidx.media3.common.MediaMetadata
++import androidx.media3.common.PlaybackException
++import androidx.media3.common.PlaybackParameters
+ import androidx.media3.common.Player
++import androidx.media3.common.Timeline
++import androidx.media3.common.Tracks
+ import androidx.media3.common.util.UnstableApi
+ import expo.modules.audio.Metadata
+ import java.util.IdentityHashMap
+@@ -86,6 +93,61 @@ internal class MetadataInjectingPlayer(
        listener.onMediaMetadataChanged(this@MetadataInjectingPlayer.mediaMetadata)
      }
  
@@ -130,6 +175,56 @@ index 18203a3..c9f014b 100644
 +    override fun onAvailableCommandsChanged(availableCommands: Player.Commands) {
 +      listener.onAvailableCommandsChanged(this@MetadataInjectingPlayer.availableCommands)
 +    }
++
++    // Mujik: "by listener" does not pass on Java default methods, which is every method of Player.Listener. Without these the
++    // media session never learns that the length, position or state changed, and the lock screen's seek bar keeps the old ones.
++    override fun onTimelineChanged(timeline: Timeline, reason: Int) = listener.onTimelineChanged(timeline, reason)
++
++    override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) = listener.onMediaItemTransition(mediaItem, reason)
++
++    override fun onTracksChanged(tracks: Tracks) = listener.onTracksChanged(tracks)
++
++    override fun onPlaylistMetadataChanged(mediaMetadata: MediaMetadata) = listener.onPlaylistMetadataChanged(mediaMetadata)
++
++    override fun onIsLoadingChanged(isLoading: Boolean) = listener.onIsLoadingChanged(isLoading)
++
++    override fun onPlaybackStateChanged(playbackState: Int) = listener.onPlaybackStateChanged(playbackState)
++
++    override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) = listener.onPlayWhenReadyChanged(playWhenReady, reason)
++
++    override fun onPlaybackSuppressionReasonChanged(playbackSuppressionReason: Int) =
++      listener.onPlaybackSuppressionReasonChanged(playbackSuppressionReason)
++
++    override fun onIsPlayingChanged(isPlaying: Boolean) = listener.onIsPlayingChanged(isPlaying)
++
++    override fun onRepeatModeChanged(repeatMode: Int) = listener.onRepeatModeChanged(repeatMode)
++
++    override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) = listener.onShuffleModeEnabledChanged(shuffleModeEnabled)
++
++    override fun onPlayerError(error: PlaybackException) = listener.onPlayerError(error)
++
++    override fun onPlayerErrorChanged(error: PlaybackException?) = listener.onPlayerErrorChanged(error)
++
++    override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) =
++      listener.onPositionDiscontinuity(oldPosition, newPosition, reason)
++
++    override fun onPlaybackParametersChanged(playbackParameters: PlaybackParameters) =
++      listener.onPlaybackParametersChanged(playbackParameters)
++
++    override fun onSeekBackIncrementChanged(seekBackIncrementMs: Long) = listener.onSeekBackIncrementChanged(seekBackIncrementMs)
++
++    override fun onSeekForwardIncrementChanged(seekForwardIncrementMs: Long) =
++      listener.onSeekForwardIncrementChanged(seekForwardIncrementMs)
++
++    override fun onAudioSessionIdChanged(audioSessionId: Int) = listener.onAudioSessionIdChanged(audioSessionId)
++
++    override fun onAudioAttributesChanged(audioAttributes: AudioAttributes) = listener.onAudioAttributesChanged(audioAttributes)
++
++    override fun onVolumeChanged(volume: Float) = listener.onVolumeChanged(volume)
++
++    override fun onDeviceInfoChanged(deviceInfo: DeviceInfo) = listener.onDeviceInfoChanged(deviceInfo)
++
++    override fun onDeviceVolumeChanged(volume: Int, muted: Boolean) = listener.onDeviceVolumeChanged(volume, muted)
 +
      override fun onEvents(player: Player, events: Player.Events) {
        listener.onEvents(this@MetadataInjectingPlayer, events)
