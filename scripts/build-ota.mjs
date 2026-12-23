@@ -12,7 +12,7 @@ const base = (process.env.OTA_RAW_BASE || '').replace(/\/+$/, '');
 if (!/^https?:\/\//.test(base)) throw new Error('OTA_RAW_BASE must be set, e.g. https://raw.githubusercontent.com/<owner>/<repo>/ota');
 if (!process.env.EXPO_PUBLIC_VEROME_API_URL) throw new Error('EXPO_PUBLIC_VEROME_API_URL must be set (the deployed site address)');
 
-const runtimeVersion = JSON.parse(readFileSync('app.json', 'utf8')).expo.version; // runtimeVersion policy "appVersion"
+const runtimeVersion = JSON.parse(readFileSync('app.json', 'utf8')).expo.runtimeVersion;
 const ROOT = 'ota-out';
 const out = join(ROOT, runtimeVersion);
 const tmp = join(ROOT, '.export');

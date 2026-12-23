@@ -21,7 +21,7 @@ import { StoreProvider, useStore } from './src/store';
 import { ConnectProvider, RemoteBar } from './src/connect';
 import { YouTubeHost } from './src/YouTubeHost';
 import { Art, Browser, IconBtn, LyricsView, NewPlaylistBox, QueuePanel, C, F, duskPair, softPair, Card, EmptyState, GreenPlay, IconName, Page, PlayBar, Pill, QuickPick, Shelf, tint, useWide } from './src/ui';
-import { MiniPlayer } from './src/player';
+import { MiniPlayer, PlayerSheet } from './src/player';
 import { StatsScreen } from './src/StatsScreen';
 import { Onboarding } from './src/Onboarding';
 import { getPlaylists, usePlaylists } from './src/playlists';
@@ -33,7 +33,7 @@ type Lib = 'stats' | 'favorites' | 'queue' | 'playlists';
 type Nav = { tab: Tab; lib: Lib };
 type Kind = 'all' | 'audius' | 'recording' | 'artist' | 'release-group';
 
-const appVersion = require('./app.json').expo.version as string;
+const appVersion = require('./version.json').version as string;
 const KINDS: readonly (readonly [Kind, string])[] = [['all', 'All'], ['recording', 'Songs'], ['artist', 'Artists'], ['release-group', 'Albums'], ['audius', 'Free downloads']];
 const LIBS: readonly (readonly [Lib, string])[] = [['stats', 'Your stats'], ['favorites', 'Liked Songs'], ['playlists', 'Playlists']];
 const GENRES: [string, string][] = [
@@ -573,7 +573,7 @@ function Shell() {
         <View style={[st.pane, nav.tab !== 'library' && st.hidden]}><LibraryTab lib={nav.lib} setLib={(lib) => go({ lib })} /></View>
       </View>
       {store.lyricsOpen && wide && !lyricsFull && <View style={[StyleSheet.absoluteFill, { zIndex: 5 }]}><LyricsView onClose={() => store.setLyricsOpen(false)} fullscreen={false} onToggleFull={toggleFull} /></View>}
-      {videoOpen && <VideoScreen />}
+      {videoOpen && wide && <VideoScreen />}
     </View>
   );
 
@@ -612,6 +612,7 @@ function Shell() {
           <BottomTabs nav={nav} go={go} />
         </View>
       )}
+      {!wide && <PlayerSheet />}
     </Screen>
   );
 }

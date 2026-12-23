@@ -722,7 +722,7 @@ function AllResults({ r, open }: { r: SearchAll; open: (g: Group) => void }) {
 export const LOADING = 'Loading…';
 
 /* ---------- Sliders ---------- */
-export function Slider({ value, onChange, height = 4, knob = true, wave = false, label }: { value: number; onChange: (v: number) => void; height?: number; knob?: boolean; wave?: boolean;
+export function Slider({ value, onChange, height = 4, knob = true, wave = false, small = false, label }: { /** a lower wave, for the mini player */ small?: boolean; value: number; onChange: (v: number) => void; height?: number; knob?: boolean; wave?: boolean;
   /** Seek bar: text for a position, shown above the pointer. When set, the value is applied on release, not on every move. */
   label?: (v: number) => string }) {
   const [w, setW] = useState(1);
@@ -748,9 +748,10 @@ export function Slider({ value, onChange, height = 4, knob = true, wave = false,
       if (held.current.down) move(v); else onChange(v); // a quick click is already over
     });
   };
+  const tall = small ? 24 : 44, k = tall / 44; // of the wave
   const under = (e: any) => { const r = e.currentTarget.getBoundingClientRect(); return Math.max(0, Math.min(1, (e.nativeEvent.clientX - r.left) / r.width)); };
   return (
-    <View ref={box} onLayout={(e) => setW(e.nativeEvent.layout.width || 1)} style={[{ height: wave ? 44 : 20, justifyContent: 'center', flex: 1 }, { cursor: 'pointer' } as object]}
+    <View ref={box} onLayout={(e) => setW(e.nativeEvent.layout.width || 1)} style={[{ height: wave ? tall : 20, justifyContent: 'center', flex: 1 }, { cursor: 'pointer' } as object]}
       // the browser has real pointer events; the touch responder is only for phones
       {...(Platform.OS === 'web' ? ({
         onPointerDown: (e: any) => { e.currentTarget.setPointerCapture?.(e.pointerId); held.current = { down: true, v: null }; move(under(e)); },
@@ -768,11 +769,11 @@ export function Slider({ value, onChange, height = 4, knob = true, wave = false,
         </View>
       )}
       {wave ? (
-        <View style={{ height: 44, flexDirection: 'row', alignItems: 'center', gap: 3 }}>
+        <View style={{ height: tall, flexDirection: 'row', alignItems: 'center', gap: small ? 2 : 3 }}>
           {Array.from({ length: 44 }, (_, i) => (
-            <View key={i} style={{ flex: 1, height: 8 + Math.abs(Math.sin(i * 1.7) * 20 + Math.sin(i * 0.55) * 12), borderRadius: 3, backgroundColor: i / 44 < pct ? C.green : aim !== null && i / 44 < aim ? '#8A74B8' : '#4A3D6B' }} />
+            <View key={i} style={{ flex: 1, height: (8 + Math.abs(Math.sin(i * 1.7) * 20 + Math.sin(i * 0.55) * 12)) * k, borderRadius: 3, backgroundColor: i / 44 < pct ? C.green : aim !== null && i / 44 < aim ? '#8A74B8' : '#4A3D6B' }} />
           ))}
-          <View pointerEvents="none" style={{ position: 'absolute', left: `${pct * 100}%`, marginLeft: -2, top: 2, width: 4, height: 40, borderRadius: 2, backgroundColor: C.text }} />
+          <View pointerEvents="none" style={{ position: 'absolute', left: `${pct * 100}%`, marginLeft: small ? -1.5 : -2, top: 2 * k, width: small ? 3 : 4, height: 40 * k, borderRadius: 2, backgroundColor: C.text }} />
         </View>
       ) : (() => { const hovered = drag !== null; return (
         <View>
@@ -786,24 +787,48 @@ export function Slider({ value, onChange, height = 4, knob = true, wave = false,
   );
 }
 
-export function Transport({ big, spread, basic }: { big?: boolean; /** across the whole width */ spread?: boolean; /** without shuffle and repeat, for pages opened from a player that has them */ basic?: boolean }) {
-  const { playing, togglePlay, next, prev, shuffle, repeat, toggleShuffle, cycleRepeat, message } = useStore();
-  const loading = message === LOADING;
+/** The one play/pause button, in every player. */
+export function PlayButton({ size }: { size: number }) {
+  const { playing, togglePlay, message } = useStore();
+  const icon = Math.round(size * (size > 50 ? 0.5 : 0.55));
+  return (
+    <Pressable accessibilityLabel={playing ? 'Pause' : 'Play'} onPress={togglePlay} style={({ hovered }: any) => [{
+      width: size, height: size, borderRadius: size > 50 ? size * 0.41 : size / 2, backgroundColor: C.green, alignItems: 'center', justifyContent: 'center',
+    }, hovered && { transform: [{ scale: 1.06 }] }]}>
+      {message === LOADING ? <Loader size={Math.round(size * 0.42)} color="#1A0F14" /> : <Icon name={playing ? 'pause' : 'play'} size={icon} color="#1A0F14" style={playing ? undefined : { marginLeft: size > 50 ? 4 : 2 }} />}
+    </Pressable>
+  );
+}
+
+/** Seek bar, times and buttons: the same block at the foot of the full player, the queue and the lyrics. */
+export function PlayerControls() {
+  const { position, duration, seek } = useStore();
+  return (
+    <View style={{ width: '100%', maxWidth: 472, alignSelf: 'center' }}>
+      {/* a row, so the slider's flex: 1 is a width: in a column it would collapse its height */}
+      <View style={{ flexDirection: 'row' }}><Slider wave label={(v) => fmt(v * duration)} value={duration > 0 ? position / duration : 0} onChange={(v) => { if (duration > 0) seek(v * duration); }} /></View>
+      <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 2, marginBottom: 6 }}>
+        <Text style={[s.time, { textAlign: 'left' }]}>{fmt(position)}</Text>
+        <Text style={[s.time, { textAlign: 'right' }]}>{fmt(duration)}</Text>
+      </View>
+      <Transport big spread />
+    </View>
+  );
+}
+
+export function Transport({ big, spread }: { big?: boolean; /** across the whole width */ spread?: boolean }) {
+  const { next, prev, shuffle, repeat, toggleShuffle, cycleRepeat } = useStore();
   const sz = big ? 34 : 22;
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', ...(spread ? { justifyContent: 'space-between' as const, marginHorizontal: -8 } : { gap: big ? 24 : 16 }) }}>
-      {!basic && <IconBtn name="shuffle" size={big ? 26 : 20} color={shuffle ? C.green : C.dim} onPress={toggleShuffle} />}
+      <IconBtn name="shuffle" size={big ? 26 : 20} color={shuffle ? C.green : C.dim} onPress={toggleShuffle} />
       <IconBtn name="play-skip-back" size={sz} color={big ? C.text : C.dim} onPress={prev} />
-      <Pressable onPress={togglePlay} style={({ hovered }: any) => [{
-        width: big ? 68 : 36, height: big ? 68 : 36, borderRadius: big ? 28 : 18, backgroundColor: C.green, alignItems: 'center', justifyContent: 'center',
-      }, hovered && { transform: [{ scale: 1.06 }] }]}>
-        {loading ? <Loader size={big ? 28 : 16} color="#1A0F14" /> : <Icon name={playing ? 'pause' : 'play'} size={big ? 34 : 20} color="#1A0F14" style={playing ? undefined : { marginLeft: big ? 4 : 2 }} />}
-      </Pressable>
+      <PlayButton size={big ? 68 : 36} />
       <IconBtn name="play-skip-forward" size={sz} color={big ? C.text : C.dim} onPress={next} />
-      {!basic && <View>
+      <View>
         <IconBtn name="repeat" size={big ? 26 : 20} color={repeat === 'off' ? C.dim : C.green} onPress={cycleRepeat} />
         {repeat === 'one' && <Text style={{ position: 'absolute', right: -2, top: -2, color: C.green, fontSize: 10, fontWeight: '900' }}>1</Text>}
-      </View>}
+      </View>
     </View>
   );
 }
@@ -836,7 +861,7 @@ export function useLyrics() {
 }
 /** The lyrics themselves. Desktop shows this in place of the page content (the real player bar stays below); mobile wraps it in a modal. */
 export function LyricsView({ onClose, withControls, fullscreen, onToggleFull }: { onClose: () => void; withControls?: boolean; fullscreen?: boolean; onToggleFull?: () => void }) {
-  const { current, position, duration, seek } = useStore();
+  const { current, seek } = useStore();
   const { data, lines, offset, active, refresh } = useLyrics();
   const scroll = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const ys = useRef<number[]>([]);
@@ -897,14 +922,7 @@ export function LyricsView({ onClose, withControls, fullscreen, onToggleFull }: 
         <LinearGradient pointerEvents="none" colors={['rgba(21,16,30,0)', C.bg]} style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: 90 }} />
       </View>
       {withControls && (
-        <View style={{ margin: 12, paddingHorizontal: 18, paddingVertical: 12, alignItems: 'center', gap: 8, borderRadius: 32, backgroundColor: '#2B2142' }}>
-          <Transport basic />
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, width: '100%', maxWidth: 640 }}>
-            <Text style={s.time}>{fmt(position)}</Text>
-            <Slider value={duration > 0 ? position / duration : 0} onChange={(v) => duration > 0 && seek(v * duration)} />
-            <Text style={s.time}>{fmt(duration)}</Text>
-          </View>
-        </View>
+        <View style={{ paddingHorizontal: 24, paddingBottom: 16 }}><PlayerControls /></View>
       )}
     </View>
   );
@@ -1036,11 +1054,11 @@ export function QueuePanel() {
   );
 }
 /** Shows or hides the video of the song playing; absent when the song has none. */
-export function VideoButton({ size, onOpen }: { size?: number; /** e.g. to close the page covering the video */ onOpen?: () => void }) {
+export function VideoButton({ size }: { size?: number }) {
   const { hasVideo, setLyricsOpen } = useStore();
   const open = useVideoOpen();
   if (!hasVideo) return null;
-  return <IconBtn name="videocam-outline" size={size} color={open ? C.green : C.dim} onPress={() => { if (!open) { setLyricsOpen(false); onOpen?.(); } setVideoOpen(!open); }} />;
+  return <IconBtn name="videocam-outline" size={size} color={open ? C.green : C.dim} onPress={() => { if (!open) setLyricsOpen(false); setVideoOpen(!open); }} />;
 }
 
 /* ---------- Desktop: the player docked along the bottom ---------- */

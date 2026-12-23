@@ -94,7 +94,7 @@ jobs:
       - name: Name the APK
         id: apk
         run: |
-          VERSION=$(node -p "require('./app.json').expo.version")
+          VERSION=$(node -p "require('./version.json').version")
           NAME="mujik-${VERSION}-${GITHUB_SHA::7}.apk"
           cp android/app/build/outputs/apk/release/app-release.apk "$NAME"
           echo "name=$NAME" >> "$GITHUB_OUTPUT"

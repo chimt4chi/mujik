@@ -1,6 +1,6 @@
 import React, { useEffect, useRef } from 'react';
-import { Image, TurboModuleRegistry, View } from 'react-native';
-import { useVideoOpen, useVideoRect, useVideoVeil } from './video';
+import { Animated, Image, TurboModuleRegistry, View } from 'react-native';
+import { VIDEO_CROP, useVideoBadge, useVideoOpen, useVideoReady, useVideoRect, videoScroll } from './video';
 import { WebView as RNWebView } from 'react-native-webview';
 
 import { yt } from './yt';
@@ -30,7 +30,7 @@ function onYouTubeIframeAPIReady(){
     onReady:function(){ready=true;pending.splice(0).forEach(run);},
     onStateChange:function(e){var s=e.data;
       if(s===0)post({ended:true,playing:false});
-      if(s===1||s===2)post({playing:s===1,dur:player.getDuration(),pos:player.getCurrentTime()});},
+      if(s===1||s===2)post({playing:s===1,start:s===1,dur:player.getDuration(),pos:player.getCurrentTime()});},
     onError:function(e){post({error:e.data,playing:false});}}});
   setInterval(function(){if(ready&&player.getPlayerState()===1)post({pos:player.getCurrentTime(),dur:player.getDuration()});},500);
 }
@@ -53,14 +53,21 @@ export function YouTubeHost() {
     };
     return () => { yt.send = () => {}; };
   }, []);
-  // shown above the mini player when the video is asked for; otherwise see-through. Only the style changes, so the song carries on.
+  // Shown in the player when the video is asked for; otherwise see-through. Only styles change, so the song carries on.
   const open = useVideoOpen();
   const at = useVideoRect();
-  const veil = useVideoVeil();
+  const ready = useVideoReady();
+  const badge = useVideoBadge();
+  const placed = open && !!at, top = at?.clip ?? 0;
+  // the outer box cuts off what scrolls under the header, the middle one is the picture's place, the inner one holds YouTube's page
   return (
-    <View pointerEvents="none" style={open && at
-      ? { position: 'absolute', left: at.x, top: at.y, width: at.w, height: at.h, borderRadius: 24, overflow: 'hidden', backgroundColor: '#000', elevation: 24 }
+    <View pointerEvents="none" style={placed
+      ? { position: 'absolute', left: 0, right: 0, top, bottom: 0, overflow: 'hidden', zIndex: ready ? 1 : -1, opacity: ready ? 1 : 0.01 }
       : { position: 'absolute', width: 200, height: 200, bottom: 0, right: 0, opacity: 0.01, zIndex: -1 }}>
+      <Animated.View style={placed
+        ? { position: 'absolute', left: at.x, top: at.y - top, width: at.w, height: at.h, borderRadius: 24, overflow: 'hidden', backgroundColor: '#000', transform: [{ translateY: Animated.multiply(videoScroll, -1) }] }
+        : { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, transform: [{ translateY: 0 }] }}>
+      <View style={{ position: 'absolute', left: 0, right: 0, top: placed ? -VIDEO_CROP : 0, bottom: placed ? -VIDEO_CROP : 0 }}>
       <WebView
         ref={ref}
         source={{ html: HTML, baseUrl: ORIGIN }}
@@ -70,11 +77,9 @@ export function YouTubeHost() {
         javaScriptEnabled
         onMessage={(e: any) => { try { yt.onEvent(JSON.parse(e.nativeEvent.data)); } catch {} }}
       />
-      {open && at && veil !== null && (
-        <View style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, backgroundColor: '#000' }}>
-          {!!veil && <Image source={{ uri: veil }} resizeMode="contain" style={{ flex: 1 }} />}
-        </View>
-      )}
+      </View>
+      {placed && !!badge && <Image source={{ uri: badge }} style={{ position: 'absolute', left: at.w / 2 - 38, top: at.h / 2 - 38, width: 76, height: 76, borderRadius: 38 }} />}
+      </Animated.View>
     </View>
   );
 }

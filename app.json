@@ -2,7 +2,6 @@
   "expo": {
     "name": "Mujik",
     "slug": "mujik-app",
-    "version": "1.1.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
@@ -32,9 +31,7 @@
       "expo-asset",
       "./plugins/withReleaseSigning"
     ],
-    "runtimeVersion": {
-      "policy": "appVersion"
-    },
+    "runtimeVersion": "1.1.0",
     "updates": {
       "checkAutomatically": "ON_LOAD",
       "fallbackToCacheTimeout": 0

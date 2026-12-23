@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { setVideoOpen, useVideoOpen } from './video';
+import { setVideoOpen, setVideoReady, showVideoBadge, useVideoOpen } from './video';
 import { AppState, PermissionsAndroid, Platform } from 'react-native';
 import { API_BASE } from './config';
 import { createAudioPlayer, setAudioModeAsync, useAudioPlayerStatus } from 'expo-audio';
@@ -120,6 +120,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const videoFor = useRef(''); // song already switched to its music video
   const onVideo = useRef(false); // the music video, not the audio upload, is loaded
   const videoWanted = useRef(false);
+  const switching = useRef(0); // when the other cut of the song was asked for; until it starts, the player looks stopped but isn't
+  const videoShown = useRef(false); // what is loaded is worth looking at: the music video, or a song that has only that
   const ytAltRef = useRef<string[]>([]); // fallback video ids for the current track
   const volRef = useRef(1);
   const userPaused = useRef(false); // the listener (not the system) paused the song
@@ -186,7 +188,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     player.pause();
     yt.send({ t: 'stop' });
     ytModeRef.current = false; setYtMode(false); setYtS({ playing: false, pos: 0, dur: 0 });
-    videoFor.current = ''; onVideo.current = false;
+    switching.current = 0;
+    videoFor.current = ''; onVideo.current = videoShown.current = false; setVideoReady(false);
     setPreview(false);
     setMessage('Loading…');
     try {
@@ -292,8 +295,16 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     };
     yt.onEvent = (e: YTEvent) => {
       if (!ytModeRef.current) return;
+      if (switching.current) {
+        // show the song going on from where it was, not a pause at 0:00
+        if (!e.start && !e.ended && e.error === undefined && !userPaused.current && Date.now() - switching.current < 8000) return;
+        switching.current = 0;
+      }
       if (e.pos !== undefined) ytPos.current = e.pos;
       if (e.playing) failsRef.current = 0;
+      // paused, YouTube draws its own button over the picture: the cover takes its place until the song goes on
+      if (e.playing === false) setVideoReady(false);
+      else if (e.start && videoShown.current) { showVideoBadge(curRef.current?.art || ''); setVideoReady(true); }
       // The page can be paused by Android when the app goes to the background. If nobody asked for that, start it again.
       if (e.playing === false && !e.ended && e.error === undefined && !userPaused.current && AppState.currentState !== 'active' && allowResume()) {
         yt.send({ t: 'play' }); // straight away: Android holds back JS timers while the screen is locked
@@ -301,6 +312,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       }
       if (e.error !== undefined) {
         const alt = ytAltRef.current.shift();
+        if (onVideo.current) { onVideo.current = videoShown.current = false; setVideoOpen(false); } // back to the audio upload
         if (alt) { yt.send({ t: 'load', id: alt }); return; } // e.g. embedding disabled: try the next match
         const i = indexRef.current, t = queueRef.current[i];
         const giveUp = () => {
@@ -475,11 +487,13 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     const t = queueRef.current[indexRef.current];
     if (!ytMode || !ytS.playing || !t) return;
     const load = (id: string) => {
+      switching.current = Date.now();
       setYtS((p) => ({ ...p, dur: 0 })); // the other cut has its own length
       yt.send({ t: 'load', id, ...(ytPos.current > 1 ? { start: ytPos.current } : {}) });
     };
     if (!videoOpen) {
       videoFor.current = '';
+      videoShown.current = false; setVideoReady(false);
       if (onVideo.current) { onVideo.current = false; load(ytIdRef.current); }
       return;
     }
@@ -487,8 +501,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     videoFor.current = t.id;
     void findMusicVideo(t).catch(() => '').then((id) => {
       if (queueRef.current[indexRef.current] !== t || !ytModeRef.current || !videoWanted.current) return;
-      if (!id) { setMessage('No music video found for this song.'); setTimeout(() => setMessage(''), 4000); return; }
-      if (id === ytIdRef.current) return;
+      if (!id) { setVideoOpen(false); setMessage('No music video found for this song.'); setTimeout(() => setMessage(''), 4000); return; }
+      videoShown.current = true;
+      if (id === ytIdRef.current) { showVideoBadge(t.art); setVideoReady(true); return; }
       ytAltRef.current = [ytIdRef.current, ...ytAltRef.current]; // if the video refuses to embed, go back to the audio
       onVideo.current = true;
       load(id);

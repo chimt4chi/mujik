@@ -2,8 +2,8 @@
 # "ota" branch of this repository. Installed apps ask the site's /api/ota/manifest (see verome-api/src/routes/ota.ts) which reads
 # that branch, and download the update on their next launch. No store release and no Expo account involved.
 #
-# Only changes that don't touch native code can ship this way. After adding or upgrading a native package, bump "version" in
-# app.json and build a new app (Build Android app workflow): an update is only given to apps with the same version.
+# Only changes that don't touch native code can ship this way. After adding or upgrading a native package, bump "runtimeVersion" in
+# app.json and build a new app (Build Android app workflow): an update is only given to apps with the same runtime version.
 # Setup: docs/MOBILE.md
 name: OTA update
 
@@ -16,6 +16,7 @@ on:
       - 'verome-api/**'   # the API is deployed by Vercel, not shipped to the app
       - 'desktop/**'
       - 'api/**'
+      - 'version.json'     # changes with every commit
       - '.github/workflows/android-build.yml'
   workflow_dispatch:
 
@@ -61,7 +62,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          RUNTIME=$(node -p "require('./app.json').expo.version")
+          RUNTIME=$(node -p "require('./app.json').expo.runtimeVersion")
           REMOTE="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
           git config --global user.name "github-actions[bot]"
           git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"

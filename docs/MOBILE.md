@@ -55,11 +55,14 @@ separately in the database, with a copy kept on the device so the app opens offl
 - **Ship a change to phones:** merge to `main`. The **OTA update** workflow builds the JavaScript and assets, publishes them to the
   `ota` branch, and installed apps download the update the next time they start (it takes effect on the launch after that).
   The update endpoint reads the branch through GitHub's CDN, so it can take a few minutes to show up.
-- **New install, or after a native change** (a new native package, an Expo SDK upgrade): bump `version` in `app.json` and run
-  **Build Android app**. An update is only given to apps with the same `version`, so an older install is never sent code it can't run.
+- **New install, or after a native change** (a new native package, an Expo SDK upgrade): raise `runtimeVersion` in `app.json` and run
+  **Build Android app**. An update is only given to apps with the same `runtimeVersion`, so an older install is never sent code it can't run.
   Updates for older versions stay on the `ota` branch until you build and publish a new version.
-- **Check an update was published:** open `https://<your site>/api/ota/manifest?platform=android&runtime-version=1.0.0`
-  (use the current `version`). It answers with an update description, or "no update" if nothing is published.
+- **Check an update was published:** open `https://<your site>/api/ota/manifest?platform=android&runtime-version=1.1.0`
+  (use the current `runtimeVersion`). It answers with an update description, or "no update" if nothing is published.
+
+- **Version number:** `version.json`, raised by one with every commit by the hook in `.githooks` (`npm install` turns it on). The app,
+  the website, the APK and the Windows installer all show it. To start a new series, edit the file by hand, e.g. `1.2.0`.
 
 ## Things to know
 

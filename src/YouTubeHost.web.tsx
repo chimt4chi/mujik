@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from 'react';
-import { useVideoOpen, useVideoRect, useVideoVeil } from './video';
+import { VIDEO_CROP, useVideoBadge, useVideoOpen, useVideoReady, useVideoRect, videoScroll } from './video';
 import { yt } from './yt';
 
 export function YouTubeHost() {
@@ -28,7 +28,7 @@ export function YouTubeHost() {
           onStateChange: (e: any) => {
             const s = e.data; // 1 playing, 2 paused, 0 ended, 3 buffering
             if (s === 0) yt.onEvent({ ended: true, playing: false });
-            if (s === 1 || s === 2) yt.onEvent({ playing: s === 1, dur: player.getDuration(), pos: player.getCurrentTime() });
+            if (s === 1 || s === 2) yt.onEvent({ playing: s === 1, start: s === 1, dur: player.getDuration(), pos: player.getCurrentTime() });
           },
           onError: (e: any) => yt.onEvent({ error: e.data, playing: false }),
         },
@@ -55,15 +55,26 @@ export function YouTubeHost() {
   // Only its style changes, so showing and hiding never interrupts the song.
   const open = useVideoOpen();
   const at = useVideoRect();
-  const veil = useVideoVeil();
-  const art = useRef(''); // kept while fading out
-  if (veil !== null) art.current = veil;
+  const ready = useVideoReady();
+  const badge = useVideoBadge();
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const id = videoScroll.addListener(({ value }) => { if (box.current) box.current.style.transform = `translateY(${-value}px)`; });
+    return () => videoScroll.removeListener(id);
+  }, []);
+  const placed = open && !!at, top = at?.clip ?? 0;
+  const fill = { position: 'absolute', left: 0, right: 0 } as const;
+  // the outer box cuts off what scrolls under the header, the middle one is the picture's place, the inner one holds YouTube's page
   return React.createElement('div', {
-    style: open && at
-      ? { position: 'fixed', left: at.x, top: at.y, width: at.w, height: at.h, zIndex: 50, pointerEvents: 'none', borderRadius: 24, overflow: 'hidden', background: '#000' }
+    style: placed
+      ? { position: 'fixed', left: 0, right: 0, top, bottom: 0, zIndex: ready ? 50 : -1, opacity: ready ? 1 : 0.01, transition: ready ? 'opacity 0.3s' : 'none', pointerEvents: 'none', overflow: 'hidden' }
       : { position: 'fixed', right: 0, bottom: 0, width: 200, height: 200, opacity: 0.01, pointerEvents: 'none', zIndex: -1, overflow: 'hidden' },
-  }, React.createElement('div', { id: 'mujik-yt' }),
-  open && at ? React.createElement('div', {
-    style: { position: 'absolute', inset: 0, opacity: veil === null ? 0 : 1, transition: 'opacity 0.5s', background: art.current ? `#000 url("${art.current}") center / contain no-repeat` : '#000' },
-  }) : null);
+  }, React.createElement('div', {
+    ref: box,
+    style: placed ? { position: 'absolute', left: at.x, top: at.y - top, width: at.w, height: at.h, borderRadius: 24, overflow: 'hidden', background: '#000' } : { ...fill, top: 0, bottom: 0 },
+  }, React.createElement('div', { style: { ...fill, top: placed ? -VIDEO_CROP : 0, bottom: placed ? -VIDEO_CROP : 0 } }, React.createElement('div', { id: 'mujik-yt' })),
+  placed ? React.createElement('img', {
+    src: badge || undefined, alt: '',
+    style: { position: 'absolute', left: '50%', top: '50%', width: 76, height: 76, margin: '-38px 0 0 -38px', borderRadius: 38, objectFit: 'cover', visibility: badge ? 'visible' : 'hidden' },
+  }) : null));
 }

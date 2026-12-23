@@ -1,14 +1,17 @@
 /** The phone player: the mini player above the tabs, the full-screen player it opens into, and the queue. */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Animated, Modal, PanResponder, Platform, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { Animated, Easing, Modal, PanResponder, Platform, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ArtistInfo, Credit, Track, artistCredits, artistInfo } from './api';
+import { pushBack } from './back';
 import { DevicesButton } from './connect';
 import { Icon } from './icon';
+import { Loader } from './loading';
 import { useStore } from './store';
+import { setPlayerOpen, setVideoRect, usePlayerOpen, useVideoOpen, useVideoReady, videoScroll } from './video';
 import {
-  Art, ArtistLinks, C, EmptyState, F, IconBtn, LOADING, LyricsModal, MoreButton, QueueRow, QueueSearch, Slider, Transport, VideoButton,
+  Art, ArtistLinks, C, EmptyState, F, IconBtn, LOADING, LyricsModal, MoreButton, QueueRow, QueueSearch, PlayButton, PlayerControls, Slider, VideoButton,
   fmt, s, softPair, tint, useArtistPhoto, useLyrics,
 } from './ui';
 
@@ -37,8 +40,8 @@ function useSwipe(on: { left?: () => void; right?: () => void; down?: () => void
 }
 
 export function MiniPlayer() {
-  const { current, playing, togglePlay, position, duration, seek, toggleFav, isFav, message, next, prev } = useStore();
-  const [open, setOpen] = useState(false);
+  const { current, position, duration, seek, toggleFav, isFav, message, next, prev } = useStore();
+  const open = usePlayerOpen();
   const swipedAt = useRef(0); // on web the end of a swipe also counts as a click
   const swiped = (go: () => void) => () => { swipedAt.current = Date.now(); go(); };
   const swipe = useSwipe({ left: swiped(next), right: swiped(prev) });
@@ -48,7 +51,7 @@ export function MiniPlayer() {
       {!!message && message !== LOADING && !open && <Text style={s.toast} numberOfLines={1}>{message}</Text>}
       {/* around the button, not in it: a touch the button has taken is only ever offered to what surrounds it */}
       <View {...swipe.handlers} style={{ touchAction: 'pan-y' } as object}>
-      <Pressable accessibilityLabel="Open player" onPress={() => { if (Date.now() - swipedAt.current > 300) setOpen(true); }} style={[s.mini, { backgroundColor: '#2B2142', overflow: 'hidden' }]}>
+      <Pressable accessibilityLabel="Open player" onPress={() => { if (Date.now() - swipedAt.current > 300) setPlayerOpen(true); }} style={[s.mini, { backgroundColor: '#2B2142', overflow: 'hidden' }]}>
         <View pointerEvents="none" style={{ position: 'absolute', left: -40, top: -40, width: 140, height: 140, borderRadius: 70, backgroundColor: tint(current.title), opacity: 0.2 }} />
         <View style={{ flexDirection: 'row', alignItems: 'center' }}>
           <Animated.View style={{ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 12, transform: [{ translateX: swipe.x }] }}>
@@ -59,17 +62,41 @@ export function MiniPlayer() {
             </View>
           </Animated.View>
           <IconBtn name={isFav(current) ? 'heart' : 'heart-outline'} color={isFav(current) ? C.green : C.text} onPress={() => toggleFav(current)} />
-          <IconBtn name={playing ? 'pause' : 'play'} size={28} color={C.text} onPress={togglePlay} />
+          <View style={{ marginLeft: 4, marginRight: 2 }}><PlayButton size={42} /></View>
         </View>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
           <Text style={s.time}>{fmt(position)}</Text>
-          <Slider value={duration > 0 ? position / duration : 0} onChange={(v) => { if (duration > 0) seek(v * duration); }} height={3} />
+          <Slider wave small label={(v) => fmt(v * duration)} value={duration > 0 ? position / duration : 0} onChange={(v) => { if (duration > 0) seek(v * duration); }} />
           <Text style={s.time}>{fmt(duration)}</Text>
         </View>
       </Pressable>
       </View>
-      <Sheet visible={open} onClose={() => setOpen(false)}><NowPlaying onClose={() => setOpen(false)} /></Sheet>
     </>
+  );
+}
+
+/** The full-screen player, sliding up over the whole app. Drawn last in the shell, not in a window of its own, so the video can sit in it. */
+export function PlayerSheet() {
+  const open = usePlayerOpen();
+  const { height } = useWindowDimensions();
+  const [y] = useState(() => new Animated.Value(1)); // 1 = below the screen
+  const [shown, setShown] = useState(false);
+  const [settled, setSettled] = useState(false);
+  if (open && !shown) setShown(true);
+  if (!open && settled) setSettled(false);
+  useEffect(() => {
+    if (!shown) return;
+    const move = Animated.timing(y, { toValue: open ? 0 : 1, duration: open ? 280 : 220, easing: Easing.out(Easing.cubic), useNativeDriver: Platform.OS !== 'web' });
+    move.start(({ finished }) => { if (finished) { if (open) setSettled(true); else setShown(false); } });
+    return () => move.stop();
+  }, [open, shown, y]);
+  useEffect(() => (open ? pushBack(() => setPlayerOpen(false)) : undefined), [open]);
+  useEffect(() => () => setPlayerOpen(false), []);
+  if (!shown) return null;
+  return (
+    <Animated.View style={[StyleSheet.absoluteFill, { zIndex: 20, elevation: 20, backgroundColor: C.bg, transform: [{ translateY: y.interpolate({ inputRange: [0, 1], outputRange: [0, height] }) }] }]}>
+      <NowPlaying settled={settled} onClose={() => setPlayerOpen(false)} />
+    </Animated.View>
   );
 }
 
@@ -86,20 +113,30 @@ function Toast({ bottom }: { bottom: number }) {
 }
 
 /* ---------- Full-screen player ---------- */
-function NowPlaying({ onClose }: { onClose: () => void }) {
-  const { current, position, duration, seek, preview, toggleFav, isFav, requestOpen, next, prev } = useStore();
+function NowPlaying({ settled, onClose }: { /** it has finished sliding in */ settled: boolean; onClose: () => void }) {
+  const { current, playing, preview, toggleFav, isFav, requestOpen, next, prev } = useStore();
   const { width, height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const [lyrics, setLyrics] = useState(false);
   const [queue, setQueue] = useState(false);
   const dismiss = useSwipe({ down: onClose });
   const cover = useSwipe({ left: next, right: prev });
-  if (!current) return null;
+  const video = useVideoOpen();
+  const ready = useVideoReady();
   const inner = Math.min(width, 520) - 48;
   const header = 56;
   // the controls fill the screen except for a strip at the bottom, where the first card shows that there is more below
   const first = Math.max(520, height - insets.top - insets.bottom - header - 56);
-  const art = Math.max(180, Math.min(inner, first - 316));
+  // The video takes the cover's place, and the place keeps its size, so nothing else on the page moves. YouTube needs at least 200.
+  const art = Math.max(204, Math.min(inner, first - 316));
+  const vw = Math.min(width, 520, (art * 16) / 9), vh = Math.max(200, (vw * 9) / 16);
+  const top = insets.top + header;
+  useEffect(() => {
+    if (settled) setVideoRect({ x: Math.round((width - vw) / 2), y: Math.round(top + 8 + (art - vh) / 2), w: Math.round(vw), h: Math.round(vh), clip: top });
+    return () => setVideoRect(null);
+  }, [settled, width, vw, vh, art, top]);
+  useEffect(() => { videoScroll.setValue(0); return () => videoScroll.setValue(0); }, []);
+  if (!current) return null;
   const openArtist = (c: Credit) => { onClose(); requestOpen('artist', current, c); };
   return (
     <LinearGradient colors={softPair(current.title, 0.5)} style={{ flex: 1 }}>
@@ -112,10 +149,12 @@ function NowPlaying({ onClose }: { onClose: () => void }) {
         </View>
         <MoreButton t={current} size={24} color={C.text} nowPlaying />
       </View>
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ alignItems: 'center', paddingBottom: insets.bottom + 24 }}>
+      <Animated.ScrollView onScroll={Animated.event([{ nativeEvent: { contentOffset: { y: videoScroll } } }], { useNativeDriver: Platform.OS !== 'web' })} scrollEventThrottle={16}
+        showsVerticalScrollIndicator={false} contentContainerStyle={{ alignItems: 'center', paddingBottom: insets.bottom + 24 }}>
         <View style={{ width: inner, minHeight: first, justifyContent: 'space-between' }}>
-          <Animated.View {...cover.handlers} style={[s.artShadow, { alignSelf: 'center', marginTop: 8, borderRadius: 24, transform: [{ translateX: cover.x }], touchAction: 'pan-y' } as object]}>
-            <Art uri={current.art} seed={current.title} by={current.artist} size={art} radius={24} />
+          <Animated.View {...cover.handlers} style={[video && ready ? null : s.artShadow, { alignSelf: 'center', marginTop: 8, borderRadius: 24, transform: [{ translateX: cover.x }], touchAction: 'pan-y' } as object]}>
+            <View style={{ opacity: video && ready ? 0 : 1 }}><Art uri={current.art} seed={current.title} by={current.artist} size={art} radius={24} /></View>
+            {video && !ready && playing && <View style={[StyleSheet.absoluteFill, { alignItems: 'center', justifyContent: 'center', borderRadius: 24, backgroundColor: 'rgba(21,16,30,0.45)' }]}><Loader size={40} /></View>}
           </Animated.View>
           <View>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 20 }}>
@@ -126,30 +165,23 @@ function NowPlaying({ onClose }: { onClose: () => void }) {
               {preview && <Text style={s.tag}>PREVIEW</Text>}
               <IconBtn name={isFav(current) ? 'heart' : 'heart-outline'} size={28} color={isFav(current) ? C.green : C.text} onPress={() => toggleFav(current)} />
             </View>
-            <View style={{ marginTop: 14 }}>
-              {/* a row, so the slider's flex: 1 is a width: in a column it would collapse its height */}
-              <View style={{ flexDirection: 'row' }}><Slider wave label={(v) => fmt(v * duration)} value={duration > 0 ? position / duration : 0} onChange={(v) => { if (duration > 0) seek(v * duration); }} /></View>
-              <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 2 }}>
-                <Text style={[s.time, { textAlign: 'left' }]}>{fmt(position)}</Text>
-                <Text style={[s.time, { textAlign: 'right' }]}>{fmt(duration)}</Text>
-              </View>
-            </View>
-            <View style={{ marginTop: 6 }}><Transport big spread /></View>
+            <View style={{ marginTop: 14 }}><PlayerControls /></View>
             <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 10, marginBottom: 14, marginHorizontal: -8 }}>
               <DevicesButton size={22} />
               <View style={{ flexDirection: 'row', gap: 12 }}>
-                <VideoButton size={22} onOpen={onClose} />
+                <VideoButton size={22} />
                 <IconBtn name="list" size={22} onPress={() => setQueue(true)} />
               </View>
             </View>
           </View>
         </View>
         <View style={{ width: Math.min(width, 520) - 32, gap: 16 }}>
-          <LyricsCard key={current.id} onOpen={() => setLyrics(true)} />
+          {/* lyrics are timed to the audio version */}
+          {!video && <LyricsCard key={current.id} onOpen={() => setLyrics(true)} />}
           <UpNextCard />
           <ArtistAbout key={current.artist} t={current} onOpen={openArtist} />
         </View>
-      </ScrollView>
+      </Animated.ScrollView>
       <Toast bottom={insets.bottom + 16} />
       <LyricsModal visible={lyrics} onClose={() => setLyrics(false)} />
       <Sheet visible={queue} onClose={() => setQueue(false)}><MobileQueue onClose={() => setQueue(false)} /></Sheet>
@@ -298,8 +330,8 @@ function MobileQueue({ onClose }: { onClose: () => void }) {
           )}
         </ScrollView>
       )}
-      <View style={{ paddingHorizontal: 72, paddingTop: 12, paddingBottom: insets.bottom + 12, borderTopWidth: 1, borderTopColor: 'rgba(247,241,255,0.08)' }}><Transport big spread basic /></View>
-      <Toast bottom={insets.bottom + 100} />
+      <View style={{ paddingHorizontal: 24, paddingTop: 12, paddingBottom: insets.bottom + 12, borderTopWidth: 1, borderTopColor: 'rgba(247,241,255,0.08)' }}><PlayerControls /></View>
+      <Toast bottom={insets.bottom + 170} />
     </View>
   );
 }

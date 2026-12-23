@@ -26,7 +26,9 @@ jobs:
         with:
           node-version: 22
       - run: npm ci
-      - run: npm run dist
+      # the version it is built at (version.json), in the file name and in Windows' list of apps
+      - run: npm run dist -- -c.extraMetadata.version=$(node -p "require('../version.json').version")
+        shell: bash
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: desktop-${{ github.run_number }}
