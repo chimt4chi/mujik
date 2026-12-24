@@ -70,3 +70,17 @@ separately in the database, with a copy kept on the device so the app opens offl
   Play Store. An app first installed from a debug-signed build must be uninstalled before a release-signed one can replace it.
 - Updates are not code-signed. Whoever controls the Vercel project or the `ota` branch controls what the app runs, so keep both private to you.
 - Only Android is wired up (the endpoint answers other platforms with 404).
+
+## On a TV
+
+The same APK runs on Android TV and Google TV, 32-bit ones included, and shows up on the TV's home screen. Install it from Releases with a USB stick, a "send files to TV" app, or `adb install`.
+
+- `src/tv.ts` decides whether this is a TV, `src/TVApp.tsx` holds the TV pages, `src/tvfocus.tsx` the remote control, and `plugins/withTV.js` the launcher entry, banner and landscape.
+- TV browsers get the same pages on the website. To see them on a computer, add `?tv=1` to the address and use the arrow keys, Enter and Esc (`?tv=0` goes back).
+- Keep the TV pages cheap: no gradients or animations, small covers, and read the player through `useTv(...)` rather than `useStore()`, which changes twice a second.
+
+## Keyboard shortcuts
+
+One list for the website, the desktop app, phones, tablets and TVs: `src/shortcuts.ts`. Press `?` in the app to see it. On Android,
+`plugins/withKeys.js` passes the keys of a connected keyboard and a TV remote's colour buttons to it, so they need a new APK; an
+over-the-air update alone does not add them.

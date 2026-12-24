@@ -2359,7 +2359,7 @@ async function handleAccountRoutes(req, pathname) {
       const versions = await db.run("SELECT key, updated_at FROM user_data WHERE user_id = ? AND key IN ('favs', 'playlists')", [user.id]);
       return json({
         devices: rows.map((r) => ({ id: r.device_id, name: r.name, state: JSON.parse(String(r.state)), age: now - Number(r.seen_at) })),
-        commands: commands.sort((x, y) => Number(x.id) - Number(y.id)).filter((c) => now - Number(c.created_at) < 3e4).map((c) => JSON.parse(String(c.body))),
+        commands: commands.sort((x, y) => Number(x.id) - Number(y.id)).map((c) => ({ cmd: JSON.parse(String(c.body)), age: now - Number(c.created_at) })).filter(({ cmd, age }) => age < (cmd?.type === "transfer" || cmd?.type === "handoff" ? 3e4 : 8e3)).map(({ cmd }) => cmd),
         versions: Object.fromEntries(versions.map((v) => [String(v.key), Number(v.updated_at)]))
       });
     }
@@ -2450,26 +2450,11 @@ async function handleOtaRoutes(req, pathname, searchParams) {
 }
 
 // verome-api/src/routes/silence.ts
-var RATE = 8e3;
+var FRAME = 72;
+var HEADER = [255, 227, 24, 196];
 function handleSilence(req, searchParams) {
   const secs = Math.min(1800, Math.max(1, Math.ceil(Number(searchParams.get("s")) || 1)));
-  const data = secs * RATE;
-  const head = new Uint8Array(44);
-  const view = new DataView(head.buffer);
-  const text = (at2, s) => [...s].forEach((c, i) => view.setUint8(at2 + i, c.charCodeAt(0)));
-  text(0, "RIFF");
-  view.setUint32(4, 36 + data, true);
-  text(8, "WAVEfmt ");
-  view.setUint32(16, 16, true);
-  view.setUint16(20, 1, true);
-  view.setUint16(22, 1, true);
-  view.setUint32(24, RATE, true);
-  view.setUint32(28, RATE, true);
-  view.setUint16(32, 1, true);
-  view.setUint16(34, 8, true);
-  text(36, "data");
-  view.setUint32(40, data, true);
-  const size = 44 + data;
+  const size = Math.ceil(secs * 1e3 / FRAME) * FRAME;
   const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.get("range") || "");
   const from = range ? Number(range[1]) : 0;
   const to = range && range[2] ? Math.min(Number(range[2]), size - 1) : size - 1;
@@ -2477,8 +2462,11 @@ function handleSilence(req, searchParams) {
   let at = from;
   const body2 = new ReadableStream({
     pull(c) {
-      const chunk = new Uint8Array(Math.min(65536, to + 1 - at)).fill(128);
-      if (at < 44) chunk.set(head.subarray(at, Math.min(44, at + chunk.length)));
+      const chunk = new Uint8Array(Math.min(65536, to + 1 - at));
+      for (let i = 0; i < chunk.length; i++) {
+        const k = (at + i) % FRAME;
+        if (k < HEADER.length) chunk[i] = HEADER[k];
+      }
       at += chunk.length;
       c.enqueue(chunk);
       if (at > to) c.close();
@@ -2487,7 +2475,7 @@ function handleSilence(req, searchParams) {
   return new Response(body2, {
     status: range ? 206 : 200,
     headers: {
-      "content-type": "audio/wav",
+      "content-type": "audio/mpeg",
       "content-length": String(to - from + 1),
       "accept-ranges": "bytes",
       "cache-control": "public, max-age=86400",

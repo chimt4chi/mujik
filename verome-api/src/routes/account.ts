@@ -68,7 +68,9 @@ export async function handleAccountRoutes(req: Request, pathname: string): Promi
       const versions = await db.run("SELECT key, updated_at FROM user_data WHERE user_id = ? AND key IN ('favs', 'playlists')", [user.id]);
       return json({
         devices: rows.map((r) => ({ id: r.device_id, name: r.name, state: JSON.parse(String(r.state)), age: now - Number(r.seen_at) })),
-        commands: commands.sort((x, y) => Number(x.id) - Number(y.id)).filter((c) => now - Number(c.created_at) < 30_000).map((c) => JSON.parse(String(c.body))),
+        commands: commands.sort((x, y) => Number(x.id) - Number(y.id)).map((c) => ({ cmd: JSON.parse(String(c.body)), age: now - Number(c.created_at) }))
+          // a late button press (the device was asleep) would pause or skip what was started since
+          .filter(({ cmd, age }) => age < (cmd?.type === "transfer" || cmd?.type === "handoff" ? 30_000 : 8_000)).map(({ cmd }) => cmd),
         versions: Object.fromEntries(versions.map((v) => [String(v.key), Number(v.updated_at)])),
       });
     }

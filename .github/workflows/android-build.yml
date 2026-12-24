@@ -89,7 +89,8 @@ jobs:
           MUJIK_KEYSTORE_PASSWORD: ${{ secrets.MUJIK_KEYSTORE_PASSWORD }}
           MUJIK_KEY_ALIAS: ${{ secrets.MUJIK_KEY_ALIAS }}
           MUJIK_KEY_PASSWORD: ${{ secrets.MUJIK_KEY_PASSWORD }}
-        run: ./gradlew assembleRelease --no-daemon
+        # phones and TVs, 32-bit ones included (many TVs are); leaving out the emulator-only x86 parts makes the APK much smaller
+        run: ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=armeabi-v7a,arm64-v8a
 
       - name: Name the APK
         id: apk

@@ -1,9 +1,10 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Animated, Image, TurboModuleRegistry, View } from 'react-native';
 import { VIDEO_CROP, useVideoBadge, useVideoOpen, useVideoReady, useVideoRect, videoScroll } from './video';
 import { WebView as RNWebView } from 'react-native-webview';
 
-import { yt } from './yt';
+import { isTV } from './tv';
+import { yt, type YTCommand } from './yt';
 
 const WebView = RNWebView as any; // class-component typings don't line up with React 19 / RN 0.88 types
 
@@ -34,7 +35,8 @@ function onYouTubeIframeAPIReady(){
     onError:function(e){post({error:e.data,playing:false});}}});
   setInterval(function(){if(ready&&player.getPlayerState()===1)post({pos:player.getCurrentTime(),dur:player.getDuration()});},500);
 }
-var s=document.createElement('script');s.src='https://www.youtube.com/iframe_api';document.head.appendChild(s);
+function api(){var s=document.createElement('script');s.src='https://www.youtube.com/iframe_api';s.onerror=function(){s.remove();setTimeout(api,3000);};document.head.appendChild(s);}
+api();post({page:true});
 </script></body></html>`;
 
 /**
@@ -48,13 +50,19 @@ const scrolled = Animated.multiply(videoScroll, -1);
 
 export function YouTubeHost() {
   const ref = useRef<any>(null);
+  const [page, setPage] = useState(0);
+  // Commands sent before the page has loaded would be lost, and the picked song would never start: they wait here.
+  const loaded = useRef(false), waiting = useRef<YTCommand[]>([]);
+  const renew = useCallback(() => { loaded.current = false; waiting.current = []; setPage((n) => n + 1); }, []);
   useEffect(() => {
+    yt.reset = renew;
     yt.send = (c) => {
+      if (!loaded.current) { waiting.current.push(c); return; }
       const js = `run(${JSON.stringify(c)});true;`;
       if (typeof direct?.runScript === 'function') direct.runScript(js); else ref.current?.injectJavaScript(js);
     };
-    return () => { yt.send = () => {}; };
-  }, []);
+    return () => { yt.send = () => {}; yt.reset = () => {}; };
+  }, [renew]);
   // Shown in the player when the video is asked for; otherwise see-through. Only styles change, so the song carries on.
   const open = useVideoOpen();
   const at = useVideoRect();
@@ -69,17 +77,27 @@ export function YouTubeHost() {
           zIndex: ready ? 30 : -1, elevation: ready ? 30 : 0 }
       : { position: 'absolute', width: 200, height: 200, bottom: 0, right: 0, opacity: 0.01, zIndex: -1 }}>
       <Animated.View style={placed
-        ? { position: 'absolute', left: at.x, top: at.y - top, width: at.w, height: at.h, borderRadius: 24, overflow: 'hidden', backgroundColor: '#000', transform: [{ translateY: scrolled }] }
+        ? { position: 'absolute', left: at.x, top: at.y - top, width: at.w, height: at.h, borderRadius: isTV ? 0 : 24, overflow: 'hidden', backgroundColor: '#000', transform: [{ translateY: scrolled }] }
         : { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, transform: [{ translateY: 0 }] }}>
       <View style={{ position: 'absolute', left: 0, right: 0, top: placed ? -VIDEO_CROP : 0, bottom: placed ? -VIDEO_CROP : 0 }}>
       <WebView
+        key={page}
         ref={ref}
         source={{ html: HTML, baseUrl: ORIGIN }}
         originWhitelist={['*']}
         allowsInlineMediaPlayback
         mediaPlaybackRequiresUserAction={false}
         javaScriptEnabled
-        onMessage={(e: any) => { try { yt.onEvent(JSON.parse(e.nativeEvent.data)); } catch {} }}
+        onMessage={(e: any) => {
+          try {
+            const m = JSON.parse(e.nativeEvent.data);
+            if (!m.page) { yt.onEvent(m); return; }
+            loaded.current = true;
+            waiting.current.splice(0).forEach((c) => yt.send(c));
+          } catch {}
+        }}
+        // Android shut the page down, usually to free memory. It never comes back by itself.
+        onRenderProcessGone={() => { renew(); yt.onEvent({ gone: true }); }}
       />
       </View>
       {placed && !!badge && <Image source={{ uri: badge }} style={{ position: 'absolute', left: at.w / 2 - 38, top: at.h / 2 - 38, width: 76, height: 76, borderRadius: 38 }} />}

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import React, { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
   Animated, Easing, FlatList, Image, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions,
   type ImageStyle, type StyleProp, type ViewStyle,
@@ -857,7 +857,7 @@ const offsetsLoaded = AsyncStorage.getItem(OFFSETS_KEY).then((v) => { for (const
 const LETTERS_KEY = 'mujik.lyricLetters';
 let letters: Script | null = null;
 const lettersSubs = new Set<() => void>();
-const setLetters = (x: Script | null, save = true) => {
+export const setLetters = (x: Script | null, save = true) => {
   letters = x;
   if (save) (x ? AsyncStorage.setItem(LETTERS_KEY, x) : AsyncStorage.removeItem(LETTERS_KEY)).catch(() => {});
   lettersSubs.forEach((f) => f());
@@ -895,23 +895,72 @@ export function useLyrics() {
   for (let i = 0; i < lines.length && lines[i].t <= position + offset + 0.2; i++) active = i;
   return { data, lines, offset, nudgeKey, active, refresh, scripts, script };
 }
+/** Keeps the line being sung in view with one slow, even movement. Scrolling by hand is left alone for a few seconds. */
+function useFollow() {
+  const scroll = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const room = useRef(useWindowDimensions().height * 0.7), at = useRef(0), byHand = useRef(0), frame = useRef(0);
+  useEffect(() => () => cancelAnimationFrame(frame.current), []);
+  const follow = useCallback((lineY: number, now?: boolean) => {
+    if (!now && Date.now() - byHand.current < 4000) return;
+    const to = Math.max(0, lineY - Math.max(90, room.current * 0.34)), from = at.current;
+    cancelAnimationFrame(frame.current);
+    if (now) { at.current = to; scroll.current?.scrollTo({ y: to, animated: false }); return; }
+    const start = Date.now(), ms = Math.min(900, 520 + Math.abs(to - from) * 0.4);
+    const step = () => {
+      const p = Math.min(1, (Date.now() - start) / ms), e = p < 0.5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2;
+      scroll.current?.scrollTo({ y: from + (to - from) * e, animated: false });
+      if (p < 1) frame.current = requestAnimationFrame(step);
+    };
+    frame.current = requestAnimationFrame(step);
+  }, []);
+  const hands = useMemo(() => {
+    const touched = () => { byHand.current = Date.now(); cancelAnimationFrame(frame.current); };
+    return {
+      onScroll: (e: { nativeEvent: { contentOffset: { y: number } } }) => { at.current = e.nativeEvent.contentOffset.y; },
+      onLayout: (e: { nativeEvent: { layout: { height: number } } }) => { room.current = e.nativeEvent.layout.height; },
+      onScrollBeginDrag: touched, onTouchMove: touched, onWheel: touched,
+    } as object;
+  }, []);
+  return { scroll, follow, hands };
+}
+/** One line. Its box never changes size, so the page does not jump when the next line starts; it only grows and lights up in place. */
+const LyricLine = memo(function LyricLine({ text, on, fade }: { text: string; on: boolean; fade: number }) {
+  const web = Platform.OS === 'web';
+  const [glow] = useState(() => new Animated.Value(on ? 1 : 0)), [seen] = useState(() => new Animated.Value(fade));
+  useEffect(() => {
+    if (web) return; // the browser does it by itself, see `transition`
+    Animated.parallel([
+      Animated.timing(glow, { toValue: on ? 1 : 0, duration: 380, easing: Easing.out(Easing.cubic), useNativeDriver: true }),
+      Animated.timing(seen, { toValue: fade, duration: 380, useNativeDriver: true }),
+    ]).start();
+  }, [on, fade, glow, seen, web]);
+  const move = web ? { opacity: fade, transform: [{ scale: on ? 1 : 0.86 }], transition: 'opacity 0.38s ease-out, transform 0.38s ease-out' }
+    : { opacity: seen, transform: [{ scale: glow.interpolate({ inputRange: [0, 1], outputRange: [0.86, 1] }) }] };
+  return (
+    <>
+      <Animated.View style={[{ width: 4, borderRadius: 2, backgroundColor: C.amber }, (web ? { opacity: on ? 1 : 0, transition: 'opacity 0.38s ease-out' } : { opacity: glow }) as object]} />
+      <Animated.Text style={[{ flex: 1, fontSize: 29, lineHeight: 39, fontFamily: F.displayB, letterSpacing: -0.5, color: C.text, transformOrigin: 'left center' }, move as object]}>{text}</Animated.Text>
+    </>
+  );
+});
 /** The lyrics themselves. Desktop shows this in place of the page content (the real player bar stays below); mobile wraps it in a modal. */
 export function LyricsView({ onClose, withControls, fullscreen, onToggleFull }: { onClose: () => void; withControls?: boolean; fullscreen?: boolean; onToggleFull?: () => void }) {
   const { current, seek } = useStore();
   const { data, lines, offset, nudgeKey, active, refresh, scripts, script } = useLyrics();
-  const scroll = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const { scroll, follow, hands } = useFollow();
   const ys = useRef<number[]>([]);
+  const opened = useRef(false);
   // on desktop the lyrics take the place of the video; on the phone they open over it and it plays on
   useEffect(() => { if (!withControls) setVideoOpen(false); }, [withControls]);
-  useEffect(() => { ys.current = []; }, [data]);
+  useEffect(() => { ys.current = []; opened.current = false; }, [data]);
   const nudge = (d: number) => {
     lyricOffsets.set(nudgeKey, Math.round(((lyricOffsets.get(nudgeKey) || 0) + d) * 10) / 10);
     AsyncStorage.setItem(OFFSETS_KEY, JSON.stringify(Object.fromEntries(lyricOffsets))).catch(() => {});
     refresh();
   };
   useEffect(() => {
-    if (active >= 0 && ys.current[active] !== undefined) scroll.current?.scrollTo({ y: Math.max(0, ys.current[active] - 140), animated: true });
-  }, [active]);
+    if (active >= 0 && ys.current[active] !== undefined) follow(ys.current[active]);
+  }, [active, follow]);
   if (!current) return null;
   const [c1, c2] = duskPair(current.title);
   return (
@@ -941,21 +990,18 @@ export function LyricsView({ onClose, withControls, fullscreen, onToggleFull }: 
         {data === undefined ? <LinesGhost />
           : !data ? <EmptyState icon="reader-outline" title="No lyrics found" text="We couldn’t find lyrics for this song." />
           : (
-            <ScrollView ref={scroll} contentContainerStyle={{ paddingHorizontal: 18, paddingTop: 68, paddingBottom: 180, maxWidth: 780, width: '100%', alignSelf: 'center' }} showsVerticalScrollIndicator={false}>
+            <ScrollView ref={scroll} {...hands} scrollEventThrottle={16} contentContainerStyle={{ paddingHorizontal: 18, paddingTop: 68, paddingBottom: 320, maxWidth: 780, width: '100%', alignSelf: 'center' }} showsVerticalScrollIndicator={false}>
               {lines.length > 0 ? lines.map((l, i) => {
                 const on = i === active;
                 // the further a line is from the one being sung, the fainter it gets
-                const fade = Math.max(0.2, 0.62 - Math.abs(i - Math.max(active, 0)) * 0.08) * (i < active ? 0.75 : 1);
+                const fade = on ? 1 : Math.max(0.2, 0.62 - Math.abs(i - Math.max(active, 0)) * 0.08) * (i < active ? 0.75 : 1);
                 return (
                   <Pressable key={i} onPress={() => seek(Math.max(0, l.t - offset))} onLayout={(e) => {
-                    const y = ys.current[i] = e.nativeEvent.layout.y;
-                    if (on) scroll.current?.scrollTo({ y: Math.max(0, y - 140), animated: false }); // open at the line being sung
+                    ys.current[i] = e.nativeEvent.layout.y;
+                    if (on && !opened.current) { opened.current = true; follow(ys.current[i], true); } // open at the line being sung
                   }}
-                    style={({ hovered }: any) => [{ flexDirection: 'row', gap: 14, paddingVertical: 10, paddingHorizontal: 14, borderRadius: 22 }, on ? { backgroundColor: 'rgba(247,241,255,0.07)' } : hovered && { backgroundColor: 'rgba(247,241,255,0.04)' }]}>
-                    <View style={{ width: 4, borderRadius: 2, backgroundColor: on ? C.amber : 'transparent' }} />
-                    <Text style={{ flex: 1, fontSize: on ? 30 : 24, lineHeight: on ? 40 : 34, fontFamily: on ? F.display : F.displayB, letterSpacing: -0.5, color: on ? C.text : `rgba(247,241,255,${fade.toFixed(2)})` }}>
-                      {l.text || '♪'}
-                    </Text>
+                    style={({ hovered }: any) => [{ flexDirection: 'row', gap: 14, paddingVertical: 9, paddingHorizontal: 14, borderRadius: 22 }, hovered && !on && { backgroundColor: 'rgba(247,241,255,0.04)' }]}>
+                    <LyricLine text={l.text || '♪'} on={on} fade={fade} />
                   </Pressable>
                 );
               }) : (

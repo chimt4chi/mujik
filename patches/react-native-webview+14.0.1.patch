@@ -1,12 +1,16 @@
 diff --git a/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/RNCWebView.java b/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/RNCWebView.java
-index 80c6803..2022eea 100644
+index 80c6803..d37ff82 100644
 --- a/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/RNCWebView.java
 +++ b/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/RNCWebView.java
-@@ -89,6 +89,20 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
+@@ -89,6 +89,24 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
          super(reactContext);
          mMessagingJSModule = ((ThemedReactContext) this.getContext()).getReactApplicationContext().getJSModule(RNCWebViewMessagingModule.class);
          progressChangedFilter = new ProgressChangedFilter();
 +        sCurrent = new java.lang.ref.WeakReference<>(this);
++        // Mujik: on a TV the remote moves between the app's own buttons and must never land in the player's page
++        if (reactContext.getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK)) {
++            setFocusable(false);
++        }
 +    }
 +
 +    // Mujik: the app has one web view (its YouTube player). View commands are held back by React Native while the app is in the
@@ -23,7 +27,7 @@ index 80c6803..2022eea 100644
      }
  
      public void setBasicAuthCredential(RNCBasicAuthCredential credential) {
-@@ -112,6 +126,12 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
+@@ -112,6 +130,12 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
          // do nothing
      }
  
@@ -36,7 +40,7 @@ index 80c6803..2022eea 100644
      @Override
      public void onHostPause() {
          // do nothing
-@@ -416,6 +436,9 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
+@@ -416,6 +440,9 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
  
      @Override
      public void destroy() {

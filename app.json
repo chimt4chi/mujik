@@ -29,7 +29,9 @@
       ["expo-audio", { "recordAudioAndroid": false }],
       "expo-font",
       "expo-asset",
-      "./plugins/withReleaseSigning"
+      "./plugins/withReleaseSigning",
+      "./plugins/withTV",
+      "./plugins/withKeys"
     ],
     "runtimeVersion": "1.1.0",
     "updates": {

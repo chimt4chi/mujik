@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import { VIDEO_CROP, useVideoBadge, useVideoOpen, useVideoReady, useVideoRect, videoScroll } from './video';
+import { isTV } from './tv';
 import { yt } from './yt';
 
 export function YouTubeHost() {
@@ -71,7 +72,7 @@ export function YouTubeHost() {
       : { position: 'fixed', right: 0, bottom: 0, width: 200, height: 200, opacity: 0.01, pointerEvents: 'none', zIndex: -1, overflow: 'hidden' },
   }, React.createElement('div', {
     ref: box,
-    style: placed ? { position: 'absolute', left: at.x, top: at.y - top, width: at.w, height: at.h, borderRadius: 24, overflow: 'hidden', background: '#000' } : { ...fill, top: 0, bottom: 0 },
+    style: placed ? { position: 'absolute', left: at.x, top: at.y - top, width: at.w, height: at.h, borderRadius: isTV ? 0 : 24, overflow: 'hidden', background: '#000' } : { ...fill, top: 0, bottom: 0 },
   }, React.createElement('div', { style: { ...fill, top: placed ? -VIDEO_CROP : 0, bottom: placed ? -VIDEO_CROP : 0 } }, React.createElement('div', { id: 'mujik-yt' })),
   placed ? React.createElement('img', {
     src: badge || undefined, alt: '',

@@ -13,21 +13,28 @@ import { Ionicons } from '@expo/vector-icons';
 import { Icon } from './src/icon';
 import { HomeGhost, Loader } from './src/loading';
 import { pushBack } from './src/back';
+import { actFor, playerAct, useKeys } from './src/shortcuts';
+import { ShortcutsHelp } from './src/ShortcutsHelp';
 import { MenuItem, SideMenu } from './src/SideMenu';
 import { VideoScreen } from './src/VideoScreen';
-import { setVideoOpen, useVideoOpen } from './src/video';
-import { useHistory } from './src/stats';
-import { Track, UserError, albumTracks, artistCredits, resolveArtistId, artistPage, audiusTrending, categorySongs, findArtistId, releaseTracks, search, searchAll, songRadio, suggest, tasteSongs, trending } from './src/api';
+import { setPlayerOpen, setVideoOpen, useVideoOpen } from './src/video';
+import { useBecause, useTasteShelves } from './src/home';
+import { isTV } from './src/tv';
+import { TVLogin, TVShell } from './src/TVApp';
+import { Track, UserError, albumTracks, artistCredits, resolveArtistId, artistPage, audiusTrending, categorySongs, findArtistId, releaseTracks, search, searchAll, suggest, trending } from './src/api';
 import { StoreProvider, useStore } from './src/store';
 import { ConnectProvider, RemoteBar } from './src/connect';
 import { YouTubeHost } from './src/YouTubeHost';
-import { Art, Browser, IconBtn, LyricsView, NewPlaylistBox, QueuePanel, C, F, duskPair, softPair, Card, EmptyState, GreenPlay, IconName, Page, PlayBar, Pill, QuickPick, Shelf, tint, useWide, AppMark, Signature } from './src/ui';
+import { Art, Browser, IconBtn, LyricsModal, LyricsView, NewPlaylistBox, QueuePanel, C, F, duskPair, softPair, Card, EmptyState, GreenPlay, IconName, Page, PlayBar, Pill, QuickPick, Shelf, tint, useWide, AppMark, Signature } from './src/ui';
 import { MiniPlayer, PlayerSheet } from './src/player';
 import { StatsScreen } from './src/StatsScreen';
 import { Onboarding } from './src/Onboarding';
 import { getPlaylists, usePlaylists } from './src/playlists';
-import { Prefs, loadPrefs, savePrefs, shelvesFor } from './src/prefs';
+import { Prefs, loadPrefs, savePrefs } from './src/prefs';
 import { screen, startAnalytics, track } from './src/analytics';
+
+/** The search page's text box, for the shortcut that jumps to it. */
+const searchInput = React.createRef<React.ComponentRef<typeof TextInput>>();
 
 type Tab = 'home' | 'search' | 'library';
 type Lib = 'stats' | 'favorites' | 'queue' | 'playlists';
@@ -55,59 +62,13 @@ function Pills<T extends string>({ items, value, onChange }: { items: readonly (
 }
 
 /* ---------- Home ---------- */
-type Shelves = { title: string; tracks: Track[] }[];
-const HOME_KEY = 'mujik.home';
-const homeCache = new Map<string, Shelves>(); // survives tab switches and remounts
-/** "Because you played…": songs that go with your latest song and with the one you play most, one shelf each. */
-function useBecause(): Shelves {
-  const { history, ready } = useHistory();
-  const [shelves, setShelves] = useState<Shelves>([]);
-  const started = useRef(false);
-  useEffect(() => {
-    if (!ready || !history.length || started.current) return;
-    started.current = true; // once per visit, so the page does not rearrange itself while you listen
-    const recent = history.slice(0, 100), plays = new Map<string, number>();
-    for (const l of recent) plays.set(l.id, (plays.get(l.id) || 0) + 1);
-    const last = recent[0];
-    const most = recent.filter((l) => l.id !== last.id && l.artist !== last.artist).sort((a, b) => plays.get(b.id)! - plays.get(a.id)!)[0];
-    const heard = new Set(recent.slice(0, 20).map((l) => l.id));
-    void Promise.all([last, most].filter(Boolean).map(async (l) => ({
-      title: `Because you played ${l.title}`,
-      tracks: (await songRadio({ id: l.id, title: l.title, artist: l.artist, album: l.album, art: '', ms: 0 }).catch(() => [] as Track[])).filter((t) => !heard.has(t.id)).slice(0, 15),
-    }))).then((r) => setShelves(r.filter((x) => x.tracks.length > 3)));
-  }, [ready, history]);
-  return shelves;
-}
-
 function HomeTab({ go, prefs, onEdit }: { go: (n: Partial<Nav>) => void; prefs: Prefs; onEdit: () => void }) {
   const wide = useWide();
   const store = useStore();
   const { favs, playList, current, playing } = store;
   const [lbTop, setLbTop] = useState<Track[]>([]);
   const [auTop, setAuTop] = useState<Track[]>([]);
-  const prefKey = JSON.stringify(prefs);
-  const personal = shelvesFor(prefs).length > 0;
-  // null = personalised shelves not known yet. Nothing generic is shown meanwhile, so the page never rearranges itself.
-  const [mine, setMine] = useState<Shelves | null>(() => (personal ? homeCache.get(prefKey) ?? null : []));
-  useEffect(() => {
-    let live = true;
-    if (!personal) { setMine([]); return; }
-    // Last visit's shelves appear instantly, then get replaced once fresh ones arrive.
-    if (!homeCache.has(prefKey)) AsyncStorage.getItem(HOME_KEY).then((v) => {
-      try { const c = v && JSON.parse(v); if (live && c?.key === prefKey && !homeCache.has(prefKey)) { homeCache.set(prefKey, c.shelves); setMine((m) => m ?? c.shelves); } } catch {}
-    });
-    else setMine(homeCache.get(prefKey)!);
-    Promise.all(shelvesFor(prefs).map(async (sh) => ({ title: sh.title, tracks: await tasteSongs(sh.q).catch(() => [] as Track[]) })))
-      .then((r) => {
-        const shelves = r.filter((x) => x.tracks.length > 0);
-        if (!shelves.length && homeCache.has(prefKey)) return; // offline / server down: keep what we have
-        homeCache.set(prefKey, shelves);
-        AsyncStorage.setItem(HOME_KEY, JSON.stringify({ key: prefKey, shelves })).catch(() => {});
-        if (live) setMine(shelves);
-      });
-    return () => { live = false; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [prefKey]);
+  const mine = useTasteShelves(prefs);
   const ready = mine !== null;
   const because = useBecause();
   useEffect(() => {
@@ -282,7 +243,7 @@ function SearchTab() {
         <Icon name="search" size={22} color={C.dim} />
         <TextInput value={text} onSubmitEditing={() => pick(text)}
           onChangeText={(v) => { setText(v); setRoot(null); offer(v); }}
-          placeholder="What do you want to play?" placeholderTextColor={C.faint} returnKeyType="search" style={st.input} />
+          placeholder="What do you want to play?" placeholderTextColor={C.faint} returnKeyType="search" style={st.input} ref={searchInput} />
         {!!text && <Pressable accessibilityLabel="Clear search" hitSlop={8} onPress={() => { setText(''); offer(''); setRoot(null); }}><Icon name="close" size={22} color={C.dim} /></Pressable>}
       </View>
       {root?.radio && <Pills items={KINDS} value={kind} onChange={(k) => run(root.title, k)} />}
@@ -378,7 +339,7 @@ function NavItem({ icon, active, label, onPress, compact }: { icon: IconName; ac
   );
 }
 
-function Sidebar({ nav, go }: { nav: Nav; go: (n: Partial<Nav>) => void; collapsed?: boolean; onToggle?: () => void }) {
+function Sidebar({ nav, go, onShortcuts }: { nav: Nav; go: (n: Partial<Nav>) => void; onShortcuts: () => void; collapsed?: boolean; onToggle?: () => void }) {
   const items: { label: string; icon: IconName; on: boolean; press: () => void }[] = [
     { label: 'Tonight', icon: 'home-outline', on: nav.tab === 'home', press: () => go({ tab: 'home' }) },
     { label: 'Find', icon: 'search-outline', on: nav.tab === 'search', press: () => go({ tab: 'search' }) },
@@ -397,7 +358,7 @@ function Sidebar({ nav, go }: { nav: Nav; go: (n: Partial<Nav>) => void; collaps
         </Pressable>
       ))}
       <View style={{ flex: 1 }} />
-      <AccountButton />
+      <AccountButton onShortcuts={onShortcuts} />
     </View>
   );
 }
@@ -437,7 +398,7 @@ function TopBar({ nav, go, onEditTastes }: { nav: Nav; go: (n: Partial<Nav>) => 
 }
 
 /** Desktop: the account, at the foot of the left rail. */
-function AccountButton() {
+function AccountButton({ onShortcuts }: { onShortcuts: () => void }) {
   const insets = useSafeAreaInsets();
   const { auth } = useAuth();
   const [open, setOpen] = useState(false);
@@ -464,6 +425,10 @@ function AccountButton() {
                 <Text style={{ color: C.text, fontSize: 15, fontWeight: '600' }}>{checking ? 'Checking…' : 'Check for updates'}</Text>
               </Pressable>
             )}
+            <Pressable onPress={() => { setOpen(false); onShortcuts(); }} style={({ hovered }: any) => [{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 16 }, hovered && { backgroundColor: 'rgba(255,255,255,0.08)' }]}>
+              <Icon name="keypad-outline" size={20} color={C.dim} />
+              <Text style={{ color: C.text, fontSize: 15, fontWeight: '600' }}>Keyboard shortcuts</Text>
+            </Pressable>
             <Pressable onPress={() => { setOpen(false); void signOut(); }} style={({ hovered }: any) => [{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 16 }, hovered && { backgroundColor: 'rgba(255,255,255,0.08)' }]}>
               <Icon name="log-out-outline" size={20} color={C.dim} />
               <Text style={{ color: C.text, fontSize: 15, fontWeight: '600' }}>Sign out</Text>
@@ -505,40 +470,7 @@ function Shell() {
   const store = useStore();
   const { current, navReq, clearNav } = store;
   const stRef = useRef(store); stRef.current = store;
-  // Keyboard shortcuts (web): space play/pause, ←/→ seek 5s (shift: 10s), ↑/↓ volume, Ctrl/Cmd+←/→ or P/N prev/next, M mute, S shuffle, R repeat
-  useEffect(() => {
-    if (typeof document === 'undefined') return;
-    const onKey = (e: KeyboardEvent) => {
-      const t = e.target as HTMLElement | null;
-      // in a text box Ctrl+arrow still moves the cursor word by word
-      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
-      const c = stRef.current;
-      const k = e.key.toLowerCase();
-      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && (k === 'arrowright' || k === 'arrowleft')) {
-        e.preventDefault();
-        // holding the keys down moves one song, not dozens
-        if (!e.repeat) { if (k === 'arrowright') c.next(); else c.prev(); }
-        return;
-      }
-      if (e.ctrlKey || e.metaKey || e.altKey) return;
-      const seekBy = (d: number) => c.duration > 0 && c.seek(Math.max(0, Math.min(c.duration, c.position + d)));
-      let used = true;
-      if (k === ' ' || k === 'k') c.togglePlay();
-      else if (k === 'arrowright') seekBy(e.shiftKey ? 10 : 5);
-      else if (k === 'arrowleft') seekBy(e.shiftKey ? -10 : -5);
-      else if (k === 'arrowup') c.setVolume(Math.min(1, c.volume + 0.05));
-      else if (k === 'arrowdown') c.setVolume(Math.max(0, c.volume - 0.05));
-      else if (k === 'n') c.next();
-      else if (k === 'p') c.prev();
-      else if (k === 'm') c.setVolume(c.volume === 0 ? 1 : 0);
-      else if (k === 's') c.toggleShuffle();
-      else if (k === 'r') c.cycleRepeat();
-      else used = false;
-      if (used) e.preventDefault();
-    };
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  }, []);
+  const [help, setHelp] = useState(false);
   const navRef = useRef(nav); navRef.current = nav;
   const go = (n: Partial<Nav>) => {
     const from = navRef.current;
@@ -550,6 +482,30 @@ function Shell() {
     setVideoOpen(false);
   };
   const videoOpen = useVideoOpen();
+  useKeys((key) => {
+    const a = actFor(key);
+    if (!a || prefs === null || editing) return false; // the taste page has its own text boxes and nothing to play
+    if (help) { setHelp(false); return true; }
+    if (playerAct(a, store)) return true;
+    if (a === 'help') setHelp(true);
+    else if (a === 'home') go({ tab: 'home' });
+    else if (a === 'liked') go({ tab: 'library', lib: 'favorites' });
+    else if (a === 'playlists') go({ tab: 'library', lib: 'playlists' });
+    else if (a === 'search') { setPlayerOpen(false); go({ tab: 'search' }); setTimeout(() => searchInput.current?.focus(), 60); }
+    else if (a === 'lyrics') { if (current) store.setLyricsOpen(!store.lyricsOpen); }
+    else if (a === 'queue') { if (wide) store.setQueueOpen(!store.queueOpen); else { setPlayerOpen(false); go({ tab: 'library', lib: 'queue' }); } }
+    else if (a === 'video') {
+      if (!store.hasVideo) return true;
+      if (!videoOpen) { store.setLyricsOpen(false); if (!wide) setPlayerOpen(true); }
+      setVideoOpen(!videoOpen);
+    } else if (a === 'close') {
+      if (videoOpen) setVideoOpen(false);
+      else if (store.lyricsOpen) store.setLyricsOpen(false);
+      else if (wide && store.queueOpen) store.setQueueOpen(false);
+      else return false;
+    }
+    return true;
+  });
   // On the lyrics page the player bar fades out after a few seconds without input and returns on movement.
   const [idle, setIdle] = useState(false);
   const [lyricsFull, setLyricsFull] = useState(false);
@@ -623,7 +579,7 @@ function Shell() {
       {wide ? (
         <View style={{ flex: 1, padding: 8, gap: 8 }}>
           <View style={{ flex: 1, flexDirection: 'row', gap: 8, minHeight: 0 }}>
-            <Sidebar nav={nav} go={go} />
+            <Sidebar nav={nav} go={go} onShortcuts={() => setHelp(true)} />
             {main}
             {store.queueOpen && <QueuePanel />}
           </View>
@@ -642,6 +598,8 @@ function Shell() {
         </View>
       )}
       {!wide && <PlayerSheet />}
+      {!wide && <LyricsModal visible={store.lyricsOpen} onClose={() => store.setLyricsOpen(false)} />}
+      {help && <ShortcutsHelp onClose={() => setHelp(false)} />}
     </Screen>
   );
 }
@@ -650,8 +608,8 @@ function Shell() {
 function AuthGate() {
   const { auth, ready } = useAuth();
   if (!ready) return <View style={{ flex: 1, backgroundColor: C.bg }} />;
-  if (!auth) return <Login />;
-  return <StoreProvider key={auth.user.id}><ConnectProvider><Shell /><AutoUpdate /></ConnectProvider></StoreProvider>;
+  if (!auth) return isTV ? <TVLogin /> : <Login />;
+  return <StoreProvider key={auth.user.id}><ConnectProvider>{isTV ? <TVShell /> : <Shell />}<AutoUpdate /></ConnectProvider></StoreProvider>;
 }
 
 export default function App() {
@@ -675,7 +633,7 @@ const st = StyleSheet.create({
   greet: { color: C.text, fontSize: 34, fontFamily: F.display, paddingHorizontal: 20, paddingTop: 6, paddingBottom: 14, letterSpacing: -0.7 },
   quickGrid: { flexDirection: 'row', flexWrap: 'wrap', paddingHorizontal: 12 },
   cta: { alignSelf: 'center', backgroundColor: C.text, borderRadius: 24, paddingHorizontal: 22, paddingVertical: 12, marginTop: 30 },
-  searchBox: { flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: '#2B2142', borderWidth: 1, borderColor: 'rgba(247,241,255,0.1)', borderRadius: 20, marginHorizontal: 16, marginTop: 12, paddingHorizontal: 18, height: 54 },
+  searchBox: { flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: '#2B2142', borderWidth: 1, borderColor: 'rgba(247,241,255,0.1)', borderRadius: 20, marginHorizontal: 16, marginTop: 12, paddingHorizontal: 18, height: 48, maxWidth: 474 },
   input: { flex: 1, color: '#F7F1FF', fontSize: 16, fontWeight: '500', height: '100%', outlineStyle: 'none' } as object,
   sectionTitle: { color: C.text, fontSize: 24, fontFamily: F.displayB, paddingHorizontal: 20, paddingTop: 20, paddingBottom: 10 },
   genreGrid: { flexDirection: 'row', flexWrap: 'wrap', paddingHorizontal: 12 },

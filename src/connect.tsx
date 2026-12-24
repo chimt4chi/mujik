@@ -12,6 +12,7 @@ import { authFetch } from './auth';
 import { hasPending } from './persist';
 import { reloadPlaylists } from './playlists';
 import { StoreContext, useStore, type Store } from './store';
+import { isTV } from './tv';
 import { Art, C, IconBtn } from './ui';
 
 type Playback = { title: string; artist: string; art?: string; playing: boolean; track?: Track; pos?: number; dur?: number } | null;
@@ -24,6 +25,7 @@ const Ctx = createContext<Connect>({ devices: [], me: '', remote: null, here: ''
 
 export const useConnect = () => useContext(Ctx);
 export const deviceName = () => {
+  if (isTV) return 'TV';
   if (Platform.OS !== 'web') return Platform.OS === 'ios' ? 'iPhone' : 'Android phone';
   const ua = navigator.userAgent;
   const os = /Android/.test(ua) ? 'Android' : /iPhone|iPad/.test(ua) ? 'iPhone' : /Mac/.test(ua) ? 'Mac' : /Windows/.test(ua) ? 'Windows' : 'computer';
@@ -122,7 +124,7 @@ export function ConnectProvider({ children }: { children: React.ReactNode }) {
           const list = (d.devices as Device[]).map((x) => ({ ...x, got, ...(hold && hold.id === x.id && hold.until > got && x.state ? { age: 0, state: { ...x.state, ...hold.patch } } : {}) }));
           setDevices(list);
           const playing = list.find((x) => x.state?.playing);
-          if (playing && !ref.current.store.playing) setActive(playing.id);
+          if (playing && !ref.current.store.playing && !ref.current.store.resolving) setActive(playing.id);
           for (const c of d.commands as Command[]) run(c);
           // liked songs or playlists changed somewhere else
           for (const [key, at] of Object.entries(d.versions as Record<string, number>)) {
@@ -179,8 +181,8 @@ export function ConnectProvider({ children }: { children: React.ReactNode }) {
       next: () => send(id, { type: 'next' }),
       prev: () => send(id, { type: 'prev' }),
       seek: (s) => send(id, { type: 'seek', s }),
-      // a song picked here plays on the device that has the music
-      playList: (list, i) => send(id, { type: 'transfer', queue: list.slice(i, i + 100), index: 0, pos: 0, shuffle: store.shuffle, repeat: store.repeat }),
+      // a song picked here plays on the device that has the music; one picked on a TV plays on the TV, and the other device pauses
+      playList: isTV ? store.playList : (list, i) => send(id, { type: 'transfer', queue: list.slice(i, i + 100), index: 0, pos: 0, shuffle: store.shuffle, repeat: store.repeat }),
     };
   }, [store, remote, now, send]);
 

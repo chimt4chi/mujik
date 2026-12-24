@@ -51,3 +51,20 @@ Save-Icon 'assets/favicon.png' 48 'rounded' 1.12 $false
 Save-Icon 'assets/splash-icon.png' 1024 'rounded' 1 $false
 Save-Icon 'assets/logo.png' 192 'rounded' 1.08 $false
 Save-Icon 'desktop/build/icon.png' 1024 'rounded' 1.05 $false
+# The wide picture on an Android TV's home screen
+$b = New-Object Drawing.Bitmap 320, 180
+$g = [Drawing.Graphics]::FromImage($b)
+$g.SmoothingMode = 'AntiAlias'; $g.PixelOffsetMode = 'HighQuality'; $g.TextRenderingHint = 'AntiAlias'
+$brush = New-Object Drawing.Drawing2D.LinearGradientBrush (New-Object Drawing.PointF -1, -1), (New-Object Drawing.PointF 321, 181), ([Drawing.ColorTranslator]::FromHtml('#4A2B6B')), ([Drawing.ColorTranslator]::FromHtml('#15101E'))
+$g.FillRectangle($brush, -1, -1, 322, 182)
+$k = 0.16
+foreach ($r in $bars) {
+  $w = $r[2] * $k; $h = $r[1] * $k
+  $g.FillPath((New-Object Drawing.SolidBrush ([Drawing.ColorTranslator]::FromHtml($r[3]))), (New-Capsule (88 + ($r[0] - 511) * $k - $w / 2) (90 - $h / 2) $w $h ($w / 2)))
+}
+$fonts = New-Object Drawing.Text.PrivateFontCollection
+$fonts.AddFontFile((Join-Path $root 'node_modules/@expo-google-fonts/bricolage-grotesque/800ExtraBold/BricolageGrotesque_800ExtraBold.ttf'))
+$style = [Drawing.FontStyle]([Enum]::GetValues([Drawing.FontStyle]) | Where-Object { $fonts.Families[0].IsStyleAvailable($_) } | Select-Object -First 1)
+$middle = New-Object Drawing.StringFormat; $middle.LineAlignment = 'Center'
+$g.DrawString('Mujik', (New-Object Drawing.Font $fonts.Families[0], 46, $style, ([Drawing.GraphicsUnit]::Pixel)), (New-Object Drawing.SolidBrush ([Drawing.ColorTranslator]::FromHtml('#F7F1FF'))), (New-Object Drawing.RectangleF 156, 0, 164, 180), $middle)
+$g.Dispose(); $b.Save((Join-Path $root 'assets/tv-banner.png'), [Drawing.Imaging.ImageFormat]::Png); $b.Dispose()

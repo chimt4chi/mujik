@@ -1,11 +1,12 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { setVideoOpen, setVideoReady, showVideoBadge, useVideoOpen } from './video';
-import { AppState, PermissionsAndroid, Platform } from 'react-native';
+import { AppState, DeviceEventEmitter, PermissionsAndroid, Platform } from 'react-native';
 import { API_BASE } from './config';
 import { createAudioPlayer, setAudioModeAsync, useAudioPlayerStatus } from 'expo-audio';
 import { Credit, Track, findAudio, findMusicVideos, suggestSongs, youtubeFind } from './api';
 import { yt, YTEvent } from './yt';
-import { runDue } from './timers';
+import { isTV } from './tv';
+import { after, runDue } from './timers';
 import { track as ping } from './analytics';
 import { extendListen, getHistory, loadHistory, recordListen } from './stats';
 import { loadDoc, saveDoc, flushDocs } from './persist';
@@ -151,8 +152,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const startedAt = useRef(0); // Unix seconds when the current track began playing (ListenBrainz listened_at)
 
   useEffect(() => {
-    setAudioModeAsync({ playsInSilentMode: true, shouldPlayInBackground: true, interruptionMode: 'doNotMix' }).catch(() => {});
-    if (Platform.OS === 'android' && Number(Platform.Version) >= 33) PermissionsAndroid.request('android.permission.POST_NOTIFICATIONS' as never).catch(() => {}); // lets the player notification show
+    // Must not claim the sound for itself: YouTube's player does, and the silent player losing it looks like a press on pause.
+    setAudioModeAsync({ playsInSilentMode: true, shouldPlayInBackground: true, interruptionMode: 'mixWithOthers' }).catch(() => {});
+    if (Platform.OS === 'android' && !isTV && Number(Platform.Version) >= 33) PermissionsAndroid.request('android.permission.POST_NOTIFICATIONS' as never).catch(() => {}); // lets the player notification show
     loadHistory();
     void loadPlaylists();
     loadDoc<Track[]>('favs').then((v) => Array.isArray(v) && setFavs(v));
@@ -176,6 +178,28 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   // Signing out unmounts this provider: stop whatever is playing.
   useEffect(() => () => { try { player.pause(); } catch {} yt.send({ t: 'stop' }); setVideoOpen(false); }, []);
   useEffect(() => { if (!ytMode && !resolving) setVideoOpen(false); }, [ytMode, resolving]);
+
+  /** Loads a video, and makes sure that it starts: a page that stopped answering, or a lost request, would otherwise stay silent for good. */
+  const started = useRef(true), unwatch = useRef(() => {});
+  const loadYt = useCallback((id: string, start = 0) => {
+    const cmd = { t: 'load' as const, id, ...(start > 1 ? { start } : {}) };
+    unwatch.current();
+    started.current = false;
+    yt.send(cmd);
+    if (Platform.OS === 'web') return; // a browser may be waiting for a click, which is not a fault
+    const song = curRef.current;
+    const watch = (ms: number, then: () => void) => {
+      unwatch.current = after(ms, () => { if (!started.current && !userPaused.current && ytModeRef.current && curRef.current === song) then(); });
+    };
+    watch(10_000, () => {
+      yt.send({ t: 'play' });
+      watch(8_000, () => {
+        if (AppState.currentState === 'active') { yt.reset(); yt.send({ t: 'vol', v: volRef.current }); } // a new page can only be put up while the app is on screen
+        yt.send(cmd);
+        watch(15_000, () => yt.onEvent({ error: -1, playing: false }));
+      });
+    });
+  }, []);
 
   const playAt = useCallback(async function run(i: number, startAt = 0): Promise<void> {
     const q = queueRef.current;
@@ -213,7 +237,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         ytModeRef.current = true; setYtMode(true);
         yt.send({ t: 'vol', v: volRef.current });
         ytAltRef.current = audio.ytAlt?.slice() || [];
-        yt.send({ t: 'load', id: audio.yt, ...(startAt > 1 ? { start: startAt } : {}) });
+        loadYt(audio.yt, startAt);
         ytIdRef.current = audio.yt;
         setResolving(false);
         setMessage('');
@@ -232,7 +256,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       setResolving(false);
       setMessage(`Couldn’t play “${t.title}”.`);
     }
-  }, []);
+  }, [loadYt]);
 
   const favsRef = useRef<Track[]>([]);
   useEffect(() => { favsRef.current = favs; }, [favs]);
@@ -306,7 +330,21 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       return resumes.current.length < 3 && resumes.current.push(now) > 0;
     };
     yt.onEvent = (e: YTEvent) => {
+      runDue(); // the silent player may be stuck; the song's own reports keep the timers going too
       if (!ytModeRef.current) return;
+      if (e.gone) {
+        const pos = ytPos.current;
+        switching.current = 0;
+        onVideo.current = videoShown.current = false; videoFor.current = ''; setVideoOpen(false); setVideoReady(false);
+        yt.send({ t: 'vol', v: volRef.current });
+        if (userPaused.current) { // carry on from here once play is pressed
+          unwatch.current();
+          setYtS((p) => ({ ...p, playing: false }));
+          setResume({ pos });
+        } else loadYt(ytIdRef.current, pos);
+        return;
+      }
+      if (e.playing) started.current = true;
       if (switching.current) {
         // show the song going on from where it was, not a pause at 0:00
         if (!e.start && !e.ended && e.error === undefined && !userPaused.current && Date.now() - switching.current < 8000) return;
@@ -325,12 +363,12 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       if (e.error !== undefined) {
         if (onVideo.current) {
           const other = videoAlts.current.shift();
-          if (other) { switching.current = Date.now(); yt.send({ t: 'load', id: other, ...(ytPos.current > 1 ? { start: ytPos.current } : {}) }); return; }
+          if (other) { switching.current = Date.now(); loadYt(other, ytPos.current); return; }
           onVideo.current = videoShown.current = false; setVideoOpen(false); // back to the audio upload
           setMessage('YouTube doesn’t allow this video to play here.'); setTimeout(() => setMessage(''), 4000);
         }
         const alt = ytAltRef.current.shift();
-        if (alt) { yt.send({ t: 'load', id: alt }); return; } // e.g. embedding disabled: try the next match
+        if (alt) { loadYt(alt); return; } // e.g. embedding disabled: try the next match
         const i = indexRef.current, t = queueRef.current[i];
         const giveUp = () => {
           if (++failsRef.current >= MAX_FAILS) { setMessage(STOPPED); return; }
@@ -347,7 +385,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           if (!first) return giveUp();
           ytAltRef.current = rest;
           setMessage('');
-          yt.send({ t: 'load', id: first });
+          loadYt(first);
         });
         return;
       }
@@ -355,7 +393,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       setYtS((p) => ({ playing: e.playing ?? p.playing, pos: e.pos ?? p.pos, dur: e.dur ?? p.dur }));
     };
     return () => { yt.onEvent = () => {}; };
-  }, [playAt, onEnded]);
+  }, [playAt, onEnded, loadYt]);
 
   const trackSecs = (queue[index]?.ms || 0) / 1000;
   const ownAt = useRef(0), lockOn = useRef(false);
@@ -375,6 +413,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       keepAlive.replace({ uri: `${API_BASE}/api/silence?s=${songSecs + 1}` });
       if (ytPos.current > 1) void keepAlive.seekTo(ytPos.current).catch(() => {});
       if (wanted.current) keepAlive.play();
+      // no connection for it: the short clip from the app itself keeps Android from suspending the app
+      return after(8000, () => { if (swapping.current && wanted.current && !keepAlive.playing) { silentFor.current = 0; loopSilence(); } });
     } catch {}
   }, [songSecs, ytS.playing]);
   const heard = useRef(false); // what it last reported
@@ -390,12 +430,13 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         wanted.current = true;
         swapping.current = true;
         silentFor.current = 0;
+        void setAudioModeAsync({ playsInSilentMode: true, shouldPlayInBackground: true, interruptionMode: 'mixWithOthers' }).catch(() => {}); // see above
         loopSilence();
         if (lockOn.current) keepAlive.updateLockScreenMetadata(lockMeta(queueRef.current[indexRef.current], favsRef.current)); // show the next song at once
       } catch {}
       return;
     }
-    void setAudioModeAsync({ playsInSilentMode: true, shouldPlayInBackground: true, interruptionMode: ytMode ? 'mixWithOthers' : 'doNotMix' }).catch(() => {});
+    void setAudioModeAsync({ playsInSilentMode: true, shouldPlayInBackground: true, interruptionMode: ytMode || resumeRef.current || !queueRef.current.length ? 'mixWithOthers' : 'doNotMix' }).catch(() => {});
     const t = queueRef.current[indexRef.current];
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
@@ -475,6 +516,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     const subs = [onRemote(player, skip)];
     if (keepAlive) subs.push(onRemote(keepAlive, (c) => {
       skip(c);
+      if (c.action === 'play' && resumeRef.current) return void playAt(indexRef.current, resumeRef.current.pos); // left over from before a restart
       if (!ytModeRef.current || resumeRef.current) return;
       if (c.action === 'seek' && typeof c.position === 'number' && silentFor.current) {
         const pos = Math.max(0, c.position);
@@ -490,8 +532,12 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         yt.send({ t: c.action });
       }
     }));
+    // After a restart there are no lock screen controls until something plays, so the Play key only reaches the open app.
+    subs.push(DeviceEventEmitter.addListener('onHWKeyEvent', (e: { eventType: string; eventKeyAction: number }) => {
+      if (e.eventKeyAction === 0 && (e.eventType === 'play' || e.eventType === 'playPause') && resumeRef.current) void playAt(indexRef.current, resumeRef.current.pos);
+    }));
     return () => subs.forEach((s) => s.remove());
-  }, [next, prev, toggleFav]);
+  }, [next, prev, toggleFav, playAt]);
   // Liked or unliked, here or on the lock screen: fill or empty the heart there.
   const curLiked = favs.some((f) => f.id === curId);
   useEffect(() => {
@@ -519,7 +565,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     const load = (id: string) => {
       switching.current = Date.now();
       setYtS((p) => ({ ...p, dur: 0 })); // the other cut has its own length
-      yt.send({ t: 'load', id, ...(ytPos.current > 1 ? { start: ytPos.current } : {}) });
+      loadYt(id, ytPos.current);
     };
     if (!videoOpen) {
       videoFor.current = '';
@@ -539,7 +585,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       onVideo.current = true;
       load(id);
     });
-  }, [videoOpen, ytMode, ytS.playing, curId]);
+  }, [videoOpen, ytMode, ytS.playing, curId, loadYt]);
 
   const position = resume ? resume.pos : resolving ? 0 : ytMode ? ytS.pos : status.currentTime;
   // until the player reports the real length, show the song's own: never the length of the previous audio (e.g. a 30 s preview)
@@ -585,7 +631,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   }, [saveNow]);
 
   const value = useMemo<Store>(() => ({
-    queue, index, resolving, current: queue[index] ?? null,
+    queue, index, resolving: between, current: queue[index] ?? null,
     playing, position, duration,
     message, preview, favs,
     playList, next, prev,
@@ -635,7 +681,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     requestOpen: (kind, track, credit) => setNavReq({ kind, track, credit, n: Date.now() }),
     clearNav: () => setNavReq(null),
     lyricsOpen, setLyricsOpen, queueOpen, setQueueOpen, hasVideo: ytMode,
-  }), [refill, lyricsOpen, queueOpen, queue, index, playing, position, duration, shuffle, repeat, navReq, message, preview, favs, volume, playList, playAt, next, prev]);
+  }), [refill, lyricsOpen, queueOpen, queue, index, between, playing, position, duration, shuffle, repeat, navReq, message, preview, favs, volume, playList, playAt, next, prev]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
