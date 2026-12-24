@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Animated, Image, TurboModuleRegistry, View } from 'react-native';
-import { VIDEO_CROP, useVideoBadge, useVideoOpen, useVideoReady, useVideoRect, videoScroll } from './video';
+import { Animated, TurboModuleRegistry, View } from 'react-native';
+import { VIDEO_CROP, useVideoOpen, useVideoReady, useVideoRect, videoScroll } from './video';
 import { WebView as RNWebView } from 'react-native-webview';
 
 import { isTV } from './tv';
@@ -67,7 +67,6 @@ export function YouTubeHost() {
   const open = useVideoOpen();
   const at = useVideoRect();
   const ready = useVideoReady();
-  const badge = useVideoBadge();
   const placed = open && !!at, top = at?.clip ?? 0;
   // the outer box cuts off what scrolls under the header, the middle one is the picture's place, the inner one holds YouTube's page
   return (
@@ -100,7 +99,6 @@ export function YouTubeHost() {
         onRenderProcessGone={() => { renew(); yt.onEvent({ gone: true }); }}
       />
       </View>
-      {placed && !!badge && <Image source={{ uri: badge }} style={{ position: 'absolute', left: at.w / 2 - 38, top: at.h / 2 - 38, width: 76, height: 76, borderRadius: 38 }} />}
       </Animated.View>
     </View>
   );

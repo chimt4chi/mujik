@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { setVideoOpen, setVideoReady, showVideoBadge, useVideoOpen } from './video';
+import { hideVideo, revealVideo, setVideoOpen, useVideoOpen, videoJumped, videoStarted } from './video';
 import { AppState, DeviceEventEmitter, PermissionsAndroid, Platform } from 'react-native';
 import { API_BASE } from './config';
 import { createAudioPlayer, setAudioModeAsync, useAudioPlayerStatus } from 'expo-audio';
@@ -49,6 +49,10 @@ type Store = {
   seek: (sec: number) => void;
   /** the current song is playing through YouTube, so it has a video to show */
   hasVideo: boolean;
+  /** the video is on, here or on the device being controlled */
+  videoOn: boolean;
+  /** Shows or hides it there. */
+  showVideo: (on: boolean) => void;
   volume: number;
   setVolume: (v: number) => void;
   toggleFav: (t: Track) => void;
@@ -103,6 +107,8 @@ const lockMeta = (t: Track | undefined, favs: Track[]) => ({
 const SESSION = 'mujik.session';
 const MAX_FAILS = 3;
 const STOPPED = 'Several songs wouldn’t play, so playback stopped. Pick a song to try again.';
+
+const seekYt = (s: number) => { yt.send({ t: 'seek', s }); videoJumped(); };
 
 export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [queue, setQueue] = useState<Track[]>([]);
@@ -218,7 +224,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     yt.send({ t: 'stop' });
     ytModeRef.current = false; setYtMode(false); setYtS({ playing: false, pos: 0, dur: 0 });
     switching.current = 0;
-    videoFor.current = ''; onVideo.current = videoShown.current = false; setVideoReady(false);
+    videoFor.current = ''; onVideo.current = videoShown.current = false; hideVideo();
     setPreview(false);
     setMessage('Loading…');
     try {
@@ -316,7 +322,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   }, [playAt, next]);
   const prev = useCallback(() => {
     if (ytModeRef.current) {
-      if (ytPos.current > 3 || indexRef.current <= 0) yt.send({ t: 'seek', s: 0 });
+      if (ytPos.current > 3 || indexRef.current <= 0) seekYt(0);
       else playAt(indexRef.current - 1);
     } else if (player.currentTime > 3 || indexRef.current <= 0) player.seekTo(0);
     else playAt(indexRef.current - 1);
@@ -335,7 +341,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       if (e.gone) {
         const pos = ytPos.current;
         switching.current = 0;
-        onVideo.current = videoShown.current = false; videoFor.current = ''; setVideoOpen(false); setVideoReady(false);
+        onVideo.current = videoShown.current = false; videoFor.current = ''; setVideoOpen(false); hideVideo();
         yt.send({ t: 'vol', v: volRef.current });
         if (userPaused.current) { // carry on from here once play is pressed
           unwatch.current();
@@ -353,8 +359,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       if (e.pos !== undefined) ytPos.current = e.pos;
       if (e.playing) failsRef.current = 0;
       // paused, YouTube draws its own button over the picture: the cover takes its place until the song goes on
-      if (e.playing === false) setVideoReady(false);
-      else if (e.start && videoShown.current) { showVideoBadge(curRef.current?.art || ''); setVideoReady(true); }
+      if (e.playing === false) hideVideo();
+      else if (e.start) { videoStarted(); if (videoShown.current) revealVideo(); }
       // The page can be paused by Android when the app goes to the background. If nobody asked for that, start it again.
       if (e.playing === false && !e.ended && e.error === undefined && !userPaused.current && AppState.currentState !== 'active' && allowResume()) {
         yt.send({ t: 'play' }); // straight away: Android holds back JS timers while the screen is locked
@@ -486,7 +492,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           if (Math.abs(st.currentTime - expected) > 2.5) { // moved with the lock screen's seek bar
             syncedAt.current = now;
             ytPos.current = st.currentTime;
-            yt.send({ t: 'seek', s: st.currentTime });
+            seekYt(st.currentTime);
           } else if (Math.abs(st.currentTime - ytPos.current) > 3) { // the song was moved in the app, or buffered
             syncedAt.current = now;
             void keepAlive.seekTo(ytPos.current).catch(() => {});
@@ -523,7 +529,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         syncedAt.current = Date.now() + 3000; // time for the song to get there; until then its old position must not pull the bar back
         seen.current = { pos, at: Date.now() };
         ytPos.current = pos;
-        yt.send({ t: 'seek', s: pos });
+        seekYt(pos);
         setYtS((p) => ({ ...p, pos }));
       } else if (c.action === 'play' || c.action === 'pause') {
         const on = c.action === 'play';
@@ -569,7 +575,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     };
     if (!videoOpen) {
       videoFor.current = '';
-      videoShown.current = false; setVideoReady(false);
+      videoShown.current = false; hideVideo();
       if (onVideo.current) { onVideo.current = false; load(ytIdRef.current); }
       return;
     }
@@ -580,7 +586,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       if (!id) { setVideoOpen(false); setMessage('No music video found for this song.'); setTimeout(() => setMessage(''), 4000); return; }
       videoAlts.current = others;
       videoShown.current = true;
-      if (id === ytIdRef.current) { showVideoBadge(t.art); setVideoReady(true); return; }
+      if (id === ytIdRef.current) { revealVideo(); return; }
       ytAltRef.current = [ytIdRef.current, ...ytAltRef.current]; // if the video refuses to embed, go back to the audio
       onVideo.current = true;
       load(id);
@@ -669,7 +675,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     playRadio: (t) => { failsRef.current = 0; queueRef.current = [t]; setQueue(queueRef.current); void playAt(0); void refill(); },
     playNext: (t) => { const q = queueRef.current, at = Math.min(q.length, indexRef.current + 1); queueRef.current = [...q.slice(0, at), t, ...q.slice(at)]; setQueue(queueRef.current); setMessage(`“${t.title}” will play next`); },
     togglePlay: () => (failsRef.current = 0, userPaused.current = playing, resumeRef.current) ? void playAt(indexRef.current, resumeRef.current.pos) : (ytModeRef.current ? yt.send({ t: playing ? 'pause' : 'play' }) : playing ? player.pause() : player.play()),
-    seek: (s) => { if (resumeRef.current) setResume({ pos: s }); else if (ytModeRef.current) { yt.send({ t: 'seek', s }); setYtS((p) => ({ ...p, pos: s })); } else void player.seekTo(s); },
+    seek: (s) => { if (resumeRef.current) setResume({ pos: s }); else if (ytModeRef.current) { seekYt(s); setYtS((p) => ({ ...p, pos: s })); } else void player.seekTo(s); },
     volume,
     setVolume: (v) => { const x = Math.max(0, Math.min(1, v)); player.volume = x; volRef.current = x; yt.send({ t: 'vol', v: x }); setVolumeState(x); },
     isFav: (t) => favs.some((f) => f.id === t.id),
@@ -680,7 +686,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     navReq,
     requestOpen: (kind, track, credit) => setNavReq({ kind, track, credit, n: Date.now() }),
     clearNav: () => setNavReq(null),
-    lyricsOpen, setLyricsOpen, queueOpen, setQueueOpen, hasVideo: ytMode,
+    lyricsOpen, setLyricsOpen, queueOpen, setQueueOpen, videoOn: videoOpen,
+    // a song left from last time has one too, it only has to start first
+    hasVideo: ytMode || (!!resume && !!queue[index]?.yt),
+    showVideo: (on) => { if (on && resumeRef.current) void playAt(indexRef.current, resumeRef.current.pos); if (on) setLyricsOpen(false); setVideoOpen(on); },
   }), [refill, lyricsOpen, queueOpen, queue, index, between, playing, position, duration, shuffle, repeat, navReq, message, preview, favs, volume, playList, playAt, next, prev]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from 'react';
-import { VIDEO_CROP, useVideoBadge, useVideoOpen, useVideoReady, useVideoRect, videoScroll } from './video';
+import { VIDEO_CROP, useVideoOpen, useVideoReady, useVideoRect, videoScroll } from './video';
 import { isTV } from './tv';
 import { yt } from './yt';
 
@@ -57,7 +57,6 @@ export function YouTubeHost() {
   const open = useVideoOpen();
   const at = useVideoRect();
   const ready = useVideoReady();
-  const badge = useVideoBadge();
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const id = videoScroll.addListener(({ value }) => { if (box.current) box.current.style.transform = `translateY(${-value}px)`; });
@@ -73,9 +72,5 @@ export function YouTubeHost() {
   }, React.createElement('div', {
     ref: box,
     style: placed ? { position: 'absolute', left: at.x, top: at.y - top, width: at.w, height: at.h, borderRadius: isTV ? 0 : 24, overflow: 'hidden', background: '#000' } : { ...fill, top: 0, bottom: 0 },
-  }, React.createElement('div', { style: { ...fill, top: placed ? -VIDEO_CROP : 0, bottom: placed ? -VIDEO_CROP : 0 } }, React.createElement('div', { id: 'mujik-yt' })),
-  placed ? React.createElement('img', {
-    src: badge || undefined, alt: '',
-    style: { position: 'absolute', left: '50%', top: '50%', width: 76, height: 76, margin: '-38px 0 0 -38px', borderRadius: 38, objectFit: 'cover', visibility: badge ? 'visible' : 'hidden' },
-  }) : null));
+  }, React.createElement('div', { style: { ...fill, top: placed ? -VIDEO_CROP : 0, bottom: placed ? -VIDEO_CROP : 0 } }, React.createElement('div', { id: 'mujik-yt' }))));
 }

@@ -380,8 +380,8 @@ function SeekBar() {
 }
 /** A few lines next to the cover. OK opens them all. */
 function Lines({ onOpen }: { onOpen: () => void }) {
-  const { data, lines, active, scripts, script } = useLyrics();
-  if (data === undefined) return null;
+  const { data, failed, lines, active, scripts, script } = useLyrics();
+  if (data === undefined) return failed ? <Text style={{ color: C.faint, fontSize: d(15) }}>Couldn’t load the lyrics. Trying again…</Text> : null;
   if (!data) return <Text style={{ color: C.faint, fontSize: d(15) }}>No lyrics found for this song.</Text>;
   if (!lines.length) return <View style={{ flexDirection: 'row' }}><Button label="Read the lyrics" icon="reader-outline" onPress={onOpen} /></View>;
   const at = Math.max(0, active);
@@ -414,7 +414,7 @@ const LyricRow = memo(function LyricRow({ i, text, on, picked, put }: { i: numbe
  * remote never leaves it, and the lines are moved as one picture by the system, which stays smooth on a slow TV.
  */
 function LyricsPage({ onClose }: { onClose: () => void }) {
-  const { data, lines, active, offset } = useLyrics();
+  const { data, failed, lines, active, offset } = useLyrics();
   const title = useTv((s) => s.current?.title), playing = useTv((s) => s.playing);
   const timed = lines.length > 0;
   const rows = useMemo(() => (timed ? lines.map((l) => l.text) : (data?.plain || '').split('\n')), [timed, lines, data]);
@@ -457,7 +457,7 @@ function LyricsPage({ onClose }: { onClose: () => void }) {
       </View>
       <Focusable grab label="Lyrics" onPress={ok} style={{ flex: 1, borderWidth: 0 }}>
         <View onLayout={(e) => setRoom(e.nativeEvent.layout.height)} style={{ flex: 1, overflow: 'hidden' }}>
-          {data === undefined ? <Note>{LOADING}</Note> : !data ? <Note>No lyrics found for this song.</Note> : (
+          {data === undefined ? <Note>{failed ? 'Couldn’t load the lyrics. Trying again…' : LOADING}</Note> : !data ? <Note>No lyrics found for this song.</Note> : (
             <Animated.View style={{ position: 'absolute', top: 0, left: 0, right: 0, transform: [{ translateY: y }] }}>
               {rows.map((text, i) => <LyricRow key={i} i={i} text={text} on={timed && i === active} picked={i === picked} put={put} />)}
             </Animated.View>
@@ -516,7 +516,7 @@ function Player({ go, active, lyrics, setLyrics }: { go: Go; active: boolean; ly
         <RoundBtn icon="repeat" label={repeat === 'one' ? 'Repeat one song' : 'Repeat'} color={repeat === 'off' ? undefined : repeat === 'one' ? C.mint : C.amber} onPress={() => snap.cycleRepeat()} />
         <RoundBtn icon={liked ? 'heart' : 'heart-outline'} label={liked ? 'Unlike' : 'Like'} color={liked ? C.green : undefined} onPress={() => { if (snap.current) snap.toggleFav(snap.current); }} />
         <RoundBtn icon="list" label="Queue" onPress={() => go.open({ title: 'Up next', load: async () => ({ tracks: snap.queue.slice(snap.index + 1) }) })} />
-        {hasVideo && <RoundBtn icon="videocam-outline" label="Video" onPress={() => setVideoOpen(true)} />}
+        {hasVideo && <RoundBtn icon="videocam-outline" label="Video" onPress={() => snap.showVideo(!snap.videoOn)} />}
       </View>
     </View>
   );
@@ -605,7 +605,6 @@ function Frame() {
   }, []);
   /** Closes the pages on top, for the keys that jump somewhere else. */
   const leave = () => { setVideoOpen(false); setLyrics(false); [...drops.current].reverse().forEach((f) => f()); drops.current = []; setLayers([]); };
-  const videoOn = useVideoOpen();
   // a browser needs a moment to take the closed pages out of its history
   const later = (t: Tab) => { if (Platform.OS === 'web' && layers.length) setTimeout(() => setTab(t), 150); else setTab(t); };
   const player = useCallback(() => add({ player: true }), [add]);
@@ -632,7 +631,7 @@ function Frame() {
     if (a === 'lyrics' || a === 'video') {
       if (!snap.current || (a === 'video' && !snap.hasVideo)) return true;
       if (!inPlayer) player();
-      if (a === 'video') { setLyrics(false); setVideoOpen(!videoOn); } else { setVideoOpen(false); setLyrics(!lyrics); }
+      if (a === 'video') { setLyrics(false); snap.showVideo(!snap.videoOn); } else { setVideoOpen(false); setLyrics(!lyrics); }
     } else if (a === 'queue') go.open({ title: 'Up next', load: async () => ({ tracks: snap.queue.slice(snap.index + 1) }) });
     else if (a === 'help') { leave(); later('account'); }
     else if (a === 'home' || a === 'search' || a === 'liked' || a === 'playlists') { leave(); later(a); }

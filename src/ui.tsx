@@ -10,6 +10,7 @@ import { Icon } from './icon';
 import { setVideoOpen, useVideoOpen } from './video';
 import { Ghost, LinesGhost, Loader } from './loading';
 import { pushBack } from './back';
+import { after } from './timers';
 import { SCRIPT_NAMES, Script } from './translit';
 import { UserError, Credit, artistCredits, resolveArtistId, ArtistPage, Group, Playlist, SearchAll, Track, albumTracks, artistPage, artistPhoto, releaseTracks, findArtistId, playlistTracks, findCover, getLyrics, lyricScripts, lyricsIn, Lyrics, artistInfo, ArtistInfo, tasteSongs , SongStats, songStats, downloadLink } from './api';
 import { useStore } from './store';
@@ -867,6 +868,7 @@ AsyncStorage.getItem(LETTERS_KEY).then((v) => { if (v === 'latin' || v === 'deva
 export function useLyrics() {
   const { current, position, duration } = useStore();
   const [own, setData] = useState<Lyrics | null | undefined>(undefined); // undefined = loading
+  const [failed, setFailed] = useState(false); // could not be reached so far
   const wanted = useSyncExternalStore((f) => { lettersSubs.add(f); return () => { lettersSubs.delete(f); }; }, () => letters, () => null);
   const data = useMemo(() => (own && wanted ? lyricsIn(own, wanted) : own), [own, wanted]);
   const scripts = useMemo(() => (own ? lyricScripts(own) : []), [own]);
@@ -880,10 +882,19 @@ export function useLyrics() {
     if (!current) return;
     let live = true;
     // switching between audio and video keeps the lyrics up while the version for the new length is picked
-    if (loadedFor.current !== id) setData(undefined);
+    if (loadedFor.current !== id) { setData(undefined); setFailed(false); }
     loadedFor.current = id;
-    getLyrics(current, duration).then((l) => live && setData(l)).catch(() => live && setData(null));
-    return () => { live = false; };
+    let cancel = () => {};
+    // a request that fails says nothing about the song: it is made again, a little later each time
+    const load = (wait: number) => {
+      getLyrics(current, duration).then((l) => { if (live) { setData(l); setFailed(false); } }).catch(() => {
+        if (!live) return;
+        setFailed(true);
+        cancel = after(wait, () => load(Math.min(60_000, wait * 2)));
+      });
+    };
+    load(3000);
+    return () => { live = false; cancel(); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id, Math.round(duration)]); // re-pick the version once the real length of the audio is known
   const [, bump] = useState(0);
@@ -893,7 +904,7 @@ export function useLyrics() {
   const offset = lyricOffsets.get(nudgeKey) || 0;
   let active = -1;
   for (let i = 0; i < lines.length && lines[i].t <= position + offset + 0.2; i++) active = i;
-  return { data, lines, offset, nudgeKey, active, refresh, scripts, script };
+  return { data, failed: failed && data === undefined, lines, offset, nudgeKey, active, refresh, scripts, script };
 }
 /** Keeps the line being sung in view with one slow, even movement. Scrolling by hand is left alone for a few seconds. */
 function useFollow() {
@@ -946,7 +957,7 @@ const LyricLine = memo(function LyricLine({ text, on, fade }: { text: string; on
 /** The lyrics themselves. Desktop shows this in place of the page content (the real player bar stays below); mobile wraps it in a modal. */
 export function LyricsView({ onClose, withControls, fullscreen, onToggleFull }: { onClose: () => void; withControls?: boolean; fullscreen?: boolean; onToggleFull?: () => void }) {
   const { current, seek } = useStore();
-  const { data, lines, offset, nudgeKey, active, refresh, scripts, script } = useLyrics();
+  const { data, failed, lines, offset, nudgeKey, active, refresh, scripts, script } = useLyrics();
   const { scroll, follow, hands } = useFollow();
   const ys = useRef<number[]>([]);
   const opened = useRef(false);
@@ -987,7 +998,7 @@ export function LyricsView({ onClose, withControls, fullscreen, onToggleFull }: 
         <IconBtn name="close" size={24} color={C.text} onPress={onClose} />
       </View>
       <View style={{ flex: 1, minHeight: 0 }}>
-        {data === undefined ? <LinesGhost />
+        {failed ? <EmptyState icon="reader-outline" title="Couldn’t load the lyrics" text="Check your connection. Trying again…" /> : data === undefined ? <LinesGhost />
           : !data ? <EmptyState icon="reader-outline" title="No lyrics found" text="We couldn’t find lyrics for this song." />
           : (
             <ScrollView ref={scroll} {...hands} scrollEventThrottle={16} contentContainerStyle={{ paddingHorizontal: 18, paddingTop: 68, paddingBottom: 320, maxWidth: 780, width: '100%', alignSelf: 'center' }} showsVerticalScrollIndicator={false}>
@@ -1148,10 +1159,9 @@ export function QueuePanel() {
 }
 /** Shows or hides the video of the song playing; absent when the song has none. */
 export function VideoButton({ size }: { size?: number }) {
-  const { hasVideo, setLyricsOpen } = useStore();
-  const open = useVideoOpen();
+  const { hasVideo, videoOn, showVideo } = useStore();
   if (!hasVideo) return null;
-  return <IconBtn name="videocam-outline" size={size} color={open ? C.green : C.dim} onPress={() => { if (!open) setLyricsOpen(false); setVideoOpen(!open); }} />;
+  return <IconBtn name="videocam-outline" size={size} label="Video" color={videoOn ? C.green : C.dim} onPress={() => showVideo(!videoOn)} />;
 }
 
 /* ---------- Desktop: the player docked along the bottom ---------- */

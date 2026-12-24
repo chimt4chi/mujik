@@ -12,13 +12,14 @@ import { authFetch } from './auth';
 import { hasPending } from './persist';
 import { reloadPlaylists } from './playlists';
 import { StoreContext, useStore, type Store } from './store';
+import { press } from './shortcuts';
 import { isTV } from './tv';
 import { Art, C, IconBtn } from './ui';
 
-type Playback = { title: string; artist: string; art?: string; playing: boolean; track?: Track; pos?: number; dur?: number } | null;
+type Playback = { title: string; artist: string; art?: string; playing: boolean; track?: Track; pos?: number; dur?: number; /** whether its video is on; missing when it has none */ video?: boolean } | null;
 type Device = { id: string; name: string; state: Playback; age?: number; got?: number };
 type Handover = { queue: Track[]; index: number; pos: number; shuffle: boolean; repeat: 'off' | 'all' | 'one' };
-type Command = { type: 'toggle' | 'next' | 'prev' | 'pause' } | { type: 'seek'; s: number } | ({ type: 'transfer' } & Handover) | { type: 'handoff'; to: string };
+type Command = { type: 'toggle' | 'next' | 'prev' | 'pause' } | { type: 'seek'; s: number } | ({ type: 'transfer' } & Handover) | { type: 'handoff'; to: string } | { type: 'video'; on: boolean };
 
 type Connect = { devices: Device[]; me: string; remote: Device | null; here: string; send: (to: string, cmd: Command) => void; playOn: (to: string) => void; setOpen: (v: boolean) => void };
 const Ctx = createContext<Connect>({ devices: [], me: '', remote: null, here: '', send: () => {}, playOn: () => {}, setOpen: () => {} });
@@ -102,6 +103,7 @@ export function ConnectProvider({ children }: { children: React.ReactNode }) {
     else if (c.type === 'seek') s.seek(c.s);
     else if (c.type === 'transfer') s.adopt(c);
     else if (c.type === 'handoff') playOn(c.to);
+    else if (c.type === 'video' && s.hasVideo && s.videoOn !== c.on) press('video'); // the page around the video differs per device
   }, [playOn]);
 
   useEffect(() => {
@@ -115,7 +117,7 @@ export function ConnectProvider({ children }: { children: React.ReactNode }) {
         myId.current ||= await deviceId();
         const s = ref.current.store;
         const state: Playback = s.current
-          ? { title: s.current.title, artist: s.current.artist, art: s.current.art, playing: s.playing, track: s.current, pos: s.position, dur: s.duration }
+          ? { title: s.current.title, artist: s.current.artist, art: s.current.art, playing: s.playing, track: s.current, pos: s.position, dur: s.duration, ...(s.hasVideo ? { video: s.videoOn } : {}) }
           : null;
         const r = await post('/api/me/devices', { id: myId.current, name: deviceName(), state });
         if (r.ok && !stopped) {
@@ -146,7 +148,7 @@ export function ConnectProvider({ children }: { children: React.ReactNode }) {
   }, [run]);
 
   // Tell the others at once when the song or play state changes, or the list is opened.
-  useEffect(() => { poll.current(); }, [store.current?.id, store.playing, open]);
+  useEffect(() => { poll.current(); }, [store.current?.id, store.playing, store.videoOn, store.hasVideo, open]);
   // Android holds back timers while the phone is locked; the player's own progress keeps the reports going there.
   const beat = Math.floor(store.position / 3);
   useEffect(() => { if (Platform.OS !== 'web') poll.current(); }, [beat]);
@@ -175,7 +177,10 @@ export function ConnectProvider({ children }: { children: React.ReactNode }) {
     const pos = Math.min(posOf(remote), dur || Infinity);
     return {
       ...store,
-      current: st.track!, playing: st.playing, position: pos, duration: dur, resolving: false, preview: false, hasVideo: false,
+      current: st.track!, playing: st.playing, position: pos, duration: dur, resolving: false, preview: false,
+      // the picture belongs to the device that plays the song
+      hasVideo: st.video !== undefined, videoOn: !!st.video,
+      showVideo: (on) => { expect(id, { video: on }); send(id, { type: 'video', on }); if (on && Platform.OS !== 'web') store.notify(`Showing the video on ${remote.name}`); },
       togglePlay: () => send(id, { type: 'toggle' }),
       pause: () => send(id, { type: 'pause' }),
       next: () => send(id, { type: 'next' }),
@@ -237,7 +242,7 @@ export function RemoteBar() {
   return (
     <View style={{ marginHorizontal: 12, marginBottom: 8, paddingVertical: 6, paddingLeft: 14, paddingRight: 6, borderRadius: 18, backgroundColor: '#1F3A3A', flexDirection: 'row', alignItems: 'center', gap: 10 }}>
       <Pressable onPress={() => setOpen(true)} style={{ flex: 1, minWidth: 0 }}>
-        <Text numberOfLines={1} style={{ color: C.mint, fontWeight: '700', fontSize: 13 }}>{remote.state.playing ? 'Playing on' : 'Paused on'} {remote.name}</Text>
+        <Text numberOfLines={1} style={{ color: C.mint, fontWeight: '700', fontSize: 13 }}>{remote.state.video ? 'Video on' : remote.state.playing ? 'Playing on' : 'Paused on'} {remote.name}</Text>
       </Pressable>
       <Pressable onPress={() => send(remote.id, { type: 'handoff', to: me })} style={{ paddingHorizontal: 12, paddingVertical: 6, borderRadius: 14, backgroundColor: C.green }}>
         <Text style={{ color: '#1A0F14', fontWeight: '800', fontSize: 12 }}>Play here</Text>

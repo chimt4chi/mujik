@@ -496,8 +496,8 @@ function Shell() {
     else if (a === 'queue') { if (wide) store.setQueueOpen(!store.queueOpen); else { setPlayerOpen(false); go({ tab: 'library', lib: 'queue' }); } }
     else if (a === 'video') {
       if (!store.hasVideo) return true;
-      if (!videoOpen) { store.setLyricsOpen(false); if (!wide) setPlayerOpen(true); }
-      setVideoOpen(!videoOpen);
+      if (!store.videoOn && !wide) setPlayerOpen(true);
+      store.showVideo(!store.videoOn);
     } else if (a === 'close') {
       if (videoOpen) setVideoOpen(false);
       else if (store.lyricsOpen) store.setLyricsOpen(false);

@@ -12,19 +12,27 @@ export const useVideoOpen = () => useSyncExternalStore(subscribe, () => open, ()
 
 /** The video itself is running, rather than still loading or paused. Until then the cover stays in its place. */
 let ready = false;
-export const setVideoReady = (v: boolean) => { if (v !== ready) { ready = v; tell(); } };
+let started = 0;
+let wanted = false; // to be shown, at once or when the button has gone
+let reveal: ReturnType<typeof setTimeout> | undefined;
+const setReady = (v: boolean) => { if (v !== ready) { ready = v; tell(); } };
+export const hideVideo = () => { wanted = false; clearTimeout(reveal); setReady(false); };
 export const useVideoReady = () => useSyncExternalStore(subscribe, () => open && ready, () => false);
 
-/** The cover, made small, over the middle of the picture for the first seconds: YouTube shows its own pause sign there after every
- * start and no setting turns that off. */
-let badge = '';
-let badgeTimer: ReturnType<typeof setTimeout> | undefined;
-export const showVideoBadge = (art: string) => {
-  clearTimeout(badgeTimer);
-  badge = art; tell();
-  badgeTimer = setTimeout(() => { badge = ''; tell(); }, 3800);
+/** YouTube shows its own play/pause button for the first seconds after every start and jump, and no setting turns that off. So the
+ * cover stays until the button has gone. */
+const BUTTON_MS = 4000;
+export const videoStarted = () => { started = Date.now(); };
+export const revealVideo = () => {
+  wanted = true;
+  clearTimeout(reveal);
+  const wait = started + BUTTON_MS - Date.now();
+  if (wait <= 0) { setReady(true); return; }
+  setReady(false);
+  reveal = setTimeout(() => setReady(true), wait);
 };
-export const useVideoBadge = () => useSyncExternalStore(subscribe, () => badge, () => '');
+/** A skip brings the button back before YouTube reports anything, so the cover does not wait for that. */
+export const videoJumped = () => { videoStarted(); if (wanted) revealVideo(); };
 
 /** Where the player should sit, in window coordinates, reported by the page that makes room for it. Nothing is drawn above `clip`. */
 export type Rect = { x: number; y: number; w: number; h: number; clip?: number };

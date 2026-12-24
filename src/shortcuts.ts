@@ -12,7 +12,7 @@ const ACTS: Record<string, Act> = {
   ' ': 'toggle', k: 'toggle', 'ctrl+arrowright': 'next', n: 'next', 'ctrl+arrowleft': 'prev', p: 'prev',
   'shift+arrowright': 'forward', 'shift+arrowleft': 'back', arrowright: 'forward5', arrowleft: 'back5', arrowup: 'louder', arrowdown: 'quieter',
   m: 'mute', s: 'shuffle', r: 'repeat', f: 'like', '/': 'search', 'ctrl+k': 'search', l: 'lyrics', q: 'queue', v: 'video',
-  1: 'home', 2: 'search', 3: 'liked', 4: 'playlists', '?': 'help', escape: 'close',
+  video: 'video', 1: 'home', 2: 'search', 3: 'liked', 4: 'playlists', '?': 'help', escape: 'close',
 };
 export const actFor = (key: string): Act | undefined => ACTS[key];
 /** What the help window lists. */
@@ -46,7 +46,8 @@ export function playerAct(a: Act, c: {
 
 const HOLD = /^(shift\+)?arrow|^backspace$/; // held down, these go on; the others count once
 const listeners: ((key: string) => boolean | void)[] = [];
-const press = (key: string) => [...listeners].reverse().some((f) => f(key));
+/** Does what the key does, wherever the app is. */
+export const press = (key: string) => [...listeners].reverse().some((f) => f(key));
 function listen(): () => void {
   if (Platform.OS !== 'web') {
     const sub = DeviceEventEmitter.addListener('mujikKey', (key: string) => { press(key); });

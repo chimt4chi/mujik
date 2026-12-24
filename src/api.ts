@@ -706,6 +706,13 @@ async function lrclib(params: Record<string, string>): Promise<LrcCand[]> {
   } finally { done(); }
 }
 
+/** One version of the lyrics, by way of our own server. */
+async function ownLyrics(title: string, artist: string, secs: number): Promise<LrcCand[]> {
+  const r = await verome('/api/lyrics', { title, artist, ...(secs > 0 ? { duration: Math.round(secs) } : {}) });
+  if (!r?.success) throw new Error('Lyrics unavailable');
+  return [{ duration: r.duration, syncedLyrics: r.syncedLyrics || undefined, plainLyrics: r.plainLyrics || undefined }];
+}
+
 /** The version whose first and middle lines start closest to the median of all versions (ties: closest length). */
 function typical(cands: LrcCand[]): { c: LrcCand; lines: LyricLine[] } | undefined {
   const all = cands.map((c) => ({ c, lines: parseLrc(c.syncedLyrics!) })).filter((x) => x.lines.length);
@@ -727,7 +734,9 @@ export async function getLyrics(t: Track, playing = 0): Promise<Lyrics | null> {
     const title = t.title.replace(/\s*[\(\[].*?(from|feat|ft|remix|version|remaster).*?[\)\]]/gi, '').trim() || t.title;
     const artist = (t.artists?.[0]?.name || t.artist.split(/,| & /)[0]).trim();
     hit = lrclib({ track_name: title, artist_name: artist })
-      .then((r) => (r.length ? r : lrclib({ q: `${title} ${artist}` })));
+      .then((r) => (r.length ? r : lrclib({ q: `${title} ${artist}` })))
+      // out of reach from here: our own server asks for us
+      .catch(() => ownLyrics(title, artist, playing || t.ms / 1000));
     lyricsCache.set(t.id, hit);
     hit.catch(() => lyricsCache.delete(t.id)); // network failure: allow a retry
   }
