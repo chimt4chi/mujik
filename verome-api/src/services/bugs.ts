@@ -40,6 +40,7 @@ export async function signedByOwner(req: Request, body: string, key = BUGS_KEY):
   if (!key || !sign || !(Math.abs(Date.now() - at) < 5 * 60_000)) return false;
   try {
     const url = new URL(req.url);
+    url.searchParams.delete("path"); // Vercel adds it (from the file name "[...path]"), so the sender could not sign it
     const pub = await crypto.subtle.importKey("jwk", { kty: "EC", crv: "P-256", x: key.x, y: key.y }, { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"]);
     return await crypto.subtle.verify({ name: "ECDSA", hash: "SHA-256" }, pub, bytes(sign), new TextEncoder().encode(`${req.method}\n${url.pathname}${url.search}\n${at}\n${body}`));
   } catch { return false; }
