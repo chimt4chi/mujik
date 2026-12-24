@@ -16,12 +16,11 @@ export async function handleSearch(req: Request, searchParams: URLSearchParams, 
   const withFallback = searchParams.get("fallback") !== "0";
 
   let region = searchParams.get("region") || searchParams.get("gl") || undefined;
-  let language = searchParams.get("language") || searchParams.get("hl") || undefined;
+  // English unless asked otherwise: in the listener's own language, titles and names come in other letters ("वफ़ा ने बेवफाई"),
+  // and lyrics, videos and covers are filed under the Latin ones.
+  const language = searchParams.get("language") || searchParams.get("hl") || "en";
 
-  if (!region) {
-    const detected = await detectRegionFromIP(req);
-    if (detected) { region = detected.country; if (!language) language = detected.language; }
-  }
+  if (!region) region = (await detectRegionFromIP(req))?.country;
 
   if (!query && !continuationToken) return error("Missing 'q' or 'continuationToken'");
 

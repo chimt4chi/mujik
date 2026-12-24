@@ -1215,14 +1215,8 @@ async function handleSearch(req, searchParams, ytmusic2, youtubeSearch2) {
   const ignoreSpelling = searchParams.get("ignore_spelling") === "true";
   const withFallback = searchParams.get("fallback") !== "0";
   let region = searchParams.get("region") || searchParams.get("gl") || void 0;
-  let language = searchParams.get("language") || searchParams.get("hl") || void 0;
-  if (!region) {
-    const detected = await detectRegionFromIP(req);
-    if (detected) {
-      region = detected.country;
-      if (!language) language = detected.language;
-    }
-  }
+  const language = searchParams.get("language") || searchParams.get("hl") || "en";
+  if (!region) region = (await detectRegionFromIP(req))?.country;
   if (!query && !continuationToken) return error("Missing 'q' or 'continuationToken'");
   const results = await ytmusic2.search(query || "", filter, continuationToken, ignoreSpelling, region, language);
   if (withFallback && filter === "songs" && results.results?.length > 0) {
