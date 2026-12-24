@@ -27,7 +27,7 @@ export function getLanguageForCountry(code: string): string {
 
 export async function detectRegionFromIP(req: Request): Promise<{ country: string; language: string } | null> {
   try {
-    const cfCountry = req.headers.get("cf-ipcountry") || req.headers.get("x-country");
+    const cfCountry = req.headers.get("x-vercel-ip-country") || req.headers.get("cf-ipcountry") || req.headers.get("x-country");
     if (cfCountry && cfCountry !== "XX") {
       return { country: cfCountry, language: getLanguageForCountry(cfCountry) };
     }

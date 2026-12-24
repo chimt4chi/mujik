@@ -107,18 +107,16 @@ jobs:
           name: ${{ steps.apk.outputs.name }}
           path: ${{ steps.apk.outputs.name }}
 
-      # The newest release also carries the current Windows installer (built by desktop-build.yml), so both are found in one place.
-      # A missing installer never holds back the APK.
-      - name: Get the Windows installer
+      # The newest release also carries the current files for Windows, Linux (desktop-build.yml) and iPhones (ios-build.yml), so
+      # everything is found in one place. A missing one never holds back the APK.
+      - name: Get the files for the other systems
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
-          TAG=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[] | select(.draft | not) | .tag_name | select(startswith("desktop-"))' | sort -V | tail -n 1) || true
-          if [ -n "$TAG" ] && gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern 'Mujik-Setup-*.exe'; then
-            echo "Windows installer from $TAG" >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo "::warning::No Windows installer found; publishing the APK only"
-          fi
+          mkdir others && cd others
+          gh release download desktop --pattern Mujik-Setup.exe --pattern Mujik.AppImage --pattern Mujik.deb || echo "::warning::No desktop apps found"
+          gh release download ios --pattern '*.ipa' || echo "::warning::No iPhone app found"
 
       # Every build is published in the repository's Releases section. A pushed tag (v1.0.0) uses that tag; a manual run creates v<version>-<commit>.
       - name: Publish to Releases
@@ -129,5 +127,5 @@ jobs:
           name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('Mujik {0} ({1})', steps.apk.outputs.version, steps.apk.outputs.sha) }}
           files: |
             ${{ steps.apk.outputs.name }}
-            Mujik-Setup-*.exe
+            others/*
           generate_release_notes: true

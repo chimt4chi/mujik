@@ -3,7 +3,7 @@
  * /api/charts, /api/moods, /api/trending, /api/radio, /api/similar, /api/top/*
  */
 
-import { json, error } from "../helpers/response.ts";
+import { json, error, shared } from "../helpers/response.ts";
 import { matchRoute } from "../helpers/router.ts";
 import type { YTMusic } from "../services/ytmusic.ts";
 import type { YouTubeSearch } from "../services/youtube-search.ts";
@@ -36,7 +36,7 @@ export async function handleDiscoverRoutes(pathname: string, searchParams: URLSe
   }
 
   if (pathname === "/api/trending") {
-    return json(await getTrendingMusic(searchParams.get("country") || "United States", ytmusic));
+    return shared(await getTrendingMusic(searchParams.get("country") || "United States", ytmusic), 6 * 3600);
   }
 
   if (pathname === "/api/radio") {
@@ -48,7 +48,7 @@ export async function handleDiscoverRoutes(pathname: string, searchParams: URLSe
   if (pathname === "/api/song_radio") {
     const videoId = searchParams.get("videoId");
     if (!videoId) return error("Missing videoId");
-    return json({ results: await ytmusic.getSongRadio(videoId) });
+    return shared({ results: await ytmusic.getSongRadio(videoId) }, 86400);
   }
 
   if (pathname === "/api/similar") {

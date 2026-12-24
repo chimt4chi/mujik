@@ -51,6 +51,30 @@ Save-Icon 'assets/favicon.png' 48 'rounded' 1.12 $false
 Save-Icon 'assets/splash-icon.png' 1024 'rounded' 1 $false
 Save-Icon 'assets/logo.png' 192 'rounded' 1.08 $false
 Save-Icon 'desktop/build/icon.png' 1024 'rounded' 1.05 $false
+# The website on a phone's home screen. An iPhone rounds the corners itself; Android may cut a circle out of the "maskable" one.
+New-Item -ItemType Directory -Force (Join-Path $root 'public') | Out-Null
+Save-Icon 'public/apple-touch-icon.png' 180 'square' 1 $false
+Save-Icon 'public/icon-192.png' 192 'rounded' 1.05 $false
+Save-Icon 'public/icon-512.png' 512 'rounded' 1.05 $false
+Save-Icon 'public/icon-maskable-512.png' 512 'square' 0.78 $false
+# Windows picks the size it needs from an .ico; each is drawn for its size, not shrunk from a big one
+$sizes = 16, 20, 24, 32, 40, 48, 64, 128, 256
+$images = foreach ($n in $sizes) {
+  Save-Icon 'desktop/build/size.png' $n 'rounded' $(if ($n -le 32) { 1.2 } else { 1.05 }) $false
+  , [IO.File]::ReadAllBytes((Join-Path $root 'desktop/build/size.png'))
+}
+Remove-Item (Join-Path $root 'desktop/build/size.png')
+$out = New-Object IO.BinaryWriter ([IO.File]::Create((Join-Path $root 'desktop/build/icon.ico')))
+$out.Write([uint16]0); $out.Write([uint16]1); $out.Write([uint16]$sizes.Count)
+$at = 6 + 16 * $sizes.Count
+for ($k = 0; $k -lt $sizes.Count; $k++) {
+  $n = $sizes[$k] % 256 # 256 is written as 0
+  $out.Write([byte]$n); $out.Write([byte]$n); $out.Write([uint16]0); $out.Write([uint16]1); $out.Write([uint16]32)
+  $out.Write([uint32]$images[$k].Length); $out.Write([uint32]$at)
+  $at += $images[$k].Length
+}
+foreach ($x in $images) { $out.Write([byte[]]$x) }
+$out.Close()
 # The wide picture on an Android TV's home screen
 $b = New-Object Drawing.Bitmap 320, 180
 $g = [Drawing.Graphics]::FromImage($b)

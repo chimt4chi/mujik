@@ -1,43 +1,32 @@
 /**
  * YouTube Search Service
- * Searches YouTube for videos, channels, and playlists via web scraping
+ * Searches YouTube for videos, channels, and playlists through the JSON search its own website uses. (The results page, read
+ * before, sometimes sends a server round in circles until the request fails.)
  */
 
+export type Kind = "video" | "channel" | "playlist";
+const ONLY: Record<Kind, string> = { video: "EgIQAQ%3D%3D", channel: "EgIQAg%3D%3D", playlist: "EgIQAw%3D%3D" };
+
 export class YouTubeSearch {
-  private searchURL = "https://www.youtube.com/results";
-  private continuationURL = "https://www.youtube.com/youtubei/v1/search";
   private suggestionsURL = "https://suggestqueries-clients6.youtube.com/complete/search";
-  private apiKey: string | null = null;
-  private clientVersion: string | null = null;
 
-  async searchVideos(query: string | null, continuationToken?: string) {
-    if (continuationToken) return this.fetchContinuation(continuationToken, "video");
-    if (!query) throw new Error("Query is required for initial search");
-
-    const response = await fetch(`${this.searchURL}?search_query=${encodeURIComponent(query.normalize("NFC"))}&sp=EgIQAQ%253D%253D`);
-    const html = await response.text();
-    this.extractAPIConfig(html);
-    return this.parseVideoResults(html);
-  }
-
-  async searchChannels(query: string | null, continuationToken?: string) {
-    if (continuationToken) return this.fetchContinuation(continuationToken, "channel");
-    if (!query) throw new Error("Query is required for initial search");
-
-    const response = await fetch(`${this.searchURL}?search_query=${encodeURIComponent(query.normalize("NFC"))}&sp=EgIQAg%253D%253D`);
-    const html = await response.text();
-    this.extractAPIConfig(html);
-    return this.parseChannelResults(html);
-  }
-
-  async searchPlaylists(query: string | null, continuationToken?: string) {
-    if (continuationToken) return this.fetchContinuation(continuationToken, "playlist");
-    if (!query) throw new Error("Query is required for initial search");
-
-    const response = await fetch(`${this.searchURL}?search_query=${encodeURIComponent(query.normalize("NFC"))}&sp=EgIQAw%253D%253D`);
-    const html = await response.text();
-    this.extractAPIConfig(html);
-    return this.parsePlaylistResults(html);
+  /** Throws when YouTube cannot be reached or sends something else, so that "no results" always means just that. */
+  async search(kind: Kind, query: string | null, continuationToken?: string, region?: string) {
+    if (!query && !continuationToken) throw new Error("Query is required for initial search");
+    const what = continuationToken ? { continuation: continuationToken } : { query: query!.normalize("NFC"), params: ONLY[kind] };
+    const context = { client: { clientName: "WEB", clientVersion: "2.20251013.01.00", hl: "en", ...(region ? { gl: region } : {}) } };
+    const response = await fetch("https://www.youtube.com/youtubei/v1/search?prettyPrint=false", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...what, context }),
+      signal: AbortSignal.timeout(6000),
+    });
+    if (!response.ok) throw new Error(`YouTube ${response.status}`);
+    const data = await response.json();
+    const rows = data?.contents?.twoColumnSearchResultsRenderer?.primaryContents?.sectionListRenderer?.contents
+      || data?.onResponseReceivedCommands?.flatMap((c: any) => c.appendContinuationItemsAction?.continuationItems || []);
+    if (!rows) throw new Error("YouTube sent no results page");
+    return this.read(rows, kind);
   }
 
   async getSuggestions(query: string): Promise<string[]> {
@@ -57,111 +46,22 @@ export class YouTubeSearch {
 
   // ─── Private ──────────────────────────────────────────────
 
-  private extractAPIConfig(html: string) {
-    const apiKeyMatch = html.match(/"INNERTUBE_API_KEY":"([^"]+)"/);
-    const clientVersionMatch = html.match(/"clientVersion":"([^"]+)"/);
-    if (apiKeyMatch) this.apiKey = apiKeyMatch[1];
-    if (clientVersionMatch) this.clientVersion = clientVersionMatch[1];
-  }
-
-  private async fetchContinuation(token: string, type: string) {
-    if (!this.apiKey) throw new Error("API key not initialized");
-    const response = await fetch(`${this.continuationURL}?key=${this.apiKey}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ continuation: token, context: { client: { clientName: "WEB", clientVersion: this.clientVersion || "2.20231219.01.00" } } }),
-    });
-    const data = await response.json();
-    return this.parseContinuationResults(data, type);
-  }
-
-  private parseVideoResults(html: string) {
+  private read(rows: any[], kind: Kind) {
     const results: any[] = [];
     let continuationToken: string | null = null;
-    const jsonMatch = html.match(/var ytInitialData = ({.+?});/);
-    if (!jsonMatch) return { results, continuationToken };
-
-    const data = JSON.parse(jsonMatch[1]);
-    const sections = data?.contents?.twoColumnSearchResultsRenderer?.primaryContents?.sectionListRenderer?.contents || [];
-    const items = sections[0]?.itemSectionRenderer?.contents || [];
-    for (const item of items) {
-      if (item.videoRenderer) results.push(this.parseVideoRenderer(item.videoRenderer));
-    }
-    continuationToken = this.extractContinuationToken(data);
-    return { results, continuationToken };
-  }
-
-  private parseChannelResults(html: string) {
-    const results: any[] = [];
-    let continuationToken: string | null = null;
-    const jsonMatch = html.match(/var ytInitialData = ({.+?});/);
-    if (!jsonMatch) return { results, continuationToken };
-
-    const data = JSON.parse(jsonMatch[1]);
-    const sections = data?.contents?.twoColumnSearchResultsRenderer?.primaryContents?.sectionListRenderer?.contents || [];
-    for (const section of sections) {
-      for (const item of (section?.itemSectionRenderer?.contents || [])) {
-        if (item.channelRenderer) results.push(this.parseChannelRenderer(item.channelRenderer));
-      }
-    }
-    continuationToken = this.extractContinuationToken(data);
-    return { results, continuationToken };
-  }
-
-  private parsePlaylistResults(html: string) {
-    const results: any[] = [];
-    let continuationToken: string | null = null;
-    const jsonMatch = html.match(/var ytInitialData = ({.+?});/);
-    if (!jsonMatch) return { results, continuationToken };
-
-    const data = JSON.parse(jsonMatch[1]);
-    const sections = data?.contents?.twoColumnSearchResultsRenderer?.primaryContents?.sectionListRenderer?.contents || [];
-    for (const section of sections) {
-      for (const item of (section?.itemSectionRenderer?.contents || [])) {
-        if (item.playlistRenderer) results.push(this.parsePlaylistRenderer(item.playlistRenderer));
-      }
-    }
-    continuationToken = this.extractContinuationToken(data);
-    return { results, continuationToken };
-  }
-
-  private parseContinuationResults(data: any, type: string) {
-    const results: any[] = [];
-    let continuationToken: string | null = null;
-    const actions = data?.onResponseReceivedCommands || [];
-    for (const action of actions) {
-      const items = action?.appendContinuationItemsAction?.continuationItems || [];
-      for (const item of items) {
-        if (item.continuationItemRenderer) {
-          continuationToken = item.continuationItemRenderer?.continuationEndpoint?.continuationCommand?.token;
-          continue;
-        }
-        if (type === "video" && item.videoRenderer) results.push(this.parseVideoRenderer(item.videoRenderer));
-        else if (type === "channel" && item.channelRenderer) results.push(this.parseChannelRenderer(item.channelRenderer));
-        else if (type === "playlist" && item.playlistRenderer) results.push(this.parsePlaylistRenderer(item.playlistRenderer));
-        if (item.itemSectionRenderer?.contents) {
-          for (const inner of item.itemSectionRenderer.contents) {
-            if (type === "video" && inner.videoRenderer) results.push(this.parseVideoRenderer(inner.videoRenderer));
-            else if (type === "channel" && inner.channelRenderer) results.push(this.parseChannelRenderer(inner.channelRenderer));
-            else if (type === "playlist" && inner.playlistRenderer) results.push(this.parsePlaylistRenderer(inner.playlistRenderer));
-          }
-        }
+    for (const row of rows) {
+      continuationToken = row.continuationItemRenderer?.continuationEndpoint?.continuationCommand?.token || continuationToken;
+      for (const item of [row, ...(row.itemSectionRenderer?.contents || [])]) {
+        if (kind === "video" && item.videoRenderer) results.push(this.parseVideoRenderer(item.videoRenderer));
+        else if (kind === "channel" && item.channelRenderer) results.push(this.parseChannelRenderer(item.channelRenderer));
+        else if (kind === "playlist" && item.playlistRenderer) results.push(this.parsePlaylistRenderer(item.playlistRenderer));
       }
     }
     return { results, continuationToken };
-  }
-
-  private extractContinuationToken(data: any): string | null {
-    const sections = data?.contents?.twoColumnSearchResultsRenderer?.primaryContents?.sectionListRenderer?.contents || [];
-    for (const section of sections) {
-      if (section.continuationItemRenderer) {
-        return section.continuationItemRenderer?.continuationEndpoint?.continuationCommand?.token || null;
-      }
-    }
-    return null;
   }
 
   private parseVideoRenderer(v: any) {
+    const badges = (v.ownerBadges || []).map((b: any) => b.metadataBadgeRenderer?.style);
     return {
       type: "video",
       id: v.videoId,
@@ -171,6 +71,10 @@ export class YouTubeSearch {
       thumbnails: v.thumbnail?.thumbnails,
       publishedTime: v.publishedTimeText?.simpleText,
       viewCount: { text: v.viewCountText?.simpleText },
+      /** YouTube vouches for the channel: a known one, or the artist's own */
+      verified: badges.some((b: string) => b?.startsWith("BADGE_STYLE_TYPE_VERIFIED")),
+      artistChannel: badges.includes("BADGE_STYLE_TYPE_VERIFIED_ARTIST"),
+      about: (v.detailedMetadataSnippets || []).flatMap((s: any) => s.snippetText?.runs || []).map((r: any) => r.text).join("") || undefined,
       link: `https://www.youtube.com/watch?v=${v.videoId}`,
     };
   }

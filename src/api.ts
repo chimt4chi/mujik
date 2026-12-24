@@ -1,9 +1,16 @@
 import { after } from './timers';
-import { Platform } from 'react-native';
+import { Image, Platform } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { isTV } from './tv';
 import { Script, canConvert, convertLine, lettersOf } from './translit';
-export type YTVideo = { id: string; title: string; channel: string; secs: number };
+export type YTVideo = {
+  id: string; title: string; channel: string; secs: number; views?: number;
+  /** YouTube vouches for the channel */ verified?: boolean; /** the start of the description */ about?: string;
+};
 
 import { getPlaylist } from './playlists';
+import { fileNow, fileOf } from './saved';
+import { note } from './log';
 import { API_BASE } from './config';
 
 export type Track = {
@@ -684,6 +691,22 @@ export function lyricsIn(l: Lyrics, to: Script): Lyrics {
 }
 type LrcCand = { duration?: number; syncedLyrics?: string; plainLyrics?: string };
 const lyricsCache = new Map<string, Promise<LrcCand[]>>();
+/** Those that are here, by song: they can be shown without waiting for anything. */
+const lyricsHere = new Map<string, LrcCand[]>();
+/** The lyrics of the latest songs stay on the device, each under a name of its own. */
+const WORDS = 'mujik.words', WORDS_KEPT = 60;
+let kept: Promise<string[]> | undefined;
+const keptWords = () => (kept ??= AsyncStorage.getItem(WORDS).then((v) => JSON.parse(v || '[]') as string[]).catch(() => []));
+async function keepWords(id: string, cands: LrcCand[]) {
+  const ids = await keptWords();
+  if (ids[0] === id) return;
+  const all = [id, ...ids.filter((x) => x !== id)];
+  kept = Promise.resolve(all.slice(0, WORDS_KEPT));
+  await Promise.all(all.slice(WORDS_KEPT).map((x) => AsyncStorage.removeItem(`${WORDS}.${x}`)));
+  await AsyncStorage.setItem(`${WORDS}.${id}`, JSON.stringify(cands.filter((c) => c.syncedLyrics).slice(0, 6)));
+  await AsyncStorage.setItem(WORDS, JSON.stringify(all.slice(0, WORDS_KEPT)));
+}
+const wordsOf = async (id: string): Promise<LrcCand[] | null> => ((await keptWords()).includes(id) ? AsyncStorage.getItem(`${WORDS}.${id}`).then((v) => (v ? JSON.parse(v) : null)).catch(() => null) : null);
 
 function parseLrc(lrc: string): LyricLine[] {
   const out: LyricLine[] = [];
@@ -695,23 +718,46 @@ function parseLrc(lrc: string): LyricLine[] {
   return out.sort((a, b) => a.t - b.t);
 }
 
+let lrclibFree = 0; // when it may be asked again
+/** LRCLib limits how often one connection may ask, and says how long to stay away; asking sooner could get the listener shut out. */
 async function lrclib(params: Record<string, string>): Promise<LrcCand[]> {
+  if (Date.now() < lrclibFree) throw new Error('LRCLib is busy');
   const ctl = new AbortController();
   const done = after(12000, () => ctl.abort());
   try {
-    const r = await fetch('https://lrclib.net/api/search?' + new URLSearchParams(params), { signal: ctl.signal });
+    const r = await fetch('https://lrclib.net/api/search?' + new URLSearchParams(params), { signal: ctl.signal, headers: Platform.OS === 'web' ? undefined : { 'User-Agent': 'MusicApp v1.1' } });
+    if (r.status === 429) lrclibFree = Date.now() + (Number(r.headers.get('retry-after')) || 30) * 1000 * (1 + Math.random() * 0.3);
     if (!r.ok) throw new Error(`LRCLib ${r.status}`);
     const d = await r.json();
-    return Array.isArray(d) ? d : [];
+    return (Array.isArray(d) ? d : []).filter((c: LrcCand) => c.syncedLyrics || c.plainLyrics?.trim());
   } finally { done(); }
 }
-
-/** One version of the lyrics, by way of our own server. */
-async function ownLyrics(title: string, artist: string, secs: number): Promise<LrcCand[]> {
-  const r = await verome('/api/lyrics', { title, artist, ...(secs > 0 ? { duration: Math.round(secs) } : {}) });
-  if (!r?.success) throw new Error('Lyrics unavailable');
-  return [{ duration: r.duration, syncedLyrics: r.syncedLyrics || undefined, plainLyrics: r.plainLyrics || undefined }];
+/** Every version of the song, asked for directly. Film songs are filed under the composer, a singer or both. */
+async function lrclibAll(title: string, artists: string[], secs: number): Promise<LrcCand[]> {
+  const found: LrcCand[] = [];
+  for (const artist of artists) {
+    try { found.push(...await lrclib({ track_name: title, artist_name: artist })); } catch (e) { if (found.length) break; throw e; }
+    if (found.some((c) => c.syncedLyrics && Math.abs((c.duration || 0) - secs) <= 2)) break;
+  }
+  return found.length ? found : lrclib({ q: `${bareTitle(title)} ${artists[0]}` });
 }
+/** The same by way of our own server, which keeps the answers it has been given. */
+async function ownLyrics(title: string, artists: string[], secs: number): Promise<LrcCand[]> {
+  const r = await verome('/api/lyrics', { title, artist: artists[0], ...(artists[1] ? { others: artists.slice(1).join('|') } : {}), ...(secs > 0 ? { duration: Math.round(secs) } : {}) }, 16_000);
+  if (Array.isArray(r?.results)) return r.results;
+  if (!r?.success) throw new Error('Lyrics unavailable');
+  return [r];
+}
+/** Whichever of two sources answers first. The second one is only asked when the first one fails, or takes longer than `wait`. */
+function eitherOf<T>(one: Promise<T>, two: () => Promise<T>, wait: number): Promise<T> {
+  let second: Promise<T> | undefined;
+  const ask = () => (second ??= two());
+  return new Promise((resolve, reject) => {
+    const cancel = after(wait, () => { ask().then(resolve, () => {}); });
+    one.then((x) => { cancel(); resolve(x); }, () => { cancel(); ask().then(resolve, reject); });
+  });
+}
+const bareTitle = (x: string) => x.replace(/\s*[([].*$|\s+[-–]\s.*$/, '') || x;
 
 /** The version whose first and middle lines start closest to the median of all versions (ties: closest length). */
 function typical(cands: LrcCand[]): { c: LrcCand; lines: LyricLine[] } | undefined {
@@ -731,16 +777,35 @@ function typical(cands: LrcCand[]): { c: LrcCand; lines: LyricLine[] } | undefin
 export async function getLyrics(t: Track, playing = 0): Promise<Lyrics | null> {
   let hit = lyricsCache.get(t.id);
   if (!hit) {
-    const title = t.title.replace(/\s*[\(\[].*?(from|feat|ft|remix|version|remaster).*?[\)\]]/gi, '').trim() || t.title;
-    const artist = (t.artists?.[0]?.name || t.artist.split(/,| & /)[0]).trim();
-    hit = lrclib({ track_name: title, artist_name: artist })
-      .then((r) => (r.length ? r : lrclib({ q: `${title} ${artist}` })))
-      // out of reach from here: our own server asks for us
-      .catch(() => ownLyrics(title, artist, playing || t.ms / 1000));
+    hit = wordsOf(t.id).then((c) => c?.length ? c : askLyrics(t, playing)).then((c) => {
+      lyricsHere.set(t.id, c);
+      if (c.some((x) => x.syncedLyrics)) void keepWords(t.id, c).catch(() => {});
+      return c;
+    });
     lyricsCache.set(t.id, hit);
-    hit.catch(() => lyricsCache.delete(t.id)); // network failure: allow a retry
+    hit.catch((e) => { lyricsCache.delete(t.id); note(`lyrics failed: ${(e as Error)?.message ?? e}`); }); // network failure: allow a retry
   }
-  const cands = await hit;
+  return pickLyrics(await hit, t, playing);
+}
+/** The same if they are here already; undefined when they still have to be fetched. */
+export function lyricsNow(t: Track, playing = 0): Lyrics | null | undefined {
+  const here = lyricsHere.get(t.id);
+  return here && pickLyrics(here, t, playing);
+}
+function askLyrics(t: Track, playing: number): Promise<LrcCand[]> {
+  const title = t.title.replace(/\s*[([][^)\]]*\b(from|feat|ft|with|movie|film|remix|version|remaster(ed)?|soundtrack|official)\b.*?[)\]]|\s+[-–]\s.*\b(from|version|remaster(ed)?|edit)\b.*$|[\s:–-]*\btitle (track|song)\b/gi, '').trim() || t.title;
+  const artists = [...new Set((t.artists?.length ? t.artists.map((a) => a.name) : t.artist.split(/,| & /)).map((a) => a.trim()).filter(Boolean))].slice(0, 3);
+  const secs = playing || t.ms / 1000;
+  return eitherOf(ownLyrics(title, artists, secs), () => lrclibAll(title, artists, secs), 2500);
+}
+const picked = new WeakMap<LrcCand[], Map<string, Lyrics>>(); // the same choice is the same object, so a page that shows it stays as it is
+function pickLyrics(cands: LrcCand[], t: Track, playing: number): Lyrics | null {
+  const same = (key: string, make: () => Lyrics) => {
+    let made = picked.get(cands);
+    if (!made) picked.set(cands, (made = new Map()));
+    if (!made.has(key)) made.set(key, make());
+    return made.get(key)!;
+  };
   const target = playing > 0 ? playing : t.ms / 1000;
   const gap = (c: LrcCand) => (target > 0 && c.duration ? Math.abs(c.duration - target) : 0);
   const byGap = [...cands].sort((a, b) => gap(a) - gap(b));
@@ -750,18 +815,20 @@ export async function getLyrics(t: Track, playing = 0): Promise<Lyrics | null> {
   const synced = typical(timed);
   if (synced) {
     const textScript = (c: LrcCand) => lettersOf(c.plainLyrics || c.syncedLyrics!.replace(/\[.*?\]/g, ''));
-    const script = textScript(synced.c), typed: Lyrics['typed'] = {};
+    const script = textScript(synced.c), typed: Lyrics['typed'] = {}, others: number[] = [];
     for (const x of ['latin', 'deva'] as Script[]) {
-      const same = x === script ? undefined : typical(timed.filter((c) => textScript(c) === x));
+      const alike = x === script ? undefined : typical(timed.filter((c) => textScript(c) === x));
       // about as many lines, or it is another edit of the song (or a few words of it)
-      if (same && Math.abs(same.lines.length - synced.lines.length) <= synced.lines.length * 0.25) typed[x] = same.lines;
+      if (alike && Math.abs(alike.lines.length - synced.lines.length) <= synced.lines.length * 0.25) { typed[x] = alike.lines; others.push(cands.indexOf(alike.c)); }
     }
-    return { synced: synced.lines, plain: (synced.c.plainLyrics || '').trim(), seconds: synced.c.duration, script, typed };
+    return same([cands.indexOf(synced.c), ...others].join(), () => ({ synced: synced.lines, plain: (synced.c.plainLyrics || synced.lines.map((l) => l.text).join('\n')).trim(), seconds: synced.c.duration, script, typed }));
   }
   const plain = byGap.find((c) => c.plainLyrics?.trim() || c.syncedLyrics);
   if (!plain) return null;
-  const text = (plain.plainLyrics || parseLrc(plain.syncedLyrics || '').map((l) => l.text).join('\n')).trim();
-  return { synced: [], plain: text, seconds: plain.duration, script: lettersOf(text), typed: {} };
+  return same(`plain ${cands.indexOf(plain)}`, () => {
+    const text = (plain.plainLyrics || parseLrc(plain.syncedLyrics || '').map((l) => l.text).join('\n')).trim();
+    return { synced: [], plain: text, seconds: plain.duration, script: lettersOf(text), typed: {} };
+  });
 }
 /* ---------- Artist stats (subscribers + bio from Verome / YouTube Music) ---------- */
 export type ArtistInfo = { subscribers?: string; about?: string };
@@ -786,35 +853,20 @@ export function artistInfo(id: string, name: string): Promise<ArtistInfo> {
   infoCache.set(key, p);
   return p;
 }
-/* ---------- Queue suggestions ----------
- * A small content-based recommender that learns from what you play:
- *  1. Candidates come from three places: YouTube Music's "related" list for the playing song, the song's genre, and your most played artists.
- *  2. Every song is described by features (its artists, its genre from Apple's catalogue, and its script/language).
- *  3. Your taste profile is a weight per feature, learned from your history: recent plays count more (exponential decay),
- *     songs you finished count more than ones you skipped, and liked songs add weight.
- *  4. Each candidate is scored by how well its features match the playing song (the session) and your profile.
+/* ---------- Songs like a song ----------
+ * Where suggestions come from; which of them suit the listener is decided in taste.ts.
  */
-export type HistItem = { id: string; artist: string; artists?: string[]; played: number; len: number; at: number };
-export type SuggestCtx = {
-  /** ids already in the queue or just played */
-  exclude: Set<string>;
-  /** ids played in the last day: repeats are pushed down */
-  recent: Set<string>;
-  history: HistItem[];
-  favs: Track[];
-};
-
 const JUNK = /\b(full video|lyrical|lyric video|official video|jukebox|mashup|status|reaction|trailer|teaser|making of|behind the scenes|nonstop|non stop|1 hour|slowed|reverb|8d)\b/i;
 // Styled-unicode uploads ("𝗡𝗘𝗪 𝗦𝗢𝗡𝗚") are re-uploads, not the song.
 const FANCY = /[\uD835\uD83C]/;
 const firstArtist = (a: string) => (a.split(/,| & | feat\.? | x /i)[0] || a).trim();
-const scriptOf = (s: string) =>
+export const scriptOf = (s: string) =>
   /[\u0900-\u097F]/.test(s) ? 'devanagari' : /[\u0A00-\u0A7F]/.test(s) ? 'gurmukhi' : /[\u0B80-\u0BFF]/.test(s) ? 'tamil' : /[\u0C00-\u0C7F]/.test(s) ? 'telugu'
   : /[\uAC00-\uD7AF]/.test(s) ? 'hangul' : /[\u3040-\u30FF\u4E00-\u9FFF]/.test(s) ? 'cjk' : 'latin';
 
 const genreCache = new Map<string, Promise<string>>();
 /** Genre of an artist from Apple's catalogue ("Pop", "Bollywood", "Hip-Hop/Rap"...); '' when unknown. */
-function artistGenre(name: string): Promise<string> {
+export function artistGenre(name: string): Promise<string> {
   const k = norm(name);
   if (!k) return Promise.resolve('');
   let p = genreCache.get(k);
@@ -826,31 +878,6 @@ function artistGenre(name: string): Promise<string> {
     genreCache.set(k, p);
   }
   return p;
-}
-
-/** Learn feature weights (artist, genre) from listening history; every weight is scaled to -1..1. */
-async function tasteProfile(ctx: SuggestCtx) {
-  const now = Date.now() / 1000;
-  const artist = new Map<string, number>();
-  const bump = (m: Map<string, number>, k: string, w: number) => m.set(k, (m.get(k) || 0) + w);
-  for (const h of ctx.history) {
-    const age = Math.max(0, (now - h.at) / 86400);
-    const done = Math.max(0, Math.min(1.2, h.played / Math.max(1, h.len || 210000)));
-    // finished songs push their artists up, skipped ones (<25% played) push them down
-    const w = Math.exp(-age / 21) * (done < 0.25 ? -0.6 : done);
-    for (const a of h.artists?.length ? h.artists : [h.artist]) bump(artist, norm(a), w);
-  }
-  for (const f of ctx.favs) for (const a of f.artists?.length ? f.artists.map((c) => c.name) : [f.artist]) bump(artist, norm(a), 1.5);
-  const maxA = Math.max(1e-6, ...[...artist.values()].map(Math.abs));
-  for (const [k, v] of artist) artist.set(k, v / maxA);
-  // genre weights: the genres of the artists you lean on most
-  const genre = new Map<string, number>();
-  const top = [...artist.entries()].filter(([, v]) => v > 0.05).sort((a, b) => b[1] - a[1]).slice(0, 8);
-  const gs = await Promise.all(top.map(([a]) => artistGenre(a)));
-  top.forEach(([, v], i) => { if (gs[i]) bump(genre, gs[i], v); });
-  const maxG = Math.max(1e-6, ...[...genre.values()].map(Math.abs));
-  for (const [k, v] of genre) genre.set(k, v / maxG);
-  return { artist, genre, topArtists: top.map(([a]) => a) };
 }
 
 /** The YouTube Music id of a song that came from another catalogue. */
@@ -882,86 +909,33 @@ export async function songRadio(seed: Track): Promise<Track[]> {
   return p;
 }
 
-/** Best first, but never more than two in a row from one artist. */
-function mixArtists(pool: Track[], want: number): Track[] {
-  const out: Track[] = [];
-  while (pool.length && out.length < want) {
-    const i = pool.findIndex((t) => {
-      const a = norm(firstArtist(t.artist)), l = out.slice(-2).map((o) => norm(firstArtist(o.artist)));
-      return !(l.length === 2 && l[0] === a && l[1] === a);
-    });
-    out.push(pool.splice(i < 0 ? 0 : i, 1)[0]);
-  }
-  return out;
+/** The radios of these songs, as far as they have been fetched already. */
+export async function knownRadios(ids: string[]): Promise<Track[][]> {
+  return Promise.all(ids.flatMap((id) => { const r = radioCache.get(id); return r ? [r.catch(() => [])] : []; }));
 }
 
-/** Songs to queue after `seed`, best match first. */
-export async function suggestSongs(seed: Track, ctx: SuggestCtx, want = 12): Promise<Track[]> {
-  const seedArtist = firstArtist(seed.artist), seedKey = norm(seedArtist);
-  const seedScript = scriptOf(seed.title + seed.artist);
-  const [radio, profile] = await Promise.all([songRadio(seed).catch(() => [] as Track[]), tasteProfile(ctx)]);
-  const fresh = radio.filter((t) => !ctx.exclude.has(t.id));
-  if (fresh.length >= 6) {
-    // The radio already knows what fits; your history moves artists you finish up and ones you skip down.
-    const score = (t: Track, i: number) => {
-      const liking = (t.artists?.length ? t.artists.map((c) => c.name) : [t.artist]).map((n) => profile.artist.get(norm(n)) ?? 0);
-      const best = Math.max(...liking), worst = Math.min(...liking);
-      return -i * 0.25 + 3 * (best > 0 ? best : worst) - (ctx.recent.has(t.id) ? 20 : 0);
-    };
-    const ranked = fresh.map((t, i) => ({ t: { ...t, auto: true }, sc: score(t, i) })).sort((a, b) => b.sc - a.sc).map((x) => x.t);
-    return mixArtists(ranked, want);
-  }
-  // No radio for this song: gather candidates by artist, genre and taste instead.
-  const seedGenre = await artistGenre(seedArtist);
-
-  // 1. candidates
-  type Cand = { t: Track; prior: number };
-  const cands = new Map<string, Cand>();
-  const add = (t: Track, prior: number) => {
-    if (!t.id || ctx.exclude.has(t.id) || !t.title || t.id === seed.id || FANCY.test(t.title) || JUNK.test(t.title)) return;
-    if (isNoise(t.title) && !isNoise(seed.title)) return;
-    const key = norm(t.title) + '|' + norm(firstArtist(t.artist));
-    const old = cands.get(key);
-    if (!old || prior > old.prior) cands.set(key, { t: { ...t, auto: true }, prior });
+/** Songs that go with `seed`; `at` is how far down the list they are (0 = the best match). `artists`: whose songs to add when the seed has no radio. */
+export async function songsLike(seed: Track, artists: string[] = []): Promise<{ t: Track; at: number }[]> {
+  const radio = await songRadio(seed).catch(() => [] as Track[]);
+  if (radio.length >= 6) return radio.map((t, at) => ({ t, at }));
+  // No radio for this song: gather songs by artist and genre instead.
+  const seedArtist = firstArtist(seed.artist), genre = await artistGenre(seedArtist);
+  const found = new Map<string, { t: Track; at: number }>();
+  const add = (t: Track, at: number) => {
+    if (!t.id || !t.title || t.id === seed.id || FANCY.test(t.title) || JUNK.test(t.title) || (isNoise(t.title) && !isNoise(seed.title))) return;
+    const key = norm(t.title) + '|' + norm(firstArtist(t.artist)), old = found.get(key);
+    if (!old || at < old.at) found.set(key, { t, at });
   };
-  const seedYt = await musicId(seed);
-  const jobs: Promise<void>[] = [];
-  if (seedYt) jobs.push(verome('/api/related/' + encodeURIComponent(seedYt)).then((d) => {
-    ((d.data || []) as any[]).forEach((x, i) => add({
+  const id = await musicId(seed);
+  await Promise.all([
+    id && verome('/api/related/' + encodeURIComponent(id)).then((d) => ((d.data || []) as any[]).forEach((x, i) => add({
       id: x.videoId, yt: x.videoId, title: x.title || '',
       artist: String(x.artist || '').replace(/ - Topic$/, '').replace(/\s+\d+(\.\d+)?[KMB]$/, '').trim(), album: '', art: hqArt(x.thumbnail), ms: 0,
-    }, 4 - i * 0.12 + (/ - Topic$/.test(x.artist || '') ? 0.8 : 0)));
-  }).catch(() => {}));
-  const queries: { q: string; prior: number }[] = [
-    { q: `${seedArtist} songs`, prior: 3 },                                         // more of the same artist
-    ...(seedGenre ? [{ q: `${seedGenre} hits`, prior: 2.5 }] : []),                // same genre
-    ...profile.topArtists.filter((a) => a !== seedKey).slice(0, 2).map((a) => ({ q: `${a} songs`, prior: 2.5 })), // your favourites
-  ];
-  queries.forEach(({ q, prior }) => jobs.push(tasteSongs(q, 12).then((r) => r.forEach((t, i) => add(t, prior - i * 0.08))).catch(() => {})));
-  await Promise.all(jobs);
-  if (!cands.size) return [];
-
-  // 2. features of the candidates (genre needs one catalogue lookup per distinct artist)
-  const list = [...cands.values()];
-  const genres = new Map<string, string>();
-  await Promise.all([...new Set(list.map((c) => norm(firstArtist(c.t.artist))))].slice(0, 18).map(async (a) => { genres.set(a, await artistGenre(a)); }));
-
-  // 3. score
-  const scored = list.map(({ t, prior }) => {
-    const names = (t.artists?.length ? t.artists.map((c) => c.name) : t.artist.split(/,| & /)).map(norm);
-    const g = genres.get(norm(firstArtist(t.artist))) || '';
-    const artistAff = Math.max(-1, ...names.map((n) => profile.artist.get(n) ?? 0));
-    let sc = prior;
-    sc += 2.5 * (artistAff === -1 ? 0 : artistAff);                 // your history says you like / skip this artist
-    sc += 2 * (g ? profile.genre.get(g) ?? 0 : 0);                   // ...and this genre
-    if (g && seedGenre && g === seedGenre) sc += 2.5;                // matches what is playing now
-    if (names.includes(seedKey)) sc += 1.2;
-    sc += scriptOf(t.title + t.artist) === seedScript ? 0.8 : -2.5;  // a different script/language is a likely mismatch
-    if (ctx.recent.has(t.id)) sc -= 6;
-    return { t, sc };
-  }).sort((a, b) => b.sc - a.sc);
-
-  return mixArtists(scored.map((x) => x.t), want);
+    }, i + (/ - Topic$/.test(x.artist || '') ? 0 : 6)))).catch(() => {}),
+    ...[[`${seedArtist} songs`, 8], ...(genre ? [[`${genre} hits`, 12]] : []), ...artists.filter((a) => a !== norm(seedArtist)).map((a) => [`${a} songs`, 12])]
+      .map(([q, from]) => tasteSongs(String(q), 12).then((r) => r.forEach((t, i) => add(t, Number(from) + i))).catch(() => {})),
+  ]);
+  return [...found.values()].sort((a, b) => a.at - b.at);
 }
 /** Songs for a taste query (e.g. "Hindi romantic songs") from Verome; every result already has a YouTube id. */
 export async function tasteSongs(q: string, limit = 15): Promise<Track[]> {
@@ -1038,8 +1012,8 @@ async function audiusRaw(q: string, limit: number, more = ''): Promise<any[]> {
 }
 
 /** Audius songs whose artist lets anyone save the file. */
-export async function audiusSearch(q: string): Promise<Track[]> {
-  return (await audiusRaw(q, 60, '&has_downloads=true')).filter((a) => a.is_downloadable && a.access?.download).map(trackFromAudius);
+export async function audiusSearch(q: string, limit = 60): Promise<Track[]> {
+  return (await audiusRaw(q, limit, '&has_downloads=true')).filter((a) => a.is_downloadable && a.access?.download).map(trackFromAudius);
 }
 
 export async function audiusTrending(limit = 20): Promise<Track[]> {
@@ -1049,12 +1023,35 @@ export async function audiusTrending(limit = 20): Promise<Track[]> {
   return (d.data || []).filter((a: any) => !a.is_delete && !a.is_unlisted && a.access?.stream !== false).map(trackFromAudius);
 }
 
-const downloads = new Map<string, Promise<string | null>>();
+/** Popular songs that anyone may save, some of each kind; at most two by the same artist. */
+export function freeSongs(): Promise<Track[]> {
+  if (!giveaways) {
+    giveaways = (async () => {
+      const popular = fetch(`${AUDIUS}/tracks/trending?limit=100&${AUDIUS_APP}`).then(async (r) => ((await r.json()).data || []).filter((a: any) => a.is_downloadable && a.access?.download).map(trackFromAudius) as Track[]);
+      const got = await Promise.allSettled([popular, ...['hindi', 'punjabi', 'lofi'].map((q) => audiusSearch(q, 40))]);
+      const lists = got.map((g) => (g.status === 'fulfilled' ? g.value : []));
+      if (!lists.some((l) => l.length)) throw new Error('Audius did not answer');
+      const out: Track[] = [], by = new Map<string, number>();
+      for (let i = 0; i < 40; i++) for (const l of lists) {
+        const t = l[i], n = t ? by.get(t.artist) ?? 0 : 0;
+        if (t && n < 2 && !out.some((x) => x.id === t.id)) { out.push(t); by.set(t.artist, n + 1); }
+      }
+      return out;
+    })();
+    giveaways.catch(() => { giveaways = null; });
+  }
+  return giveaways;
+}
+let giveaways: Promise<Track[]> | null = null;
+
+/** `keep`: an ordinary MP3, for playing in the app. `file`: what the artist put up, often a studio file many times that size. */
+export type Download = { keep: string; file: string };
+const downloads = new Map<string, Promise<Download | null>>();
 /**
  * Link that saves the artist's own file of a song, or null. Only Audius offers files, and only for songs whose artist
  * turned downloads on; songs that play through YouTube have none unless the same artist also shares them on Audius.
  */
-export function downloadLink(t: Track): Promise<string | null> {
+export function downloadLink(t: Track): Promise<Download | null> {
   let hit = downloads.get(t.id);
   if (!hit) {
     hit = (async () => {
@@ -1067,7 +1064,8 @@ export function downloadLink(t: Track): Promise<string | null> {
         const by = artistCredits(t)[0]?.name || t.artist;
         a = (await audiusRaw(`${by} ${t.title}`, 10, '&has_downloads=true')).find((x) => x.is_downloadable && x.access?.download && sameName(x.user?.name || '', by) && sameTitle(x.title, t.title, by));
       }
-      return a?.is_downloadable && a.access?.download ? `${AUDIUS}/tracks/${a.id}/download?${AUDIUS_APP}` : null;
+      if (!a?.is_downloadable || !a.access?.download) return null;
+      return { keep: `${AUDIUS}/tracks/${a.id}/stream?skip_play_count=true&${AUDIUS_APP}`, file: `${AUDIUS}/tracks/${a.id}/download?${AUDIUS_APP}` };
     })();
     downloads.set(t.id, hit);
     hit.catch(() => downloads.delete(t.id));
@@ -1089,11 +1087,16 @@ const resolved = new Map<string, Audio | null>();
 
 /* ---------- YouTube video lookup (through Verome API, no YouTube key) ---------- */
 async function veromeVideos(q: string): Promise<YTVideo[]> {
-  // one retry: the first request after the server has been idle sometimes fails
-  const d = await verome('/api/yt_search', { q, filter: 'videos' }).catch(async () => { await sleep(500); return verome('/api/yt_search', { q, filter: 'videos' }); });
-  return ((d.results || []) as any[]).filter((v) => v.id).map((v) => ({
-    id: v.id, title: v.title || '', channel: v.channel?.name || '', secs: durSecs(v.duration),
+  // when YouTube turns our server away, YouTube Music's list of videos is nearly as good. An empty answer is a failure too: there is
+  // always something to be found for a song's name
+  const d = await verome('/api/yt_search', { q, filter: 'videos' }).then((r) => { if (!r.results?.length) throw new Error('No answer'); return r; })
+    .catch(() => verome('/api/search', { q, filter: 'videos', fallback: 0 }));
+  const vids = ((d.results || []) as any[]).filter((v) => v.id || v.videoId).map((v): YTVideo => ({
+    id: v.id || v.videoId, title: v.title || '', channel: v.channel?.name || (v.artists || []).map((a: any) => a.name).join(', '), secs: durSecs(v.duration),
+    views: Number(String(v.viewCount?.text || '').replace(/\D/g, '')) || undefined, verified: v.verified, about: v.about,
   }));
+  if (!vids.length) throw new Error('No answer');
+  return vids;
 }
 /** YouTube Music "songs" results (the official audio uploads), tried again once if the first request fails. */
 async function veromeSongHits(q: string): Promise<YTVideo[]> {
@@ -1103,16 +1106,9 @@ async function veromeSongHits(q: string): Promise<YTVideo[]> {
     id: v.videoId, title: v.title || '', channel: (v.artists || []).map((a: any) => a.name).join(' ') + ' - Topic', secs: durSecs(v.duration),
   }));
 }
-/** Rank search hits for a track: matching title, the artist's own or "- Topic" channel, similar length; avoid covers/remixes. */
-export async function youtubeFind(t: Track): Promise<string[]> {
-  // official song uploads first, then plain video search; either list failing is fine as long as the other answers
-  const [songs, videos] = await Promise.all([
-    veromeSongHits(`${t.title} ${t.artist}`).catch(() => [] as YTVideo[]),
-    veromeVideos(`${t.artist} ${t.title}`).catch(() => [] as YTVideo[]),
-  ]);
-  if (!songs.length && !videos.length) throw new Error('no YouTube results');
-  const seen = new Set<string>();
-  const vids = [...songs, ...videos].filter((v) => !seen.has(v.id) && !!seen.add(v.id));
+/** Rank search hits for a track: matching title, the artist's own or "- Topic" channel, similar length; avoid covers/remixes.
+ * The official song, when it is plainly there, is enough; `all` also asks for every other upload. */
+export async function youtubeFind(t: Track, all = false): Promise<string[]> {
   const want = norm(t.title), artist = norm(t.artist), first = artist.split(' ')[0] || artist;
   const trackNoise = isNoise(t.title);
   const secs = t.ms / 1000;
@@ -1127,6 +1123,21 @@ export async function youtubeFind(t: Track): Promise<string[]> {
     if (v.secs > 900) s -= 4; // hour-long mixes / full albums
     return s;
   };
+  // official song uploads first, then a plain video search; either list failing is fine as long as the other answers
+  let asked: Promise<YTVideo[]> | undefined;
+  const others = () => (asked ??= veromeVideos(`${t.artist} ${t.title}`).catch(() => [] as YTVideo[]));
+  const cancel = after(all ? 0 : 700, () => { void others(); });
+  const songs = await veromeSongHits(`${t.title} ${t.artist}`).catch(() => [] as YTVideo[]);
+  cancel();
+  if (!all) {
+    const sure = songs.filter((v) => score(v) >= (secs ? 9 : 7));
+    if (sure.length) return sure.slice(0, 5).map((v) => v.id);
+  }
+  // with something to play at hand, a slow answer is not waited for
+  const videos = await (!all && songs.some((v) => score(v) > 3) ? Promise.race([others(), sleep(1500).then(() => [] as YTVideo[])]) : others());
+  if (!songs.length && !videos.length) throw new Error('no YouTube results');
+  const seen = new Set<string>();
+  const vids = [...songs, ...videos].filter((v) => !seen.has(v.id) && !!seen.add(v.id));
   const ranked = vids.map((v, i) => ({ v, s: score(v) - i * 0.1 })).sort((a, b) => b.s - a.s); // ties keep YouTube's order
   let pick = ranked.filter((x) => x.s > 0);
   // Nothing matched well (e.g. a title in another script): a full song of about the right length beats a 30 s preview.
@@ -1134,45 +1145,107 @@ export async function youtubeFind(t: Track): Promise<string[]> {
   return pick.slice(0, 5).map((x) => x.v.id);
 }
 
-const musicVideos = new Map<string, Promise<string[]>>();
-/** Music videos of the song, best first (none found: empty). Playback itself uses the audio upload, which only shows the cover. */
-export function findMusicVideos(t: Track): Promise<string[]> {
+/* ---------- Music videos ----------
+ * Many videos carry a song's name without playing that song: remixes, covers, another film's song of the same name, a sequel's title
+ * track. So the name has to stand by itself in the video's title, and the singer, the film or the length has to agree with it.
+ */
+const musicVideos = new Map<string, Promise<YTVideo[]>>();
+const FROM = /\((?:from|movie:?)\s*["“]?([^"”)]+)/i; // 'Kudmayi (From "Rocky Aur Rani")'
+/** Music videos of the song, best first (none exists: empty). Playback itself uses the audio upload, which only shows the cover. */
+export function findMusicVideos(t: Track): Promise<YTVideo[]> {
   let hit = musicVideos.get(t.id);
   if (!hit) {
-    hit = searchMusicVideos(t);
+    const film = FROM.exec(t.title)?.[1] || (/soundtrack/i.test(t.album || '') ? t.album!.replace(/\s*[([].*$/, '') : '');
+    const name = t.title.replace(/\s*[([].*$/, '');
+    hit = veromeVideos([t.artist.split(',')[0], name, norm(film) === norm(name) ? '' : film, 'official music video'].filter(Boolean).join(' ')).then((vids) => rankMusicVideos(vids, t));
     musicVideos.set(t.id, hit);
-    hit.catch(() => musicVideos.delete(t.id));
+    hit.catch(() => musicVideos.delete(t.id)); // could not be looked up: ask again next time
   }
   return hit;
 }
-async function searchMusicVideos(t: Track): Promise<string[]> {
-  const name = t.title.replace(/\s*[([].*$/, ''); // drop "(feat. …)" / "(From …)"
-  const vids = await veromeVideos(`${t.artist.split(',')[0]} ${name} official music video`);
-  return rankMusicVideos(vids, name, t.artist, t.ms / 1000);
-}
-export function rankMusicVideos(vids: YTVideo[], name: string, artist: string, length: number): string[] {
-  const want = norm(name), by = norm(artist), first = norm(artist.split(',')[0]), tight = first.replace(/ /g, '');
+/** Another recording, or no song at all. Fine only when the song's own title says so too. */
+const OTHER_CUT = /\b(covers?|karaoke|instrumental|remix|mix|mashup|lo ?fi|flip|slowed|reverb|sped up|8d|nightcore|unplugged|acoustic|live|livestream|tiny desk|concert|reprise|female|redux|recreated|dj|flute|piano|guitar|sings|performs|audio|choreography|status|ringtone|tutorial|reaction|review|jukebox|non ?stop|teaser|trailer|promo|preview|bts|behind the scenes|making of|interview|demo|shorts?|fan ?made|(?!(?:full|original|official|film|movie|video|complete|uncut|album|song|new)\b)[a-z]+ version)\b/g;
+/** Words in a video's title that say nothing about which song it is. */
+const FILLER = new Set('official music video videos mv full song songs lyrical lyric lyrics with new latest title track version film movie original exclusive remastered remaster out now hd hq uhd the and hindi punjabi bollywood'.split(' '));
+/** Letters only, however the name is spelt: "Phir Bhi Tumko Chaahunga" = "Phir bhi tum ko chahunga". */
+const letters = (x: string) => x.normalize('NFKC').replace(/(\d)[:.](\d)/g, '$1 $2').replace(/[\ud83c-\ud83e][\udc00-\udfff]|[\u2190-\u2bff\ufe0f\u200d]/g, ' ');
+const plain = (x: string) => norm(letters(x).replace(/[()[\]{}]/g, ' '));
+const loose = (x: string) => plain(x).replace(/ /g, '').replace(/ee/g, 'i').replace(/oo/g, 'u').replace(/(.)\1+/g, '$1');
+/** The words of a title, cut where it is cut itself: "Film: Song | Singer (Full Video)". Parts between commas are names in a list. */
+const titleParts = (x: string) => letters(x).replace(/\b\d{1,4} ?(k|p|fps)\b/gi, ' ')
+  .split(/[|｜:•·~"“”«»()[\]{}#/\\!]+|\s['‘]|['’](?=\s)|\s[-–—]+\s?|[-–—]+\s|\b(?:feat|ft|featuring)\b\.?/i)
+  .flatMap((p) => p.split(/[,&]/).map((bit, _, all) => ({ words: norm(bit).split(' ').filter(Boolean), list: all.length > 1 })));
+/** Written in something else than Latin letters. */
+const foreign = (x: string) => /[\u0370-\u1fff\u3040-\ud7ff]/.test(x);
+const GUEST = /\b(?:with|feat|ft|featuring)\b\.? *([^()[\]|,&]+)/i;
+
+export function rankMusicVideos(vids: YTVideo[], t: Track): YTVideo[] {
+  const name = t.title.replace(/\s*[([].*$/, '').replace(/\btitle (track|song)\b/i, '') || t.title;
+  const own = plain(t.title), ours = own + ' ' + plain(t.artist), nameWords = new Set(plain(name).split(' '));
+  const people = (t.artists?.length ? t.artists.map((a) => a.name) : t.artist.split(/,|&/)).filter((a) => loose(a)).map((a) => {
+    const [first, last] = plain(a).split(' ');
+    return { all: loose(a), first, short: last ? `${first} ${last[0]} ` : a }; // labels write "Tanishk B"
+  });
+  const wanted = [...new Set([name, name.split(/\s+[-–—]\s+|\|/).find((x) => loose(x) && !people.some((p) => p.all === loose(x))) || ''].map(loose))].filter(Boolean);
+  const longest = Math.max(...wanted.map((w) => w.length));
+  // the film or album: 'Song (From "Film")', "Film (Original Motion Picture Soundtrack)", "Film - Song"
+  const films = [FROM.exec(t.title)?.[1], ...(t.album || '').replace(/\(.*|\[.*/, '').split(/\s[-–]\s|:/)]
+    .filter((x): x is string => !!x && loose(x).length > 3 && !wanted.includes(loose(x)));
+  const known = new Set(plain([t.title, t.artist, ...films].join(' ')).split(' '));
+  const length = t.ms / 1000, cuts = own.match(OTHER_CUT) || [], guest = loose(t.title.match(GUEST)?.[1] || '');
+
+  /** How well the title names this song: 5 by itself, 3 after something unknown ("Ik Vaari Aa | Raabta": that is the film), 2 with a
+   * few more words ("Sunn Raha Hai [Na Tu]") or fewer, 0 as part of something else. */
+  const names = (v: YTVideo) => {
+    const all = titleParts(v.title).flatMap((p, part) => p.words.filter((w) => nameWords.has(w) || (!FILLER.has(w) && !/^(19|20)\d\d$/.test(w))).map((w) => ({ w, part, list: p.list })));
+    const begins = (x: string) => x.length > 9 && wanted.some((w) => w.startsWith(x) && !/\d/.test(w.slice(x.length)));
+    let best = titleParts(v.title).some((p) => begins(loose(p.words.filter((w) => nameWords.has(w) || !FILLER.has(w)).join('')))) ? 2 : 0;
+    for (let i = 0; i < all.length; i++) for (let j = i, got = ''; j < all.length && loose(got).length < longest; j++) {
+      got += all[j].w;
+      if (!wanted.includes(loose(got))) continue;
+      const others = (x: { w: string; part: number }, at: number) => x.part === all[at].part && !known.has(x.w);
+      const before = all.slice(0, i).filter((x) => others(x, i)), after = all.slice(j + 1).filter((x) => others(x, j));
+      if (!before.length && !after.length) { if (!all.some((x) => x.part < all[i].part && !known.has(x.w))) return 5; best = 3; }
+      // a number makes it another song ("… 3", "… 2.0"), and in a list it is somebody's name
+      if (!all[i].list && all[i - 1]?.part !== all[i].part && after.length <= 2 && !after.some((x) => /^\d+$/.test(x.w))) best = Math.max(best, 2);
+    }
+    return best;
+  };
   const score = (v: YTVideo) => {
-    const title = norm(v.title), ch = norm(v.channel).replace(/ ?(vevo|official)$/, '');
-    if (!` ${title} `.includes(` ${want} `) || / - Topic$/.test(v.channel) || v.secs > 720
-      || /\b(audio|jukebox|cover|karaoke|instrumental|reaction|remix|mashup|slowed|reverb|8d|teaser|trailer|preview|promo|bts|behind|making|story|interview|shorts?|demo|live|concert|unplugged|sings|performs|reprise|dance|choreography|status|tutorial)\b/i.test(v.title)) return 0;
-    // teasers and clips are far shorter than the song
-    if (v.secs && v.secs < (length ? length * 0.6 : 100)) return 0;
-    const chTight = ch.replace(/ /g, '');
-    // fan channels put "VEVO" in their names too
-    const official = (/vevo/i.test(v.channel) && chTight === tight) || /t series|sony|zee music|yrf|saregama|tips|records/i.test(v.channel.replace(/-/g, ' '));
-    const own = !!ch && (chTight === tight || by.includes(ch));
-    let n = 0;
-    if (/(music|official) video|full (video )?song|video song|full video/i.test(v.title)) n += 3;
-    if (own) n += chTight === tight ? 4 : 2;
-    if (official) n += 2;
-    if (title.includes(first)) n += 1;
-    if (v.secs && length && (v.secs < length * 0.75 || v.secs > length * 1.6)) n -= 1;
-    // a lyric video is better than none, from the artist or the label only
-    if (/\b(lyrics?|lyrical|visuali[sz]er)\b/i.test(v.title)) n = own || official ? 1.5 : 0;
+    const title = plain(v.title), said = title.match(OTHER_CUT) || [];
+    if (said.some((w) => !ours.includes(w)) || cuts.some((w) => !title.includes(w))) return 0;
+    // the song's own upload shows a still cover; clips are far shorter than the song, compilations far longer
+    if (/^Provided to YouTube/i.test(v.about || '') || / - Topic$/.test(v.channel) || (v.secs && v.secs > Math.max(600, length * 2.5))) return 0;
+    const named = names(v), unlike = !named && foreign(v.title) !== foreign(t.title);
+    if (!named && !unlike) return 0;
+    const by = v.channel.split(/ and |, /).map((x) => loose(x).replace(/(vevo|oficial|official)$/, '')), text = loose(v.title) + ' ' + by.join(' '), about = loose(v.about || ''), words = new Set(title.split(' '));
+    const singer = people.some((p) => (p.all.length > 4 ? text.includes(p.all) : words.has(p.first) || by.includes(p.all)) || title.includes(p.short)) ? 3
+      : people.some((p) => p.all.length > 4 && about.includes(p.all)) ? 2.5 : people.some((p) => p.first.length > 3 && words.has(p.first)) ? 1.5 : 0;
+    const film = films.some((x) => text.includes(loose(x))) ? 2 : films.some((x) => about.includes(loose(x))) ? 1 : 0;
+    const off = length && v.secs ? Math.abs(v.secs - length) : 60;
+    const theirs = (c: string) => people.some((p) => c === p.all || (v.verified && p.all.length > 4 && c.startsWith(p.all))), mine = by.some(theirs);
+    const label = /t ?series|sony ?music|zee music|yrf|saregama|tips|speed records|coke studio|vevo/i.test(v.channel.replace(/-/g, ' '));
+    // an upload shared by several channels comes without the tick
+    const sure = v.verified !== false || (v.views || 0) > 5e6;
+    const trust = mine ? (sure ? 4 : 1) : label && sure ? 3.5 : v.verified || (v.views || 0) > 1e8 ? 2 : v.verified === false && (v.views || 0) < 2e7 ? -4 : 0;
+    if (v.secs && v.secs < (length ? length * (trust >= 2 ? 0.5 : 0.8) : 90)) return 0;
+    // the name alone proves nothing, other songs share it
+    if (unlike ? !singer || off > 3 || trust < 2 : named === 5 ? !singer && !film && !(off <= 3 && trust > 0) : singer + film + (off <= 25 ? 1 : 0) < 4) return 0;
+    let n = named + singer + film + trust + Math.log10((v.views || 1000) + 1) * 0.8 + (off <= 3 ? 3 : off <= 10 ? 2 : off <= 25 ? 1 : v.secs > length * 1.6 ? -4 : off > 90 || v.secs < length * 0.75 ? -1.5 : 0);
+    if (/\bvideo\b|full song/i.test(v.title)) n += 1;
+    if (/\b(film|movie) version\b/i.test(v.title)) n -= 4;
+    if (/\b(performance|animated)\b/i.test(v.title)) n -= 2;
+    // a singer's channel that names itself in the title, but is not credited for the song: a cover, or a remix
+    if (!label && by.some((c) => c.length > 4 && !theirs(c) && loose(v.title).includes(c))) n -= 4;
+    // sung with somebody else, or without the guest this one has
+    const other = plain(v.title.match(GUEST)?.[1] || '').split(' ').filter((w) => w && !FILLER.has(w));
+    if (other.length && !other.some((w) => known.has(w))) n -= 4;
+    if (guest && off > 25 && !(text + about).includes(guest)) return 0;
+    // a lyric video is better than none, or than a cut that leaves out half the song; from the artist or the label only
+    if (/\b(l[iy]r?ic(s|al)?|visuali[sz]er)\b/i.test(v.title)) return trust >= 3.5 || (v.views || 0) > 1e8 ? n - 5 : 0;
     return n;
   };
-  return vids.map((v, i) => ({ v, n: score(v) - i * 0.05 })).filter((x) => x.n > 1).sort((x, y) => y.n - x.n).slice(0, 4).map((x) => x.v.id);
+  return vids.map((v, i) => ({ v, n: score(v) - i * 0.05 })).filter((x) => x.n > 1).sort((x, y) => y.n - x.n).slice(0, 4).map((x) => x.v);
 }
 
 export type SongStats = { /** YouTube views of the song's own upload, e.g. "729M" */ views: string; /** the same as a number, for sorting */ count: number; /** length in ms (0 when unknown) */ ms: number };
@@ -1206,19 +1279,55 @@ export function songStats(t: Track): Promise<SongStats> {
 }
 
 /** Prefer a full-length match on Audius (same title + artist), else a 30s iTunes preview. */
-export async function findAudio(t: Track): Promise<Audio | null> {
+export function findAudio(t: Track): Promise<Audio | null> {
+  const now = audioNow(t);
+  if (now) return Promise.resolve(now);
+  let hit = looking.get(t.id);
+  if (!hit) {
+    looking.set(t.id, (hit = lookForAudio(t)));
+    const over = () => { looking.delete(t.id); };
+    hit.then(over, over);
+  }
+  return hit;
+}
+const looking = new Map<string, Promise<Audio | null>>();
+/** Recordings found by searching: a song is only searched for once on a device. */
+const FOUND = 'mujik.recordings';
+const found = new Map<string, string[]>();
+AsyncStorage.getItem(FOUND).then((v) => { for (const [id, ids] of JSON.parse(v || '[]')) if (!found.has(id)) found.set(id, ids); }).catch(() => {});
+function keepFound(id: string, ids: string[]) {
+  found.delete(id); found.set(id, ids); // the latest last
+  AsyncStorage.setItem(FOUND, JSON.stringify([...found].slice(-500))).catch(() => {});
+}
+/** Another recording had to be used, since the first would not play. */
+export const foundInstead = (t: Track, ids: string[]) => keepFound(t.id, ids);
+/** What to play for the song, when that is known without asking anybody. */
+export function audioNow(t: Track): Audio | null {
+  const file = fileNow(t.id);
+  if (file) return { url: file, full: true };
+  if (file === null) return null; // kept on this device, but not opened yet
   if (t.url) return { url: t.url, full: true };
-  if (resolved.has(t.id)) return resolved.get(t.id)!;
+  const [id, ...alt] = found.get(t.id) ?? (t.yt ? [t.yt] : []);
+  return id ? { url: '', full: true, yt: id, ytAlt: alt } : resolved.get(t.id) ?? null;
+}
+/** Fetches what a song needs before it is asked for: its recording, its words and its cover. */
+export function getReady(t: Track): void {
+  void findAudio(t).catch(() => {});
+  void getLyrics(t).catch(() => {});
+  if (t.art && !isTV) void Image.prefetch(t.art).catch(() => {}); // TVs show smaller ones
+}
+async function lookForAudio(t: Track): Promise<Audio | null> {
+  const file = await fileOf(t.id);
+  if (file) return { url: file, full: true };
+  const now = audioNow(t);
+  if (now) return now;
   let out: Audio | null = null, ytFailed = false, ytMissed = false;
   // YouTube first (the id Verome already gave us, else a Verome video search); Audius (full, indie) next; 30s preview last.
-  if (t.yt) out = { url: '', full: true, yt: t.yt };
-  if (!out) {
-    try {
-      const [id, ...alt] = await youtubeFind(t);
-      if (id) out = { url: '', full: true, yt: id, ytAlt: alt };
-      else { ytMissed = true; console.warn(`[findAudio] no YouTube match for "${t.artist} - ${t.title}"`); }
-    } catch (e) { ytError = (e as Error).message; ytFailed = true; console.warn('[findAudio] Verome lookup failed:', ytError, 'at', VEROME); }
-  }
+  try {
+    const [id, ...alt] = await youtubeFind(t);
+    if (id) { out = { url: '', full: true, yt: id, ytAlt: alt }; keepFound(t.id, [id, ...alt]); }
+    else { ytMissed = true; console.warn(`[findAudio] no YouTube match for "${t.artist} - ${t.title}"`); }
+  } catch (e) { ytError = (e as Error).message; ytFailed = true; console.warn('[findAudio] Verome lookup failed:', ytError, 'at', VEROME); }
   if (!out) {
     try {
       const hit = (await audiusRaw(`${t.artist} ${t.title}`, 10)).find(

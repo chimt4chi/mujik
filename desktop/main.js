@@ -1,5 +1,7 @@
-// Mujik for desktop: a window around the deployed web app, so it is always the current version and needs no updates of its own.
+// Mujik for desktop (Windows, Linux): a window around the deployed web app, so the app itself is always the current version. Only this
+// window, its icon and Electron come with the installer; keepCurrent() below brings new ones.
 const { app, BrowserWindow, shell, Menu } = require('electron');
+const { autoUpdater } = require('electron-updater');
 const path = require('path');
 
 const URL_APP = process.env.MUJIK_URL || 'https://mujik-tau.vercel.app';
@@ -32,9 +34,21 @@ function create() {
   void win.loadURL(URL_APP);
 }
 
+/** Looks for a newer installer in the "desktop" release on GitHub, downloads it quietly and puts it in place when the app is closed. */
+function keepCurrent() {
+  // a .deb belongs to the system's package manager, and replacing it would ask for a password
+  if (!app.isPackaged || (process.platform === 'linux' && !process.env.APPIMAGE)) return;
+  autoUpdater.on('error', () => {}); // offline: next time
+  const look = () => { autoUpdater.checkForUpdates().catch(() => {}); };
+  look();
+  setInterval(look, 6 * 3600_000);
+}
+
+app.setAppUserModelId('com.chimt4chi.mujik.desktop'); // the taskbar shows the shortcut's icon and name for the window
+
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
   app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
-  app.whenReady().then(() => { Menu.setApplicationMenu(null); create(); });
+  app.whenReady().then(() => { Menu.setApplicationMenu(null); create(); keepCurrent(); });
   app.on('window-all-closed', () => app.quit());
 }

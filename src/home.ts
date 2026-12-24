@@ -2,12 +2,55 @@
 import { useEffect, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Track, songRadio, tasteSongs } from './api';
+import { getAuth } from './auth';
 import { Prefs, shelvesFor } from './prefs';
-import { useHistory } from './stats';
+import { trackOf, useHistory } from './stats';
+import { forListener, madeForYou } from './taste';
 
 export type Shelves = { title: string; tracks: Track[] }[];
 const HOME_KEY = 'mujik.home';
+/** At the top of Home, on every device. */
+export const greeting = () => { const h = new Date().getHours(); return h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening'; };
 const homeCache = new Map<string, Shelves>(); // survives tab switches and remounts
+
+/** The songs played most in the last month, for the top of the page. Counted once per visit, so they stay in place while you listen. */
+export function useOften(): Track[] {
+  const { history, ready } = useHistory();
+  const [songs, setSongs] = useState<Track[] | null>(null);
+  if (!songs && ready && history.length) {
+    const since = history[0].at - 30 * 86400, plays = new Map<string, number>(), first = new Map<string, Track>();
+    for (const l of history) {
+      if (l.at < since) break;
+      plays.set(l.id, (plays.get(l.id) || 0) + 1);
+      if (!first.has(l.id)) first.set(l.id, trackOf(l));
+    }
+    setSongs([...first.values()].sort((a, b) => plays.get(b.id)! - plays.get(a.id)!).slice(0, 4)); // equally often: the latest first
+  }
+  return songs ?? NONE;
+}
+const NONE: Track[] = [];
+
+const forYou: { key: string; shelves: Shelves } = { key: '', shelves: [] };
+/** Today's picks for this listener (see taste.ts). They stay the same all day, and are there at once from the second visit on. */
+export function useForYou(): Shelves {
+  const [shelves, setShelves] = useState<Shelves>(forYou.shelves);
+  useEffect(() => {
+    let live = true;
+    const store = `mujik.foryou.${getAuth()?.user.id ?? 'anon'}`, key = `${store}.${new Date().toDateString()}`;
+    if (forYou.key === key) return;
+    const show = (s: Shelves) => { Object.assign(forYou, { key, shelves: s }); if (live) setShelves(s); };
+    void (async () => {
+      const kept = await AsyncStorage.getItem(store).then((v) => (v ? JSON.parse(v) : null)).catch(() => null);
+      if (kept?.key === key) return show(kept.shelves);
+      const s = await madeForYou(key).catch(() => [] as Shelves);
+      if (!s.length) return;
+      show(s);
+      AsyncStorage.setItem(store, JSON.stringify({ key, shelves: s })).catch(() => {});
+    })();
+    return () => { live = false; };
+  }, []);
+  return shelves;
+}
 
 /** "Because you played…": songs that go with your latest song and with the one you play most, one shelf each. */
 export function useBecause(): Shelves {
@@ -22,10 +65,11 @@ export function useBecause(): Shelves {
     const last = recent[0];
     const most = recent.filter((l) => l.id !== last.id && l.artist !== last.artist).sort((a, b) => plays.get(b.id)! - plays.get(a.id)!)[0];
     const heard = new Set(recent.slice(0, 20).map((l) => l.id));
-    void Promise.all([last, most].filter(Boolean).map(async (l) => ({
-      title: `Because you played ${l.title}`,
-      tracks: (await songRadio({ id: l.id, title: l.title, artist: l.artist, album: l.album, art: '', ms: 0 }).catch(() => [] as Track[])).filter((t) => !heard.has(t.id)).slice(0, 15),
-    }))).then((r) => setShelves(r.filter((x) => x.tracks.length > 3)));
+    void Promise.all([last, most].filter(Boolean).map(async (l) => {
+      const seed: Track = { id: l.id, title: l.title, artist: l.artist, album: l.album, art: '', ms: 0 };
+      const like = (await songRadio(seed).catch(() => [] as Track[])).filter((t) => !heard.has(t.id));
+      return { title: `Because you played ${l.title}`, tracks: await forListener(like, seed, 15) };
+    })).then((r) => setShelves(r.filter((x) => x.tracks.length > 3)));
   }, [ready, history]);
   return shelves;
 }

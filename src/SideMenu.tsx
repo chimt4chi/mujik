@@ -3,6 +3,7 @@ import React, { useEffect, useState } from 'react';
 import { Animated, Easing, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Icon } from './icon';
+import { Enter } from './motion';
 import { C, F, IconName, Signature } from './ui';
 
 export type MenuItem = { label: string; note?: string; icon: IconName; on?: boolean; /** keep the menu open, e.g. while checking for updates */ stay?: boolean; press: () => void };
@@ -46,7 +47,7 @@ export function SideMenu({ visible, onClose, name, version, items, foot }: { vis
           </View>
         </View>
         <ScrollView style={{ flex: 1 }} showsVerticalScrollIndicator={false} contentContainerStyle={{ gap: 4 }}>
-          {items.map((it) => <Row key={it.label} item={it} close={onClose} />)}
+          {items.map((it, i) => <Enter key={it.label} i={i + 1} x={-22} y={0}><Row item={it} close={onClose} /></Enter>)}
         </ScrollView>
         <View style={{ borderTopWidth: 1, borderTopColor: 'rgba(247,241,255,0.08)', paddingTop: 8, gap: 4 }}>
           {foot.map((it) => <Row key={it.icon} item={it} close={onClose} />)}

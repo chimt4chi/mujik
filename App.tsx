@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Keyboard, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Keyboard, LayoutChangeEvent, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AutoUpdate, checkNow, updateLabel } from './src/updates';
@@ -12,46 +12,56 @@ import { BricolageGrotesque_700Bold, BricolageGrotesque_800ExtraBold } from '@ex
 import { Ionicons } from '@expo/vector-icons';
 import { Icon } from './src/icon';
 import { HomeGhost, Loader } from './src/loading';
+import { Intro } from './src/Intro';
+import { Enter, Glide, Melt, Pane, Press, Show } from './src/motion';
 import { pushBack } from './src/back';
-import { actFor, playerAct, useKeys } from './src/shortcuts';
+import { actFor, playerAct, press, useKeys } from './src/shortcuts';
+import { Door, useDoor } from './src/door';
 import { ShortcutsHelp } from './src/ShortcutsHelp';
 import { MenuItem, SideMenu } from './src/SideMenu';
+import { touched } from './src/attention';
+import { after } from './src/timers';
 import { VideoScreen } from './src/VideoScreen';
 import { setPlayerOpen, setVideoOpen, useVideoOpen } from './src/video';
-import { useBecause, useTasteShelves } from './src/home';
+import { greeting, useBecause, useForYou, useOften, useTasteShelves } from './src/home';
 import { isTV } from './src/tv';
 import { TVLogin, TVShell } from './src/TVApp';
-import { Track, UserError, albumTracks, artistCredits, resolveArtistId, artistPage, audiusTrending, categorySongs, findArtistId, releaseTracks, search, searchAll, suggest, trending } from './src/api';
-import { StoreProvider, useStore } from './src/store';
+import { Track, UserError, albumTracks, artistCredits, resolveArtistId, artistPage, audiusTrending, categorySongs, freeSongs, findArtistId, releaseTracks, search, searchAll, suggest, trending } from './src/api';
+import { StoreProvider, peek, usePick, useStore } from './src/store';
 import { ConnectProvider, RemoteBar } from './src/connect';
 import { YouTubeHost } from './src/YouTubeHost';
-import { Art, Browser, IconBtn, LyricsModal, LyricsView, NewPlaylistBox, QueuePanel, C, F, duskPair, softPair, Card, EmptyState, GreenPlay, IconName, Page, PlayBar, Pill, QuickPick, Shelf, tint, useWide, AppMark, Signature } from './src/ui';
+import { Art, Browser, DownloadsHead, IconBtn, LyricsModal, LyricsView, NewPlaylistBox, QueuePanel, C, F, duskPair, softPair, Card, EmptyState, GreenPlay, IconName, Page, PlayBar, Pill, QuickPick, Shelf, tint, useWide, AppMark, Signature } from './src/ui';
 import { MiniPlayer, PlayerSheet } from './src/player';
+import { useSaved } from './src/saved';
+import { ReportBug, Safe } from './src/ReportBug';
+import { startBugs } from './src/bugs';
+import { note } from './src/log';
 import { StatsScreen } from './src/StatsScreen';
 import { Onboarding } from './src/Onboarding';
 import { getPlaylists, usePlaylists } from './src/playlists';
-import { Prefs, loadPrefs, savePrefs } from './src/prefs';
+import { Prefs, savePrefs, showPrefs } from './src/prefs';
 import { screen, startAnalytics, track } from './src/analytics';
 
 /** The search page's text box, for the shortcut that jumps to it. */
 const searchInput = React.createRef<React.ComponentRef<typeof TextInput>>();
+const homePage = React.createRef<React.ComponentRef<typeof ScrollView>>();
 
 type Tab = 'home' | 'search' | 'library';
-type Lib = 'stats' | 'favorites' | 'queue' | 'playlists';
-type Nav = { tab: Tab; lib: Lib };
+type Lib = 'stats' | 'favorites' | 'queue' | 'playlists' | 'downloads';
+type Nav = { tab: Tab; lib: Lib; /** asks the search page for songs that may be downloaded; a new number each time */ free?: number };
 type Kind = 'all' | 'audius' | 'recording' | 'artist' | 'release-group';
 
 const appVersion = require('./version.json').version as string;
+const NO_PREFS: Prefs = { languages: [], genres: [], artists: [] };
 const KINDS: readonly (readonly [Kind, string])[] = [['all', 'All'], ['recording', 'Songs'], ['artist', 'Artists'], ['release-group', 'Albums'], ['audius', 'Free downloads']];
-const LIBS: readonly (readonly [Lib, string])[] = [['stats', 'Your stats'], ['favorites', 'Liked Songs'], ['playlists', 'Playlists']];
+const LIBS: readonly (readonly [Lib, string])[] = [['stats', 'Your stats'], ['favorites', 'Liked Songs'], ['playlists', 'Playlists'], ['downloads', 'Downloads']];
 /** What the phone's Library tab holds; the other pages are opened from the side menu. */
-const inLibrary = (l: Lib) => l === 'favorites' || l === 'playlists';
+const inLibrary = (l: Lib) => l === 'favorites' || l === 'playlists' || l === 'downloads';
 const GENRES: [string, string][] = [
   ['Pop', '#8d67ab'], ['Hip-Hop', '#ba5d07'], ['Electronic', '#0d73ec'], ['Lo-fi', '#477d95'], ['Rock', '#e61e32'], ['Chill', '#1e3264'],
   ['Jazz', '#503750'], ['Classical', '#7d4b32'], ['Workout', '#af2896'], ['Focus', '#006450'], ['R&B', '#dc148c'], ['Indie', '#8c1932'],
 ];
 
-const greeting = () => { const h = new Date().getHours(); return h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening'; };
 
 function Pills<T extends string>({ items, value, onChange }: { items: readonly (readonly [T, string])[]; value: T; onChange: (v: T) => void }) {
   return (
@@ -62,40 +72,40 @@ function Pills<T extends string>({ items, value, onChange }: { items: readonly (
 }
 
 /* ---------- Home ---------- */
-function HomeTab({ go, prefs, onEdit }: { go: (n: Partial<Nav>) => void; prefs: Prefs; onEdit: () => void }) {
+const HomeTab = memo(function HomeTab({ go, prefs, onEdit }: { go: (n: Partial<Nav>) => void; prefs: Prefs; onEdit: () => void }) {
   const wide = useWide();
-  const store = useStore();
-  const { favs, playList, current, playing } = store;
+  const { favs, playList } = useStore('favs', 'playList'), idle = usePick((s) => !s.current);
   const [lbTop, setLbTop] = useState<Track[]>([]);
   const [auTop, setAuTop] = useState<Track[]>([]);
   const mine = useTasteShelves(prefs);
   const ready = mine !== null;
-  const because = useBecause();
+  const because = useBecause(), forYou = useForYou(), often = useOften();
   useEffect(() => {
     trending().then(setLbTop).catch(() => {});
     audiusTrending(20).then(setAuTop).catch(() => {});
   }, []);
-  const quick = useMemo(() => [...favs, ...(mine ?? []).flatMap((m) => m.tracks.slice(0, 2)), ...(ready ? [...auTop, ...lbTop] : [])].filter((t, i, a) => a.findIndex((x) => x.id === t.id) === i).slice(0, 6), [favs, mine, ready, auTop, lbTop]);
+  // what you play most, what you liked last, then today's picks; songs that are merely popular only while nothing is known about you
+  const quick = useMemo(() => [...often, ...favs.slice(-2).reverse(), ...forYou.flatMap((m) => m.tracks.slice(0, 3)), ...(mine ?? []).flatMap((m) => m.tracks.slice(0, 2)), ...favs, ...(ready ? [...auTop, ...lbTop] : [])].filter((t, i, a) => a.findIndex((x) => x.id === t.id) === i).slice(0, 6), [often, favs, forYou, mine, ready, auTop, lbTop]);
   const shelf = (title: string, tracks: Track[]) => tracks.length > 0 && (
     <Shelf title={title}>
       {tracks.map((t, i) => (
-        <Card key={t.id + i} title={t.title} sub={t.artist} art={t.art} track={t} active={current?.id === t.id} onPress={() => playList(tracks, i)} />
+        <Card key={t.id + i} title={t.title} sub={t.artist} art={t.art} track={t} onPress={() => playList(tracks, i, true)} />
       ))}
     </Shelf>
   );
   return (
-    <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 28 }}>
+    <ScrollView ref={homePage} showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 28 }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingRight: 20 }}>
         <Text style={st.greet}>{greeting()}</Text>
         <Pressable onPress={onEdit}><Text style={{ color: C.dim, fontWeight: '700' }}>Edit tastes</Text></Pressable>
       </View>
-      {(() => {
+      {idle && (() => {
         // the song playing is already in the player: the card only suggests something while nothing is loaded
-        const hero = current ? null : quick[0];
+        const from = forYou[0]?.tracks ?? quick, hero = from[0];
         if (!hero) return null;
         const [c1, c2] = softPair(hero.title);
         return (
-          <View style={{ marginHorizontal: 16, marginBottom: 14 }}>
+          <Enter key={hero.id} y={20} ms={460} style={{ marginHorizontal: 16, marginBottom: 14 }}>
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 14 }}>
               {[['Late drive', C.green, '#1A0F14'], ['Rain on glass', C.cardHover, C.text], ['Focus', C.cardHover, C.text], ['Desi indie', '#B79CFF', '#1A0F14'], ['Gym fire', C.cardHover, C.text]].map(([l, bg, fg]) => (
                 <Pressable key={l} onPress={() => go({ tab: 'search' })} style={{ paddingHorizontal: 16, paddingVertical: 9, borderRadius: 999, backgroundColor: bg }}><Text style={{ color: fg, fontWeight: '700', fontSize: 14 }}>{l}</Text></Pressable>
@@ -106,11 +116,11 @@ function HomeTab({ go, prefs, onEdit }: { go: (n: Partial<Nav>) => void; prefs: 
               <Text style={{ color: C.amber, fontSize: 12, fontWeight: '800', letterSpacing: 1.4 }}>TONIGHT’S PICK</Text>
               <Text numberOfLines={2} style={{ color: C.text, fontSize: wide ? 48 : 30, fontFamily: F.display, letterSpacing: -1.2, lineHeight: wide ? 50 : 32, marginTop: 36, maxWidth: '75%' }}>{hero.title}</Text>
               <Text numberOfLines={1} style={{ color: 'rgba(247,241,255,0.75)', fontSize: 15, fontWeight: '500', marginTop: 6 }}>{hero.artist}</Text>
-              <Pressable accessibilityLabel="Play" onPress={() => playList(quick, 0)} style={{ position: 'absolute', right: 18, bottom: 18, width: 56, height: 56, borderRadius: 28, backgroundColor: '#15101E', alignItems: 'center', justifyContent: 'center' }}>
+              <Press depth={0.88} accessibilityLabel="Play" onPress={() => playList(from, 0, true)} style={{ position: 'absolute', right: 18, bottom: 18, width: 56, height: 56, borderRadius: 28, backgroundColor: '#15101E', alignItems: 'center', justifyContent: 'center' }}>
                 <Icon name="play" size={24} color={C.amber} />
-              </Pressable>
+              </Press>
             </LinearGradient>
-          </View>
+          </Enter>
         );
       })()}
       <View style={st.quickGrid}>
@@ -118,9 +128,9 @@ function HomeTab({ go, prefs, onEdit }: { go: (n: Partial<Nav>) => void; prefs: 
           <View key={k} style={{ width: wide ? '33.333%' : '50%', padding: 4 }}><View style={{ height: 56, borderRadius: 4, backgroundColor: 'rgba(255,255,255,0.08)' }} /></View>
         ))}
         {quick.map((t, i) => (
-          <View key={t.id} style={{ width: wide ? '33.333%' : '50%', padding: 4 }}>
-            <QuickPick t={t} onPress={() => playList(quick, i)} />
-          </View>
+          <Enter key={t.id} i={i} style={{ width: wide ? '33.333%' : '50%', padding: 4 }}>
+            <QuickPick t={t} onPress={() => playList(quick, i, true)} />
+          </Enter>
         ))}
       </View>
       {!ready && [0, 1].map((k) => (
@@ -131,18 +141,19 @@ function HomeTab({ go, prefs, onEdit }: { go: (n: Partial<Nav>) => void; prefs: 
           </View>
         </View>
       ))}
+      {ready && forYou.map((m) => <React.Fragment key={m.title}>{shelf(m.title, m.tracks)}</React.Fragment>)}
       {ready && because.map((m) => <React.Fragment key={m.title}>{shelf(m.title, m.tracks)}</React.Fragment>)}
       {(mine ?? []).map((m) => <React.Fragment key={m.title}>{shelf(m.title, m.tracks)}</React.Fragment>)}
       {ready && shelf('Trending indie tracks', auTop)}
       {ready && shelf('Popular worldwide this week', lbTop)}
       {favs.length > 0 && shelf('Your liked songs', favs)}
       {ready && quick.length === 0 && <HomeGhost />}
-      <Pressable onPress={() => go({ tab: 'search' })} style={st.cta}>
+      <Press onPress={() => go({ tab: 'search' })} style={st.cta}>
         <Text style={{ color: '#1A0F14', fontWeight: '800' }}>Find something to play</Text>
-      </Pressable>
+      </Press>
     </ScrollView>
   );
-}
+});
 
 /* ---------- Search ---------- */
 /** The keyword list while typing: matching past searches, then suggestions; what was typed is always there to pick. */
@@ -162,7 +173,7 @@ function Keyword({ q, typed }: { q: string; typed: string }) {
     </Text>
   );
 }
-function SearchTab() {
+const SearchTab = memo(function SearchTab({ free }: { free?: number }) {
   const [text, setText] = useState('');
   const [root, setRoot] = useState<Page | null>(null);
   const busy = !!root || !!text;
@@ -192,7 +203,7 @@ function SearchTab() {
     run(q);
     remember(q);
   };
-  const { navReq, clearNav } = useStore();
+  const { navReq, clearNav } = useStore('navReq', 'clearNav');
   // Recent searches, kept on this device separately for each account.
   const { auth } = useAuth();
   const historyKey = `mujik.searches.${auth?.user.id ?? ''}`;
@@ -237,6 +248,13 @@ function SearchTab() {
       return k === 'recording' || k === 'audius' ? { tracks: r as Track[] } : { groups: r as any };
     } });
   };
+  useEffect(() => {
+    if (!free) return;
+    return after(0, () => {
+      setText(''); offer(''); setKind('audius');
+      setRoot({ title: 'Free to download', header: <Text style={{ color: C.dim, fontSize: 14, lineHeight: 20, paddingHorizontal: 20, paddingVertical: 10 }}>Songs their artists give away right now. To find more, search for anything and choose “Free downloads”.</Text>, load: async () => ({ tracks: await freeSongs() }) });
+    });
+  }, [free]);
   return (
     <View style={{ flex: 1 }}>
       <View style={st.searchBox}>
@@ -249,12 +267,14 @@ function SearchTab() {
       {root?.radio && <Pills items={KINDS} value={kind} onChange={(k) => run(root.title, k)} />}
       {root ? <Browser root={root} /> : text.trim() ? (
         <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingTop: 10, paddingBottom: 24, paddingHorizontal: 8 }}>
-          {keywords(text, hints, history).map(({ q, past }) => (
-            <Pressable key={q} accessibilityRole="button" accessibilityLabel={`Search ${q}`} onPress={() => pick(q)}
+          {keywords(text, hints, history).map(({ q, past }, i) => (
+            <Enter key={q} i={i / 2} y={6} ms={200}>
+            <Pressable accessibilityRole="button" accessibilityLabel={`Search ${q}`} onPress={() => pick(q)}
               style={({ hovered, pressed }: any) => ({ flexDirection: 'row', alignItems: 'center', gap: 16, paddingHorizontal: 16, minHeight: 50, borderRadius: 14, backgroundColor: hovered || pressed ? 'rgba(247,241,255,0.08)' : 'transparent' })}>
               <Icon name={past ? 'time-outline' : 'search'} size={20} color={C.dim} />
               <Keyword q={q} typed={text} />
             </Pressable>
+            </Enter>
           ))}
         </ScrollView>
       ) : (
@@ -277,44 +297,49 @@ function SearchTab() {
           )}
           <Text style={st.sectionTitle}>Browse all</Text>
           <View style={st.genreGrid}>
-            {GENRES.map(([name, color]) => (
-              <View key={name} style={st.genreCell}>
-                <Pressable onPress={() => { track('search', { kind: 'category', category: name }); setText(name); offer(''); setRoot({ title: `${name} songs`, load: async () => ({ tracks: await categorySongs(name) }) }); }}
-                  style={({ hovered }: any) => [st.genre, hovered && { transform: [{ scale: 1.02 }] }]}>
+            {GENRES.map(([name], i) => (
+              <Enter key={name} i={i} scale={0.94} style={st.genreCell}>
+                <Press onPress={() => { track('search', { kind: 'category', category: name }); setText(name); offer(''); setRoot({ title: `${name} songs`, load: async () => ({ tracks: await categorySongs(name) }) }); }}
+                  style={({ hovered }) => [st.genre, hovered && { transform: [{ scale: 1.02 }] }]}>
                   <LinearGradient colors={softPair(name)} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={StyleSheet.absoluteFill} />
                   <View style={{ position: 'absolute', right: -26, bottom: -26, width: 100, height: 100, borderRadius: 50, backgroundColor: 'rgba(255,255,255,0.08)' }} />
                   <Text style={st.genreText}>{name}</Text>
-                </Pressable>
-              </View>
+                </Press>
+              </Enter>
             ))}
           </View>
         </ScrollView>
       )}
     </View>
   );
-}
+});
 
 /* ---------- Library ---------- */
-function LibraryTab({ lib, setLib }: { lib: Lib; setLib: (l: Lib) => void }) {
+const LibraryTab = memo(function LibraryTab({ lib, go }: { lib: Lib; go: (n: Partial<Nav>) => void }) {
+  const saved = useSaved();
+  const setLib = (l: Lib) => go({ lib: l });
   const wide = useWide();
-  const { favs, queue } = useStore();
+  const favs = usePick((s) => s.favs), queue = usePick((s) => (lib === 'queue' ? s.queue : NO_SONGS));
   const root = useMemo<Page | null>(() => {
     if (lib === 'stats') return null;
-    if (lib === 'favorites') return { title: 'Liked Songs', load: async () => ({ tracks: favs }) };
-    if (lib === 'queue') return { title: 'Queue', load: async () => ({ tracks: queue }) };
-    if (lib === 'playlists') return { title: 'Playlists', live: true, header: <NewPlaylistBox />, load: async () => ({ playlists: getPlaylists().map((p) => ({ id: 'local:' + p.id, title: p.name, note: `${p.tracks.length} ${p.tracks.length === 1 ? 'song' : 'songs'}` })) }) };    if (lib === 'playlists') return { title: 'Playlists', live: true, header: <NewPlaylistBox />, load: async () => ({ playlists: getPlaylists().map((p) => ({ id: 'local:' + p.id, title: p.name, note: ` ` })) }) };
+    if (lib === 'favorites') return { title: 'Liked Songs', keep: lib, load: async () => ({ tracks: favs }) };
+    if (lib === 'downloads') return { title: 'Downloads', keep: lib, header: <DownloadsHead onFind={() => go({ tab: 'search', free: Date.now() })} />, load: async () => ({ tracks: saved }) };
+    if (lib === 'queue') return { title: 'Queue', keep: lib, load: async () => ({ tracks: queue }) };
+    if (lib === 'playlists') return { title: 'Playlists', live: true, keep: lib, header: <NewPlaylistBox />, load: async () => ({ playlists: getPlaylists().map((p) => ({ id: 'local:' + p.id, title: p.name, note: `${p.tracks.length} ${p.tracks.length === 1 ? 'song' : 'songs'}` })) }) };
     return null;
-  }, [lib, favs, queue]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the queue only matters to its own page
+  }, [lib, favs, queue, saved]);
   return (
     <View style={{ flex: 1 }}>
-      <Text style={st.pageTitle}>{!wide && inLibrary(lib) ? 'Your Library' : lib === 'queue' ? 'Queue' : LIBS.find(([k]) => k === lib)?.[1]}</Text>
+      <Text style={[st.pageTitle, wide && { paddingTop: 22 }]}>{!wide && inLibrary(lib) ? 'Your Library' : lib === 'queue' ? 'Queue' : LIBS.find(([k]) => k === lib)?.[1]}</Text>
       {!wide && inLibrary(lib) && <Pills items={LIBS.filter(([k]) => inLibrary(k))} value={lib} onChange={setLib} />}
       {lib === 'stats' ? <StatsScreen /> : (
         <Browser root={root} empty={<EmptyState icon="library-outline" title="Nothing here yet" text="Songs you like or queue will show up here." />} />
       )}
     </View>
   );
-}
+});
+const NO_SONGS: Track[] = [];
 
 /* ---------- Chrome: sidebar, top bar, tabs ---------- */
 function Logo({ compact }: { compact?: boolean }) {
@@ -339,26 +364,39 @@ function NavItem({ icon, active, label, onPress, compact }: { icon: IconName; ac
   );
 }
 
-function Sidebar({ nav, go, onShortcuts }: { nav: Nav; go: (n: Partial<Nav>) => void; onShortcuts: () => void; collapsed?: boolean; onToggle?: () => void }) {
+/** Where each of a few buttons is, for the highlight that glides between them. */
+function usePlaces() {
+  const [at, setAt] = useState<Record<string, { x: number; y: number; w: number; h: number }>>({});
+  const put = (k: string) => (e: LayoutChangeEvent) => {
+    const { x, y, width: w, height: h } = e.nativeEvent.layout;
+    setAt((all) => (all[k]?.x === x && all[k]?.y === y && all[k]?.w === w && all[k]?.h === h ? all : { ...all, [k]: { x, y, w, h } }));
+  };
+  return [at, put] as const;
+}
+
+function Sidebar({ nav, go, onShortcuts, onBug }: { nav: Nav; go: (n: Partial<Nav>) => void; onShortcuts: () => void; onBug: () => void; collapsed?: boolean; onToggle?: () => void }) {
   const items: { label: string; icon: IconName; on: boolean; press: () => void }[] = [
-    { label: 'Tonight', icon: 'home-outline', on: nav.tab === 'home', press: () => go({ tab: 'home' }) },
-    { label: 'Find', icon: 'search-outline', on: nav.tab === 'search', press: () => go({ tab: 'search' }) },
+    { label: 'Home', icon: 'home-outline', on: nav.tab === 'home', press: () => go({ tab: 'home' }) },
+    { label: 'Search', icon: 'search-outline', on: nav.tab === 'search', press: () => go({ tab: 'search' }) },
     { label: 'Liked', icon: 'heart-outline', on: nav.tab === 'library' && nav.lib === 'favorites', press: () => go({ tab: 'library', lib: 'favorites' }) },
     { label: 'Playlists', icon: 'albums-outline', on: nav.tab === 'library' && nav.lib === 'playlists', press: () => go({ tab: 'library', lib: 'playlists' }) },
-    { label: 'Pulse', icon: 'stats-chart-outline', on: nav.tab === 'library' && nav.lib === 'stats', press: () => go({ tab: 'library', lib: 'stats' }) },
+    { label: 'Downloads', icon: 'download-outline', on: nav.tab === 'library' && nav.lib === 'downloads', press: () => go({ tab: 'library', lib: 'downloads' }) },
+    { label: 'Stats', icon: 'stats-chart-outline', on: nav.tab === 'library' && nav.lib === 'stats', press: () => go({ tab: 'library', lib: 'stats' }) },
   ];
+  const [at, put] = usePlaces();
   return (
     <View style={{ width: 88, alignItems: 'center', paddingTop: 12, gap: 6 }}>
       <AppMark size={48} style={{ marginBottom: 20 }} />
+      <Glide at={at[items.find((it) => it.on)?.label ?? '']} style={{ borderRadius: 22, backgroundColor: C.cardHover }} />
       {items.map((it) => (
-        <Pressable key={it.label} accessibilityLabel={it.label} onPress={it.press}
-          style={({ hovered }: any) => ({ width: 66, paddingTop: 11, paddingBottom: 8, borderRadius: 22, alignItems: 'center', gap: 4, backgroundColor: it.on ? C.cardHover : hovered ? 'rgba(247,241,255,0.06)' : 'transparent' })}>
+        <Press key={it.label} depth={0.92} accessibilityLabel={it.label} onPress={it.press} onLayout={put(it.label)}
+          style={({ hovered }) => ({ width: 66, paddingTop: 11, paddingBottom: 8, borderRadius: 22, alignItems: 'center', gap: 4, backgroundColor: hovered && !it.on ? 'rgba(247,241,255,0.06)' : 'transparent' })}>
           <Icon name={it.icon} size={24} color={it.on ? C.amber : C.dim} />
           <Text style={{ color: it.on ? C.amber : C.dim, fontSize: 11, fontWeight: '700' }}>{it.label}</Text>
-        </Pressable>
+        </Press>
       ))}
       <View style={{ flex: 1 }} />
-      <AccountButton onShortcuts={onShortcuts} />
+      <AccountButton onShortcuts={onShortcuts} onBug={onBug} />
     </View>
   );
 }
@@ -370,9 +408,10 @@ function Screen({ children, style }: { children: React.ReactNode; style?: object
 }
 
 /** Phone: the menu button and the logo. */
-function TopBar({ nav, go, onEditTastes }: { nav: Nav; go: (n: Partial<Nav>) => void; onEditTastes: () => void }) {
+function TopBar({ nav, go, onEditTastes, onShortcuts, onBug }: { nav: Nav; go: (n: Partial<Nav>) => void; onEditTastes: () => void; onShortcuts: () => void; onBug: () => void }) {
   const { auth } = useAuth();
-  const { notify, favs } = useStore();
+  const { notify, favs } = useStore('notify', 'favs');
+  const saved = useSaved();
   const [open, setOpen] = useState(false);
   const [checking, setChecking] = useState(false);
   const page = (label: string, icon: IconName, lib: Lib, note?: string): MenuItem => ({ label, icon, note, on: nav.tab === 'library' && nav.lib === lib, press: () => go({ tab: 'library', lib }) });
@@ -385,9 +424,12 @@ function TopBar({ nav, go, onEditTastes }: { nav: Nav; go: (n: Partial<Nav>) => 
         items={[
           page('Liked songs', 'heart-outline', 'favorites', favs.length ? String(favs.length) : undefined),
           page('Playlists', 'albums-outline', 'playlists'),
+          page('Downloads', 'download-outline', 'downloads', saved.length ? String(saved.length) : undefined),
           page('Queue', 'list', 'queue'),
           page('Your stats', 'stats-chart-outline', 'stats'),
           { label: 'Edit tastes', icon: 'options-outline', press: onEditTastes },
+          { label: 'Shortcuts', icon: 'flash-outline', press: onShortcuts },
+          { label: 'Report a bug', icon: 'flag-outline', press: onBug },
         ]}
         foot={[
           ...(Platform.OS !== 'web' ? [{ label: checking ? 'Checking…' : 'Check for updates', icon: 'cloud-download-outline' as const, stay: true, press: () => { if (!checking) void check(); } }] : []),
@@ -398,12 +440,12 @@ function TopBar({ nav, go, onEditTastes }: { nav: Nav; go: (n: Partial<Nav>) => 
 }
 
 /** Desktop: the account, at the foot of the left rail. */
-function AccountButton({ onShortcuts }: { onShortcuts: () => void }) {
+function AccountButton({ onShortcuts, onBug }: { onShortcuts: () => void; onBug: () => void }) {
   const insets = useSafeAreaInsets();
   const { auth } = useAuth();
   const [open, setOpen] = useState(false);
   const who = userLabel(auth?.user);
-  const { notify } = useStore();
+  const { notify } = useStore('notify');
   const [checking, setChecking] = useState(false);
   return (
     <View style={{ alignItems: 'center', paddingBottom: 12 }}>
@@ -413,7 +455,8 @@ function AccountButton({ onShortcuts }: { onShortcuts: () => void }) {
       </Pressable>
       <Modal visible={open} transparent animationType="fade" onRequestClose={() => setOpen(false)}>
         <Pressable onPress={() => setOpen(false)} style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.4)', alignItems: 'flex-start', justifyContent: 'flex-end', padding: 12, paddingTop: insets.top + 12 }}>
-          <Pressable onPress={() => {}} style={{ width: 280, backgroundColor: '#2B2142', borderRadius: 8, overflow: 'hidden' }}>
+          <Enter y={18} scale={0.95} ms={280}>
+          <Pressable onPress={() => {}} style={{ width: 280, backgroundColor: '#2B2142', borderRadius: 24, overflow: 'hidden' }}>
             <View style={{ padding: 16, borderBottomWidth: 1, borderBottomColor: 'rgba(255,255,255,0.1)' }}>
               <Text style={{ color: C.dim, fontSize: 12 }}>Signed in as</Text>
               <Text numberOfLines={1} style={{ color: C.text, fontSize: 15, fontWeight: '700', marginTop: 2 }}>{who}</Text>
@@ -429,12 +472,17 @@ function AccountButton({ onShortcuts }: { onShortcuts: () => void }) {
               <Icon name="keypad-outline" size={20} color={C.dim} />
               <Text style={{ color: C.text, fontSize: 15, fontWeight: '600' }}>Keyboard shortcuts</Text>
             </Pressable>
+            <Pressable onPress={() => { setOpen(false); onBug(); }} style={({ hovered }: any) => [{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 16 }, hovered && { backgroundColor: 'rgba(255,255,255,0.08)' }]}>
+              <Icon name="flag-outline" size={20} color={C.dim} />
+              <Text style={{ color: C.text, fontSize: 15, fontWeight: '600' }}>Report a bug</Text>
+            </Pressable>
             <Pressable onPress={() => { setOpen(false); void signOut(); }} style={({ hovered }: any) => [{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 16 }, hovered && { backgroundColor: 'rgba(255,255,255,0.08)' }]}>
               <Icon name="log-out-outline" size={20} color={C.dim} />
               <Text style={{ color: C.text, fontSize: 15, fontWeight: '600' }}>Sign out</Text>
             </Pressable>
             <Signature style={{ paddingVertical: 12, borderTopWidth: 1, borderTopColor: 'rgba(255,255,255,0.1)' }} />
           </Pressable>
+          </Enter>
         </Pressable>
       </Modal>
     </View>
@@ -444,55 +492,68 @@ function BottomTabs({ nav, go }: { nav: Nav; go: (n: Partial<Nav>) => void }) {
   const tabs: [Tab, string, IconName, IconName][] = [
     ['home', 'Home', 'home-outline', 'home'], ['search', 'Search', 'search-outline', 'search'], ['library', 'Library', 'library-outline', 'library'],
   ];
+  const [at, put] = usePlaces();
+  const here = (k: Tab) => nav.tab === k && (k !== 'library' || inLibrary(nav.lib));
   return (
     <View style={st.tabs}>
+      <Glide at={at[tabs.find(([k]) => here(k))?.[0] ?? '']} style={{ borderRadius: 26, backgroundColor: 'rgba(255,181,71,0.14)' }} />
       {tabs.map(([k, label, off, on]) => {
-        const active = nav.tab === k && (k !== 'library' || inLibrary(nav.lib));
+        const active = here(k);
         return (
-          <Pressable key={k} onPress={() => go(k === 'library' && !inLibrary(nav.lib) ? { tab: k, lib: 'favorites' } : { tab: k })} style={[st.tab, active && { backgroundColor: 'rgba(255,181,71,0.14)' }]}>
+          <Press key={k} depth={0.92} onLayout={put(k)} onPress={() => {
+            if (active && k === 'home') homePage.current?.scrollTo({ y: 0, animated: true });
+            else if (active && k === 'search') searchInput.current?.focus();
+            else go(k === 'library' && !inLibrary(nav.lib) ? { tab: k, lib: 'favorites' } : { tab: k });
+          }} style={st.tab}>
             <Icon name={active ? on : off} size={23} color={active ? C.amber : C.dim} />
             <Text style={{ color: active ? C.amber : C.dim, fontSize: 11, marginTop: 2, fontWeight: '700' }}>{label}</Text>
-          </Pressable>
+          </Press>
         );
       })}
     </View>
   );
 }
 
+/** The colour of the song playing, at the top of the page. */
+function Glow() {
+  const glow = usePick((s) => (s.current ? tint(s.current.title) : '#5B3A8C'));
+  return <Melt colors={[glow + '40', 'rgba(21,16,30,0)']} style={st.mainGlow} />;
+}
+
 function Shell() {
   // undefined = still loading, null = first launch (ask for tastes)
   const [prefs, setPrefs] = useState<Prefs | null | undefined>(undefined);
   const [editing, setEditing] = useState(false);
-  useEffect(() => { loadPrefs().then(setPrefs); }, []);
-  const onEditTastes = () => setEditing(true);
+  useEffect(() => { void showPrefs(setPrefs); }, []);
+  const onEditTastes = useCallback(() => setEditing(true), []);
   const wide = useWide();
   const [nav, setNav] = useState<Nav>({ tab: 'home', lib: 'favorites' });
-  const store = useStore();
-  const { current, navReq, clearNav } = store;
-  const stRef = useRef(store); stRef.current = store;
-  const [help, setHelp] = useState(false);
+  const { navReq, clearNav, lyricsOpen, setLyricsOpen, queueOpen, setQueueOpen } = useStore('navReq', 'clearNav', 'lyricsOpen', 'setLyricsOpen', 'queueOpen', 'setQueueOpen');
+  const [help, setHelp] = useState(false), [bug, setBug] = useState(false);
+  useEffect(() => after(5000, startBugs), []); // what broke last time is sent once this start is over
   const navRef = useRef(nav); navRef.current = nav;
-  const go = (n: Partial<Nav>) => {
+  const go = useCallback((n: Partial<Nav>) => {
     const from = navRef.current;
     const to = { ...from, ...n };
     if (to.tab !== from.tab || (to.tab === 'library' && to.lib !== from.lib)) pushBack(() => setNav(from));
     navRef.current = to;
     setNav(to);
-    store.setLyricsOpen(false);
+    setLyricsOpen(false);
     setVideoOpen(false);
-  };
+  }, [setLyricsOpen]);
   const videoOpen = useVideoOpen();
   useKeys((key) => {
     const a = actFor(key);
     if (!a || prefs === null || editing) return false; // the taste page has its own text boxes and nothing to play
     if (help) { setHelp(false); return true; }
+    const store = peek();
     if (playerAct(a, store)) return true;
     if (a === 'help') setHelp(true);
     else if (a === 'home') go({ tab: 'home' });
     else if (a === 'liked') go({ tab: 'library', lib: 'favorites' });
     else if (a === 'playlists') go({ tab: 'library', lib: 'playlists' });
     else if (a === 'search') { setPlayerOpen(false); go({ tab: 'search' }); setTimeout(() => searchInput.current?.focus(), 60); }
-    else if (a === 'lyrics') { if (current) store.setLyricsOpen(!store.lyricsOpen); }
+    else if (a === 'lyrics') { if (store.current) store.setLyricsOpen(!store.lyricsOpen); }
     else if (a === 'queue') { if (wide) store.setQueueOpen(!store.queueOpen); else { setPlayerOpen(false); go({ tab: 'library', lib: 'queue' }); } }
     else if (a === 'video') {
       if (!store.hasVideo) return true;
@@ -506,13 +567,25 @@ function Shell() {
     }
     return true;
   });
+  // Opened from a shortcut on the app's icon: waits for the page, or for the song left from last time.
+  const [door, setDoor] = useState<Door | null>(null);
+  const song = usePick((s) => !!s.current);
+  useDoor(setDoor);
+  useEffect(() => {
+    if (!door || prefs === undefined || (door === 'play' && !song)) return;
+    return after(0, () => {
+      setDoor(null);
+      if (door !== 'play') press(door === 'search' ? 'ctrl+k' : '3');
+      else if (!peek().playing) peek().togglePlay();
+    });
+  }, [door, prefs, song]);
   // On the lyrics page the player bar fades out after a few seconds without input and returns on movement.
   const [idle, setIdle] = useState(false);
   const [lyricsFull, setLyricsFull] = useState(false);
   const [sideCollapsed, setSideCollapsed] = useState(false);
   useEffect(() => { AsyncStorage.getItem('mujik.sidebar').then((v) => v === '1' && setSideCollapsed(true)); }, []);
   const toggleSide = () => setSideCollapsed((c) => { AsyncStorage.setItem('mujik.sidebar', c ? '0' : '1'); return !c; });
-  const full = store.lyricsOpen && lyricsFull;
+  const full = lyricsOpen && lyricsFull;
   const toggleFull = () => {
     const next = !lyricsFull;
     setLyricsFull(next);
@@ -520,7 +593,7 @@ function Shell() {
     if (next) document.documentElement.requestFullscreen?.().catch(() => {});
     else if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
   };
-  useEffect(() => { if (!store.lyricsOpen && lyricsFull) toggleFull(); }, [store.lyricsOpen]);
+  useEffect(() => { if (!lyricsOpen && lyricsFull) toggleFull(); }, [lyricsOpen]);
   useEffect(() => {
     if (typeof document === 'undefined') return;
     const onFs = () => { if (!document.fullscreenElement) setLyricsFull(false); }; // Esc leaves browser fullscreen
@@ -539,26 +612,25 @@ function Shell() {
   }, [full]);
   // One URL, many tabs: report each tab as its own page view.
   useEffect(() => { startAnalytics(); }, []);
-  useEffect(() => { screen(nav.tab === 'library' ? `/library/${nav.lib}` : `/${nav.tab}`); }, [nav.tab, nav.lib]);
+  useEffect(() => { const at = nav.tab === 'library' ? `/library/${nav.lib}` : `/${nav.tab}`; screen(at); note(`page ${at}`); }, [nav.tab, nav.lib]);
   useEffect(() => {
     if (!navReq) return;
-    if (navReq.kind === 'queue') { store.setQueueOpen(true); clearNav(); }
+    if (navReq.kind === 'queue') { setQueueOpen(true); clearNav(); }
     else go({ tab: 'search' });
   }, [navReq]);
-  const glow = current ? tint(current.title) : '#5B3A8C';
-
   const main = (
     <View style={[st.main, !wide && { borderRadius: 0 }]}>
-      <LinearGradient colors={[glow + '40', 'rgba(21,16,30,0)']} style={st.mainGlow} pointerEvents="none" />
-      {!wide && <TopBar nav={nav} go={go} onEditTastes={onEditTastes} />}
+      <Glow />
+      {!wide && <TopBar nav={nav} go={go} onEditTastes={onEditTastes} onShortcuts={() => setHelp(true)} onBug={() => setBug(true)} />}
       <View style={{ flex: 1 }}>
         {/* keep tabs mounted so results survive tab switches */}
-        <View style={[st.pane, nav.tab !== 'home' && st.hidden]}><HomeTab go={go} prefs={prefs ?? { languages: [], genres: [], artists: [] }} onEdit={onEditTastes} /></View>
-        <View style={[st.pane, nav.tab !== 'search' && st.hidden]}><SearchTab /></View>
-        <View style={[st.pane, nav.tab !== 'library' && st.hidden]}><LibraryTab lib={nav.lib} setLib={(lib) => go({ lib })} /></View>
+        <Pane on={nav.tab === 'home'}><HomeTab go={go} prefs={prefs ?? NO_PREFS} onEdit={onEditTastes} /></Pane>
+        <Pane on={nav.tab === 'search'}><SearchTab free={nav.free} /></Pane>
+        <Pane on={nav.tab === 'library'}><LibraryTab lib={nav.lib} go={go} /></Pane>
       </View>
-      {store.lyricsOpen && wide && !lyricsFull && <View style={[StyleSheet.absoluteFill, { zIndex: 5 }]}><LyricsView onClose={() => store.setLyricsOpen(false)} fullscreen={false} onToggleFull={toggleFull} /></View>}
-      {videoOpen && wide && <VideoScreen />}
+      <Show on={lyricsOpen && wide && !lyricsFull} y={36} ms={380} style={[StyleSheet.absoluteFill, { zIndex: 5 }]}><LyricsView onClose={() => setLyricsOpen(false)} fullscreen={false} onToggleFull={toggleFull} /></Show>
+      {/* only fades: the video is put where this page says it is */}
+      {videoOpen && wide && <Enter y={0} style={[StyleSheet.absoluteFill, { zIndex: 6 }]}><VideoScreen /></Enter>}
     </View>
   );
 
@@ -579,11 +651,11 @@ function Shell() {
       {wide ? (
         <View style={{ flex: 1, padding: 8, gap: 8 }}>
           <View style={{ flex: 1, flexDirection: 'row', gap: 8, minHeight: 0 }}>
-            <Sidebar nav={nav} go={go} onShortcuts={() => setHelp(true)} />
+            <Sidebar nav={nav} go={go} onShortcuts={() => setHelp(true)} onBug={() => setBug(true)} />
             {main}
-            {store.queueOpen && <QueuePanel />}
+            <Show on={queueOpen} x={60} style={{ flexDirection: 'row' }}><QueuePanel /></Show>
           </View>
-          {full && <View style={[StyleSheet.absoluteFill, { zIndex: 5 }]}><LyricsView onClose={() => store.setLyricsOpen(false)} fullscreen onToggleFull={toggleFull} /></View>}
+          {full && <View style={[StyleSheet.absoluteFill, { zIndex: 5 }]}><LyricsView onClose={() => setLyricsOpen(false)} fullscreen onToggleFull={toggleFull} /></View>}
           {/* the bar only hides (after inactivity) while the lyrics are full screen */}
           <View style={full
             ? ({ position: 'absolute', left: 8, right: 8, bottom: 8, zIndex: 10, backgroundColor: 'rgba(0,0,0,0.55)', borderRadius: 8, transition: 'opacity 0.4s', ...(idle ? { opacity: 0, pointerEvents: 'none' } : null) } as object)
@@ -598,8 +670,9 @@ function Shell() {
         </View>
       )}
       {!wide && <PlayerSheet />}
-      {!wide && <LyricsModal visible={store.lyricsOpen} onClose={() => store.setLyricsOpen(false)} />}
-      {help && <ShortcutsHelp onClose={() => setHelp(false)} />}
+      {!wide && <LyricsModal visible={lyricsOpen} onClose={() => setLyricsOpen(false)} />}
+      {help && <ShortcutsHelp touch={!wide} onClose={() => setHelp(false)} />}
+      {bug && <ReportBug onClose={() => setBug(false)} notify={(m) => peek().notify(m)} />}
     </Screen>
   );
 }
@@ -616,7 +689,7 @@ export default function App() {
   const [fontsReady] = useFonts({ BricolageGrotesque_700Bold, BricolageGrotesque_800ExtraBold });
   if (!fontsReady) return <View style={{ flex: 1, backgroundColor: C.bg }} />;
   // The player goes first so the screens are drawn over it: Android doesn't reliably fade a WebView, and YouTube's messages can show through.
-  return <SafeAreaProvider><AuthGate /><YouTubeHost /></SafeAreaProvider>;
+  return <SafeAreaProvider onTouchStart={touched}><Safe><AuthGate /></Safe><YouTubeHost /><Intro /></SafeAreaProvider>;
 }
 
 const st = StyleSheet.create({

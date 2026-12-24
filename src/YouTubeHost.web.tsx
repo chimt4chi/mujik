@@ -28,6 +28,8 @@ export function YouTubeHost() {
           onReady: () => { ready = true; pending.splice(0).forEach(run); },
           onStateChange: (e: any) => {
             const s = e.data; // 1 playing, 2 paused, 0 ended, 3 buffering
+            // YouTube turns captions on by itself, and no setting stops that (unloading them does not either): choose none at every start
+            if (s === 1) try { player.setOption('captions', 'track', {}); } catch { /* a video without any */ }
             if (s === 0) yt.onEvent({ ended: true, playing: false });
             if (s === 1 || s === 2) yt.onEvent({ playing: s === 1, start: s === 1, dur: player.getDuration(), pos: player.getCurrentTime() });
           },

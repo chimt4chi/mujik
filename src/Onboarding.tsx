@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
+import { Enter } from './motion';
 import { C, F, Field, Pill } from './ui';
 import { GENRES, LANGUAGES, Prefs } from './prefs';
 
@@ -13,12 +14,12 @@ export function Onboarding({ initial, onDone, onSkip }: { initial?: Prefs | null
   const names = artists.split(',').map((a) => a.trim()).filter(Boolean);
   const ready = languages.length + genres.length + names.length > 0;
   const group = (title: string, items: string[], sel: string[], set: (v: string[]) => void) => (
-    <View style={{ marginTop: 28 }}>
+    <Enter i={title === 'Languages' ? 2 : 4} style={{ marginTop: 28 }}>
       <Text style={{ color: C.text, fontSize: 19, fontFamily: F.displayB, marginBottom: 12 }}>{title}</Text>
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
         {items.map((x) => <Pill key={x} label={x} active={sel.includes(x)} onPress={() => set(toggle(sel, x))} />)}
       </View>
-    </View>
+    </Enter>
   );
   return (
     <ScrollView style={{ flex: 1, backgroundColor: C.bg }} contentContainerStyle={{ padding: 24, paddingBottom: 48, maxWidth: 720, width: '100%', alignSelf: 'center' }}>

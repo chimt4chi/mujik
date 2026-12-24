@@ -4,12 +4,15 @@
  * - Production: Turso (libSQL, SQLite-compatible) over its HTTP API. Set TURSO_DATABASE_URL and TURSO_AUTH_TOKEN.
  * - Development: a local SQLite file (node:sqlite) when TURSO_DATABASE_URL is not set. Path: MUJIK_DB_FILE or ./data/mujik.db.
  *
- * Only plain SQL goes through `Db.run`, so both back ends behave the same.
+ * Only plain SQL goes through `Db`, so both back ends behave the same.
  */
 export type Row = Record<string, string | number | null>;
 export type Arg = string | number | null;
+export type Stmt = [sql: string, args?: Arg[]];
 export interface Db {
   run(sql: string, args?: Arg[]): Promise<Row[]>;
+  /** Several statements, one after another, in a single trip to the database. */
+  batch(stmts: Stmt[]): Promise<Row[][]>;
 }
 
 /** Environment variable on Deno or Node. */
@@ -58,6 +61,35 @@ const SCHEMA = [
      body TEXT NOT NULL,
      created_at INTEGER NOT NULL
    )`,
+  `CREATE INDEX IF NOT EXISTS device_commands_to ON device_commands(user_id, device_id)`,
+  // What the other devices are told at once: a signature that changes with it, and the queue (apart from `devices`, which is read all the time).
+  `CREATE TABLE IF NOT EXISTS device_live (
+     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+     device_id TEXT NOT NULL,
+     sig TEXT NOT NULL,
+     queue_v TEXT,
+     queue TEXT,
+     PRIMARY KEY (user_id, device_id)
+   )`,
+  // Bugs reported in the app, and crashes it noticed itself (`sig` tells the same crash; `times` counts it).
+  `CREATE TABLE IF NOT EXISTS reports (
+     id TEXT PRIMARY KEY,
+     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+     kind TEXT NOT NULL,
+     sig TEXT NOT NULL DEFAULT '',
+     area TEXT NOT NULL DEFAULT '',
+     text TEXT NOT NULL,
+     log TEXT NOT NULL,
+     version TEXT NOT NULL,
+     platform TEXT NOT NULL,
+     times INTEGER NOT NULL DEFAULT 1,
+     status TEXT NOT NULL DEFAULT 'open',
+     fixed_in TEXT,
+     created_at INTEGER NOT NULL,
+     seen_at INTEGER NOT NULL
+   )`,
+  `CREATE INDEX IF NOT EXISTS reports_open ON reports(status, seen_at)`,
+  `CREATE INDEX IF NOT EXISTS reports_user ON reports(user_id, created_at)`,
 ];
 
 /* ---------- Turso over HTTP (/v2/pipeline) ---------- */
@@ -75,21 +107,23 @@ function fromTursoValue(v: { type: string; value?: string | number }): string | 
 
 function tursoDb(rawUrl: string, token: string | undefined): Db {
   const base = rawUrl.replace(/^libsql:\/\//, "https://").replace(/\/+$/, "");
-  return {
-    async run(sql, args = []) {
-      const res = await fetch(`${base}/v2/pipeline`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-        body: JSON.stringify({ requests: [{ type: "execute", stmt: { sql, args: args.map(toTursoArg) } }, { type: "close" }] }),
-      });
-      if (!res.ok) throw new Error(`Database error ${res.status}: ${(await res.text()).slice(0, 200)}`);
-      const first = (await res.json()).results?.[0];
-      if (first?.type === "error") throw new Error(`Database error: ${first.error?.message ?? "unknown"}`);
-      const result = first?.response?.result;
+  const batch = async (stmts: Stmt[]): Promise<Row[][]> => {
+    const res = await fetch(`${base}/v2/pipeline`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+      body: JSON.stringify({ requests: [...stmts.map(([sql, args = []]) => ({ type: "execute", stmt: { sql, args: args.map(toTursoArg) } })), { type: "close" }] }),
+    });
+    if (!res.ok) throw new Error(`Database error ${res.status}: ${(await res.text()).slice(0, 200)}`);
+    const results = (await res.json()).results ?? [];
+    return stmts.map((_, k) => {
+      const one = results[k];
+      if (one?.type !== "ok") throw new Error(`Database error: ${one?.error?.message ?? "unknown"}`);
+      const result = one.response?.result;
       const cols: string[] = (result?.cols ?? []).map((c: { name: string }) => c.name);
       return (result?.rows ?? []).map((r: { type: string; value?: string }[]) => Object.fromEntries(cols.map((c, i) => [c, fromTursoValue(r[i])])));
-    },
+    });
   };
+  return { batch, run: async (sql, args) => (await batch([[sql, args]]))[0] };
 }
 
 /* ---------- Local SQLite file (development) ---------- */
@@ -108,11 +142,8 @@ async function localDb(): Promise<Db> {
   }
   const sqlite = new DatabaseSync(path);
   sqlite.exec("PRAGMA foreign_keys = ON");
-  return {
-    run(sql, args = []) {
-      return Promise.resolve(sqlite.prepare(sql).all(...args) as Row[]);
-    },
-  };
+  const run = async (sql: string, args: Arg[] = []) => sqlite.prepare(sql).all(...args) as Row[];
+  return { run, batch: async (stmts) => { const out: Row[][] = []; for (const [sql, args] of stmts) out.push(await run(sql, args)); return out; } };
 }
 
 let ready: Promise<Db> | null = null;
@@ -125,7 +156,7 @@ export function getDb(): Promise<Db> {
     if (url) db = tursoDb(url, env("TURSO_AUTH_TOKEN"));
     else if (env("VERCEL")) throw new Error("Database is not configured: set TURSO_DATABASE_URL and TURSO_AUTH_TOKEN in the Vercel project settings.");
     else db = await localDb();
-    for (const stmt of SCHEMA) await db.run(stmt);
+    await db.batch(SCHEMA.map((sql) => [sql]));
     return db;
   })();
   // A failed start (bad URL, network) must not be remembered forever.

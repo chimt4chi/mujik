@@ -7,6 +7,8 @@ Everything runs through GitHub, Vercel and a database. No Expo account or EAS is
 | Web app + API | Vercel | `api/[...path].js` is the Verome API: music data, accounts and the update endpoint. |
 | Database | Turso (SQLite, hosted) | Users, sessions and each listener's playlists, liked songs, history, taste and queue. |
 | Android app (`.apk`) | GitHub Actions | **Build Android app** workflow. |
+| Windows and Linux apps | GitHub Actions | **Build desktop apps** workflow, into the `desktop` release. |
+| iPhone app (`.ipa`) | GitHub Actions | **Build iPhone app** workflow, into the `ios` release. |
 | Over-the-air updates | GitHub Actions + the `ota` branch | **OTA update** workflow, served by `/api/ota/manifest`. |
 
 ## Accounts
@@ -69,7 +71,24 @@ separately in the database, with a copy kept on the device so the app opens offl
 - With the signing secrets set (step 4) the APK carries your release key, so later builds install over earlier ones and it can go to the
   Play Store. An app first installed from a debug-signed build must be uninstalled before a release-signed one can replace it.
 - Updates are not code-signed. Whoever controls the Vercel project or the `ota` branch controls what the app runs, so keep both private to you.
-- Only Android is wired up (the endpoint answers other platforms with 404).
+
+## Windows and Linux
+
+`desktop/` is a small window around the website, so most changes reach it by deploying the site. The `desktop` release always holds the
+newest `Mujik-Setup.exe`, `Mujik.AppImage` and `Mujik.deb`; the newest app release carries copies.
+
+- The Windows app and the AppImage look there for a newer version when they start and every six hours, and install it when they are closed.
+  The `.deb` does not update itself. Windows apps from before 1.1.65 cannot either: they show a notice with a download.
+- The icon comes from `desktop/build/icon.ico` (all sizes Windows asks for). `scripts/make-icons.ps1` makes every icon of every platform.
+
+## iPhone and iPad
+
+- **Without an Apple account:** open the website in Safari, Share, **Add to Home Screen**. It gets its icon and opens without the browser's bars.
+- **The app:** the workflow builds an unsigned `.ipa` and opens the app on a simulated iPhone as a check (the screenshots are attached to the
+  run). Apple only allows signed apps on an iPhone: with a free account a tool such as Sideloadly signs it for 7 days at a time; TestFlight
+  and the App Store need the paid Apple Developer Program.
+- Installed apps get the same over-the-air updates as Android ones.
+- iOS pauses web players in the background, so music may stop when the phone is locked. This has not been tried on a real iPhone.
 
 ## On a TV
 

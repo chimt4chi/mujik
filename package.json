@@ -42,6 +42,7 @@
     "web": "expo start --web",
     "lint": "expo lint",
     "build:api": "node scripts/build-verome.mjs",
+    "bugs": "node scripts/bugs.mjs",
     "build:web": "npm run build:api && expo export --platform web",
     "verome": "deno task --cwd verome-api start",
     "postinstall": "patch-package && node scripts/setup-hooks.mjs"

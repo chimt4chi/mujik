@@ -31,7 +31,8 @@
       "expo-asset",
       "./plugins/withReleaseSigning",
       "./plugins/withTV",
-      "./plugins/withKeys"
+      "./plugins/withKeys",
+      "./plugins/withIconShortcuts"
     ],
     "runtimeVersion": "1.1.0",
     "updates": {

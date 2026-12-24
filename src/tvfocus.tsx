@@ -75,7 +75,8 @@ function moveFocus(k: 'left' | 'right' | 'up' | 'down') {
 }
 
 /** A button for the remote. `grab`: takes the focus when it appears, or when this turns true. */
-export function Focusable({ onPress, onFocus, onBlur, grab, label, style, focused, children }: {
+export function Focusable({ onPress, onFocus, onBlur, grab, label, id, style, focused, children }: {
+  id?: string;
   onPress?: () => void; onFocus?: () => void; onBlur?: () => void; grab?: boolean; label?: string; style?: StyleProp<ViewStyle>;
   /** extra style while focused */ focused?: StyleProp<ViewStyle>; children?: React.ReactNode | ((on: boolean) => React.ReactNode);
 }) {
@@ -88,7 +89,7 @@ export function Focusable({ onPress, onFocus, onBlur, grab, label, style, focuse
     return () => clearTimeout(t);
   }, [grab]);
   return (
-    <Pressable ref={ref} accessibilityRole="button" accessibilityLabel={label} onPress={onPress}
+    <Pressable ref={ref} id={id} accessibilityRole="button" accessibilityLabel={label} onPress={onPress}
       {...(Platform.OS === 'web' ? null : { hasTVPreferredFocus: take })}
       onFocus={() => { setOn(true); onFocus?.(); }} onBlur={() => { setOn(false); onBlur?.(); }}
       style={[{ borderWidth: d(2), borderColor: on ? C.text : 'transparent', borderRadius: d(10), outlineStyle: 'none' } as object, style, on && { borderColor: C.text }, on && focused]}>

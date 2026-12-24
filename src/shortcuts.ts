@@ -4,6 +4,7 @@
  */
 import { useEffect, useRef } from 'react';
 import { DeviceEventEmitter, Platform } from 'react-native';
+import { shown } from './position';
 
 export type Act = 'toggle' | 'next' | 'prev' | 'forward' | 'back' | 'forward5' | 'back5' | 'louder' | 'quieter' | 'mute' | 'shuffle' | 'repeat'
   | 'like' | 'search' | 'lyrics' | 'queue' | 'video' | 'home' | 'liked' | 'playlists' | 'help' | 'close';
@@ -21,12 +22,19 @@ export const HELP: [string, [string, string[]][]][] = [
   ['Going places', [['Search', ['Ctrl', 'K']], ['Lyrics', ['L']], ['Queue', ['Q']], ['Video', ['V']], ['Home', ['1']], ['Liked songs', ['3']], ['Playlists', ['4']], ['Close what is open', ['Esc']], ['These shortcuts', ['?']]]],
 ];
 
+/** The same for a phone. */
+export const TOUCH: typeof HELP = [
+  ['A song in a list', [['Add it to the queue', ['Swipe right']], ['Like it', ['Swipe left']], ['Everything else', ['Hold']]]],
+  ['The player', [['Next or previous song', ['Swipe the cover']], ['The same from any page', ['Swipe the bar']], ['Close the player', ['Swipe down']]]],
+  ['Going places', [['Start typing a search', ['Tap Search twice']], ['Back to the top of Home', ['Tap Home twice']], ...(Platform.OS === 'ios' ? [] : [['Straight to a page', ['Hold the app icon']] as [string, string[]]])]],
+];
+
 /** The ones that only need the player. False for any other. */
 export function playerAct(a: Act, c: {
-  duration: number; position: number; volume: number; current: any; seek: (s: number) => void; setVolume: (v: number) => void;
+  duration: number; volume: number; current: any; seek: (s: number) => void; setVolume: (v: number) => void;
   togglePlay: () => void; next: () => void; prev: () => void; toggleShuffle: () => void; cycleRepeat: () => void; toggleFav: (t: any) => void;
 }): boolean {
-  const by = (d: number) => { if (c.duration > 0) c.seek(Math.max(0, Math.min(c.duration - 1, c.position + d))); };
+  const by = (d: number) => { if (c.duration > 0) c.seek(Math.max(0, Math.min(c.duration - 1, shown.get() + d))); };
   if (a === 'toggle') c.togglePlay();
   else if (a === 'next') c.next();
   else if (a === 'prev') c.prev();

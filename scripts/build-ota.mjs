@@ -1,6 +1,7 @@
-// Builds an over-the-air update for the Android app and writes it where the OTA workflow publishes it:
-//   ota-out/<runtimeVersion>/manifest.json   the update, in the Expo Updates manifest format (served to apps by /api/ota/manifest)
-//   ota-out/<runtimeVersion>/...             the JavaScript bundle and assets it points to
+// Builds an over-the-air update for the Android and iPhone apps and writes it where the OTA workflow publishes it:
+//   ota-out/<runtimeVersion>/manifest.json       the update for Android, in the Expo Updates manifest format (served by /api/ota/manifest)
+//   ota-out/<runtimeVersion>/ios/manifest.json   the same for iPhones
+//   ota-out/<runtimeVersion>/...                 the JavaScript bundles and assets they point to
 // Needs EXPO_PUBLIC_VEROME_API_URL (baked into the bundle) and OTA_RAW_BASE (public address of the "ota" branch).
 //   OTA_RAW_BASE=https://raw.githubusercontent.com/<owner>/<repo>/ota
 import { createHash } from 'node:crypto';
@@ -20,11 +21,10 @@ rmSync(ROOT, { recursive: true, force: true });
 mkdirSync(ROOT, { recursive: true });
 
 const run = (cmd, args) => execFileSync(cmd, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'], shell: process.platform === 'win32', maxBuffer: 50 * 1024 * 1024 });
-run('npx', ['expo', 'export', '--platform', 'android', '--output-dir', tmp]);
+run('npx', ['expo', 'export', '--platform', 'android', '--platform', 'ios', '--output-dir', tmp]);
 const expoConfig = JSON.parse(run('npx', ['expo', 'config', '--type', 'public', '--json']));
 
-const meta = JSON.parse(readFileSync(join(tmp, 'metadata.json'), 'utf8')).fileMetadata?.android;
-if (!meta?.bundle) throw new Error('The export has no Android bundle');
+const files = JSON.parse(readFileSync(join(tmp, 'metadata.json'), 'utf8')).fileMetadata;
 
 const b64url = (buf) => createHash('sha256').update(buf).digest('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const md5 = (buf) => createHash('md5').update(buf).digest('hex');
@@ -35,25 +35,29 @@ const asset = (path, ext) => {
   const bytes = readFileSync(join(tmp, path));
   return { hash: b64url(bytes), key: md5(bytes), fileExtension: ext ? `.${ext}` : undefined, contentType: ext ? TYPES[ext] || 'application/octet-stream' : 'application/javascript', url: url(path) };
 };
-const bundleBytes = readFileSync(join(tmp, meta.bundle));
-const hex = createHash('sha256').update(bundleBytes).digest('hex');
-// The update id is a UUID made from the bundle's hash: same code, same id.
-const id = `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
+function manifestFor(platform) {
+  const meta = files?.[platform];
+  if (!meta?.bundle) throw new Error(`The export has no ${platform} bundle`);
+  const hex = createHash('sha256').update(readFileSync(join(tmp, meta.bundle))).digest('hex');
+  return {
+    // The update id is a UUID made from the bundle's hash: same code, same id.
+    id: `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`,
+    createdAt: new Date().toISOString(),
+    runtimeVersion,
+    launchAsset: asset(meta.bundle, null),
+    assets: (meta.assets || []).map((a) => asset(a.path, a.ext)),
+    metadata: {},
+    extra: { expoClient: expoConfig },
+  };
+}
+const manifests = { android: manifestFor('android'), ios: manifestFor('ios') };
 
-const manifest = {
-  id,
-  createdAt: new Date().toISOString(),
-  runtimeVersion,
-  launchAsset: asset(meta.bundle, null),
-  assets: (meta.assets || []).map((a) => asset(a.path, a.ext)),
-  metadata: {},
-  extra: { expoClient: expoConfig },
-};
-
-mkdirSync(out, { recursive: true });
+mkdirSync(join(out, 'ios'), { recursive: true });
 cpSync(tmp, out, { recursive: true });
 rmSync(join(out, 'metadata.json'), { force: true });
 rmSync(tmp, { recursive: true, force: true });
-writeFileSync(join(out, 'manifest.json'), JSON.stringify(manifest, null, 2));
-console.log(`OTA update ${id} for runtime ${runtimeVersion}: ${1 + manifest.assets.length} files -> ${out}`);
-if (!existsSync(join(out, meta.bundle))) throw new Error('Bundle missing from output');
+for (const [platform, manifest] of Object.entries(manifests)) {
+  writeFileSync(join(out, platform === 'ios' ? 'ios' : '', 'manifest.json'), JSON.stringify(manifest, null, 2));
+  console.log(`OTA update ${manifest.id} (${platform}) for runtime ${runtimeVersion}: ${1 + manifest.assets.length} files -> ${out}`);
+  if (!existsSync(join(out, files[platform].bundle))) throw new Error(`The ${platform} bundle is missing from the output`);
+}

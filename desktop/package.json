@@ -8,7 +8,7 @@
   "private": true,
   "scripts": {
     "start": "electron .",
-    "dist": "electron-builder --win --publish never"
+    "dist": "electron-builder --publish never"
   },
   "build": {
     "appId": "com.chimt4chi.mujik.desktop",
@@ -18,18 +18,39 @@
       "offline.html",
       "build/icon.png"
     ],
+    "publish": {
+      "provider": "generic",
+      "url": "https://github.com/chimt4chi/mujik/releases/download/desktop",
+      "useMultipleRangeRequest": false
+    },
     "win": {
       "target": "nsis",
-      "icon": "build/icon.png",
-      "artifactName": "Mujik-Setup-${version}.${ext}"
+      "icon": "build/icon.ico",
+      "artifactName": "Mujik-Setup.${ext}"
     },
     "nsis": {
       "oneClick": true,
       "perMachine": false
+    },
+    "linux": {
+      "target": [
+        "AppImage",
+        "deb"
+      ],
+      "icon": "build/icon.png",
+      "executableName": "mujik",
+      "category": "AudioVideo;Audio;Player",
+      "synopsis": "Music for people who love music",
+      "maintainer": "chimt4chi <chimt4chi@users.noreply.github.com>",
+      "artifactName": "Mujik.${ext}"
     }
   },
   "devDependencies": {
     "electron": "^45.8.1",
     "electron-builder": "^26.18.0"
-  }
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11"
+  },
+  "homepage": "https://mujik-tau.vercel.app"
 }

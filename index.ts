@@ -1,5 +1,7 @@
 import { registerRootComponent } from 'expo';
 
+import './src/log';
+import './src/offline';
 import App from './App';
 
 // registerRootComponent calls AppRegistry.registerComponent('main', () => App);

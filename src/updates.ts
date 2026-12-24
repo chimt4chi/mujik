@@ -70,7 +70,7 @@ export async function checkNow(notify: (m: string) => void): Promise<string> {
 }
 
 export function AutoUpdate() {
-  const { playing, notify } = useStore();
+  const { playing, notify } = useStore('playing', 'notify');
   const live = useRef({ playing, notify });
   live.current = { playing, notify };
   useEffect(() => {

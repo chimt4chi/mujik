@@ -1,45 +1,38 @@
 /**
  * Mujik on a television. Made for cheap TVs with little memory: one page is mounted at a time, rows only draw what is near the
- * screen, covers are asked for in the size they are shown, and there are no gradients, shadows or animations. The player reports its
- * position twice a second, so pages read single values out of the store (useTv) instead of being drawn again each time.
+ * screen, covers are asked for in the size they are shown, there are no gradients or shadows, and only the page that opens and the cover that has the focus move. Pages read
+ * single values out of the store (usePick) instead of being drawn again at each change.
  */
-import React, { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Easing, FlatList, Image, Platform, StyleSheet, Text, View } from 'react-native';
+import { LinearGradient } from 'expo-linear-gradient';
 import { StatusBar } from 'expo-status-bar';
 import { Group, SearchAll, Track, albumTracks, artistPage, audiusTrending, findCover, resolveArtistId, searchAll, suggest, trending } from './api';
 import { signIn, signOut, useAuth, userLabel } from './auth';
 import { pushBack } from './back';
 import { useConnect } from './connect';
-import { Shelves, useBecause, useTasteShelves } from './home';
+import { Shelves, greeting, useBecause, useForYou, useOften, useTasteShelves } from './home';
 import { Icon } from './icon';
+import { Loader } from './loading';
+import { Enter, Zoom } from './motion';
 import { usePlaylists } from './playlists';
-import { GENRES, LANGUAGES, Prefs, loadPrefs, savePrefs } from './prefs';
-import { Store, useStore } from './store';
+import { GENRES, LANGUAGES, Prefs, savePrefs, showPrefs } from './prefs';
+import { shown, useAt } from './position';
+import { peek, useLiked, usePick } from './store';
 import { actFor, playerAct, useKeys } from './shortcuts';
 import { SCRIPT_NAMES } from './translit';
 import { d } from './tv';
 import { Focusable, listenToRemote, useRemote } from './tvfocus';
-import { AppMark, C, F, IconName, LOADING, Signature, fmt, setLetters, useLyrics } from './ui';
+import { AppMark, C, F, IconName, Signature, Wave, fmt, setLetters, softPair, useLong, useLyrics, useRefresh } from './ui';
 import { checkNow, updateLabel } from './updates';
+import { sendReport, startBugs } from './bugs';
+import { AREAS } from './ReportBug';
 import { setVideoOpen, setVideoRect, useVideoOpen, useVideoReady } from './video';
 
 const appVersion = require('../version.json').version as string;
+const LOADING = 'Loading…';
 const NO_PREFS: Prefs = { languages: [], genres: [], artists: [] };
-
-/* ---------- The store, one value at a time ---------- */
-let snap: Store;
-const subs = new Set<() => void>();
-const subscribe = (f: () => void) => { subs.add(f); return () => { subs.delete(f); }; };
-/** `pick` must return a plain value or something the store already holds, never a new object. */
-const useTv = <T,>(pick: (s: Store) => T): T => useSyncExternalStore(subscribe, () => pick(snap), () => pick(snap));
-/** Keeps `snap` current. Its children are always the same element, so they are not drawn again with it. */
-function StoreTap({ children }: { children: React.ReactNode }) {
-  const store = useStore();
-  const ready = useSyncExternalStore(subscribe, () => !!snap, () => false);
-  useLayoutEffect(() => { snap = store; subs.forEach((f) => f()); }, [store]);
-  useLayoutEffect(() => () => { snap = undefined as unknown as Store; }, []); // the next account starts with its own
-  return ready ? children : null;
-}
+const NOTHING: Track = { id: '', title: '', artist: '', album: '', art: '', ms: 0 };
 
 /* ---------- Pieces ---------- */
 /** The same cover, no larger than it is shown: decoding big pictures is what fills a cheap TV's memory. */
@@ -47,7 +40,7 @@ const smaller = (u: string, px: number) => u
   .replace(/=w\d+-h\d+/, `=w${px}-h${px}`)
   .replace(/\/hqdefault\.jpg/, px <= 260 ? '/mqdefault.jpg' : '/hqdefault.jpg')
   .replace(/\/\d+x\d+(bb)?(\.\w+)$/, (all, bb, ext) => (/mzstatic/.test(u) ? `/${px}x${px}${bb || ''}${ext}` : all));
-const Cover = memo(function Cover({ uri, size, title, by, round }: { uri?: string; size: number; title: string; by?: string; round?: boolean }) {
+const Cover = memo(function Cover({ uri, size, title, by, round, radius = 10 }: { uri?: string; size: number; title: string; by?: string; round?: boolean; radius?: number }) {
   const [bad, setBad] = useState('');
   const [found, setFound] = useState('');
   const missing = !uri || bad === uri;
@@ -58,7 +51,7 @@ const Cover = memo(function Cover({ uri, size, title, by, round }: { uri?: strin
     return () => { live = false; };
   }, [missing, title, by]);
   const src = missing ? found : uri!;
-  const box = { width: d(size), height: d(size), borderRadius: round ? d(size / 2) : d(8), backgroundColor: C.cardHover };
+  const box = { width: d(size), height: d(size), borderRadius: d(round ? size / 2 : radius), backgroundColor: C.cardHover };
   if (src && src !== bad) return <Image source={{ uri: smaller(src, size > 150 ? 480 : 240) }} resizeMethod="resize" fadeDuration={0} onError={() => setBad(src)} style={box} />;
   return <View style={[box, { alignItems: 'center', justifyContent: 'center' }]}><Icon name={round ? 'person' : 'musical-notes'} size={d(size * 0.35)} color={C.faint} /></View>;
 });
@@ -80,9 +73,11 @@ type CardItem = { key: string; title: string; sub: string; art: string; by?: str
 const TvCard = memo(function TvCard({ c, grab, onFocus }: { c: CardItem; grab: boolean; onFocus: (key: string) => void }) {
   return (
     <Focusable label={`${c.title}, ${c.sub}`} onPress={c.open} grab={grab} onFocus={() => onFocus(c.key)} style={{ width: d(CARD), padding: d(5), marginRight: d(GAP) }} focused={{ backgroundColor: C.cardHover }}>
-      <Cover uri={c.art} size={CARD - 14} title={c.title} by={c.by} round={c.round} />
-      <Text numberOfLines={1} style={{ color: C.text, fontSize: d(13), fontWeight: '700', marginTop: d(6) }}>{c.title}</Text>
-      <Text numberOfLines={1} style={{ color: C.dim, fontSize: d(11) }}>{c.sub}</Text>
+      {(on) => <>
+        <Zoom on={on}><Cover uri={c.art} size={CARD - 14} title={c.title} by={c.by} round={c.round} /></Zoom>
+        <Text numberOfLines={1} style={{ color: C.text, fontSize: d(13), fontWeight: '700', marginTop: d(6) }}>{c.title}</Text>
+        <Text numberOfLines={1} style={{ color: C.dim, fontSize: d(11) }}>{c.sub}</Text>
+      </>}
     </Focusable>
   );
 });
@@ -96,14 +91,14 @@ const Row = memo(function Row({ title, items, grab, onFocus }: { title: string; 
     </View>
   );
 });
-const ROW = 204;
-const songCards = (row: string, tracks: Track[]): CardItem[] => tracks.slice(0, 20).map((t, i) => ({
-  key: `${row}|${t.id}|${i}`, title: t.title, sub: t.artist, art: t.art, by: t.artist, open: () => { snap.playList(tracks, i); },
+const ROW = 204, HELLO = 48; // the greeting above them
+const songCards = (row: string, tracks: Track[], made: boolean): CardItem[] => tracks.slice(0, 20).map((t, i) => ({
+  key: `${row}|${t.id}|${i}`, title: t.title, sub: t.artist, art: t.art, by: t.artist, open: () => { peek().playList(tracks, i, made); },
 }));
 
 /* ---------- Pages ---------- */
 type Tab = 'home' | 'search' | 'liked' | 'playlists' | 'account';
-type Detail = { title: string; load: () => Promise<{ tracks: Track[]; albums?: Group[] }> };
+type Detail = { title: string; /** what comes next, kept up to date */ next?: true; load: () => Promise<{ tracks: Track[]; albums?: Group[] }> };
 type Go = { open: (p: Detail) => void; player: () => void; tastes: () => void };
 
 const openGroup = (go: Go, g: Group) => go.open({ title: g.title, load: async () => {
@@ -131,8 +126,8 @@ function useFocusMemory(active: boolean) {
 }
 
 function Home({ prefs, active }: { prefs: Prefs; active: boolean }) {
-  const mine = useTasteShelves(prefs), because = useBecause();
-  const favs = useTv((s) => s.favs);
+  const mine = useTasteShelves(prefs), because = useBecause(), forYou = useForYou(), often = useOften();
+  const favs = usePick((s) => s.favs);
   const [more, setMore] = useState<Shelves>([]);
   useEffect(() => {
     let live = true;
@@ -141,8 +136,8 @@ function Home({ prefs, active }: { prefs: Prefs; active: boolean }) {
     });
     return () => { live = false; };
   }, []);
-  const rows = useMemo(() => (mine === null ? [] : [...because, ...mine, { title: 'Your liked songs', tracks: favs }, ...more])
-    .filter((r) => r.tracks.length > 0).map((r) => ({ title: r.title, items: songCards(r.title, r.tracks) })), [mine, because, favs, more]);
+  const rows = useMemo(() => (mine === null ? [] : [{ title: 'Played often', tracks: often }, ...forYou, ...because, ...mine, { title: 'Your liked songs', tracks: favs }, ...more])
+    .filter((r) => r.tracks.length > 0).map((r) => ({ title: r.title, items: songCards(r.title, r.tracks, r.tracks !== favs) })), [mine, because, forYou, often, favs, more]);
   const { grab, onFocus: remember } = useFocusMemory(active);
   const first = rows[0]?.items[0]?.key;
   // The first card has the focus when the page opens. Rows that arrive above it take it over, unless the remote was used by then.
@@ -153,7 +148,8 @@ function Home({ prefs, active }: { prefs: Prefs; active: boolean }) {
   if (!rows.length) return <Note>{LOADING}</Note>;
   return (
     <FlatList data={rows} extraData={grab ?? start} keyExtractor={(r) => r.title} renderItem={({ item }) => <Row title={item.title} items={item.items} grab={rowGrab(grab ?? start, item.items)} onFocus={onFocus} />}
-      getItemLayout={(_, index) => ({ length: d(ROW), offset: d(ROW) * index, index })}
+      ListHeaderComponent={<Text style={[st.title, { height: d(HELLO), marginBottom: 0 }]}>{greeting()}</Text>}
+      getItemLayout={(_, index) => ({ length: d(ROW), offset: d(HELLO) + d(ROW) * index, index })}
       initialNumToRender={3} maxToRenderPerBatch={1} windowSize={3} showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: d(40) }} />
   );
 }
@@ -162,30 +158,31 @@ const rowGrab = (key: string | null, items: CardItem[]) => (key && items.some((x
 
 const LINE = 54;
 const SongLine = memo(function SongLine({ t, i, play, grab }: { t: Track; i: number; play: (i: number) => void; grab?: boolean }) {
-  const on = useTv((s) => s.current?.id === t.id);
+  const on = usePick((s) => s.current?.id === t.id);
   return (
     <Focusable label={`${t.title}, ${t.artist}`} onPress={() => play(i)} grab={grab} style={{ height: d(LINE), flexDirection: 'row', alignItems: 'center', gap: d(12), paddingHorizontal: d(8) }} focused={{ backgroundColor: C.cardHover }}>
       <Cover uri={t.art} size={40} title={t.title} by={t.artist} />
       <View style={{ flex: 1, minWidth: 0 }}>
-        <Text numberOfLines={1} style={{ color: on ? C.amber : C.text, fontSize: d(15), fontWeight: '700' }}>{t.title}</Text>
+        <Text numberOfLines={1} style={{ color: on ? C.green : C.text, fontSize: d(15), fontWeight: '700' }}>{t.title}</Text>
         <Text numberOfLines={1} style={{ color: C.dim, fontSize: d(12) }}>{t.artist}</Text>
       </View>
       {t.ms > 0 && <Text style={{ color: C.dim, fontSize: d(12) }}>{fmt(t.ms / 1000)}</Text>}
     </Focusable>
   );
 });
-function SongList({ title, tracks, albums, empty, go }: { title: string; tracks: Track[]; albums?: Group[]; empty: string; go: Go }) {
-  const play = useCallback((i: number) => { snap.playList(tracks, i); }, [tracks]);
+function SongList({ title, tracks, albums, empty, go, pick, extra }: { extra?: React.ReactNode; title: string; tracks: Track[]; albums?: Group[]; empty: string; go: Go; pick?: (i: number) => void }) {
+  const play = useCallback((i: number) => { if (pick) pick(i); else peek().playList(tracks, i); }, [tracks, pick]);
   const cards = useMemo(() => groupCards(go, 'albums', albums || []), [albums, go]);
   const head = (
     <View>
       <Text numberOfLines={1} style={st.title}>{title}</Text>
       {tracks.length > 0 ? (
         <View style={{ flexDirection: 'row', gap: d(10), marginBottom: d(10) }}>
-          <Button grab label="Play" icon="play" onPress={() => { if (snap.shuffle) snap.toggleShuffle(); play(0); }} />
-          <Button label="Shuffle" icon="shuffle" onPress={() => { if (!snap.shuffle) snap.toggleShuffle(); play(Math.floor(Math.random() * tracks.length)); }} />
+          <Button grab label="Play" icon="play" onPress={() => { if (peek().shuffle) peek().toggleShuffle(); play(0); }} />
+          <Button label="Shuffle" icon="shuffle" onPress={() => { if (!peek().shuffle) peek().toggleShuffle(); play(Math.floor(Math.random() * tracks.length)); }} />
+          {extra}
         </View>
-      ) : <Note>{empty}</Note>}
+      ) : <><Note>{empty}</Note>{!!extra && <View style={{ flexDirection: 'row' }}>{extra}</View>}</>}
     </View>
   );
   return (
@@ -196,6 +193,14 @@ function SongList({ title, tracks, albums, empty, go }: { title: string; tracks:
 }
 const noop = () => {};
 
+const UP_NEXT: Detail = { title: 'Up next', next: true, load: async () => ({ tracks: [] }) };
+function UpNext({ go }: { go: Go }) {
+  const queue = usePick((s) => s.queue), index = usePick((s) => s.index);
+  const tracks = useMemo(() => queue.slice(index + 1), [queue, index]);
+  const pick = useCallback((i: number) => { peek().playList(peek().queue, peek().index + 1 + i); go.player(); }, [go]);
+  const [refresh, waiting] = useRefresh();
+  return <SongList title="Up next" tracks={tracks} empty="No songs here." go={go} pick={pick} extra={index >= 0 && <Button label={waiting ? 'Finding songs…' : 'Refresh'} icon="refresh" onPress={refresh} />} />;
+}
 function DetailPage({ page, go }: { page: Detail; go: Go }) {
   const [res, setRes] = useState<{ tracks: Track[]; albums?: Group[] } | null>(null);
   const [err, setErr] = useState(false);
@@ -211,7 +216,7 @@ function DetailPage({ page, go }: { page: Detail; go: Go }) {
 }
 
 function Liked({ go }: { go: Go }) {
-  const favs = useTv((s) => s.favs);
+  const favs = usePick((s) => s.favs);
   return <SongList title="Liked songs" tracks={favs} empty="Songs you like show up here." go={go} />;
 }
 function Playlists({ go }: { go: Go }) {
@@ -277,7 +282,7 @@ function Search({ go, active }: { go: Go; active: boolean }) {
     const songs = r.top.track ? [r.top.track, ...r.songs.filter((t) => t.id !== r.top.track!.id)] : r.songs;
     const artists = r.top.artist ? [r.top.artist, ...r.artists.filter((a) => a.id !== r.top.artist!.id)] : r.artists;
     return [
-      { title: 'Songs', items: songs.slice(0, 20).map((t, i): CardItem => ({ key: `s|${t.id}|${i}`, title: t.title, sub: t.artist, art: t.art, by: t.artist, open: () => { snap.playRadio(t); } })) },
+      { title: 'Songs', items: songs.slice(0, 20).map((t, i): CardItem => ({ key: `s|${t.id}|${i}`, title: t.title, sub: t.artist, art: t.art, by: t.artist, open: () => { peek().playRadio(t); } })) },
       { title: 'Artists', items: groupCards(go, 'ar', artists) },
       { title: 'Albums', items: groupCards(go, 'al', r.albums) },
     ].filter((x) => x.items.length);
@@ -311,7 +316,7 @@ function Search({ go, active }: { go: Go; active: boolean }) {
 function Account({ go }: { go: Go }) {
   const { auth } = useAuth();
   const { devices } = useConnect();
-  const [msg, setMsg] = useState('');
+  const [msg, setMsg] = useState(''), [bug, setBug] = useState(false);
   return (
     <View style={{ flex: 1, gap: d(10) }}>
       <Text style={st.title}>Account</Text>
@@ -323,8 +328,17 @@ function Account({ go }: { go: Go }) {
       <View style={{ flexDirection: 'row', gap: d(10), marginTop: d(8) }}>
         <Button grab label="Edit tastes" icon="options-outline" onPress={go.tastes} />
         <Button label="Check for updates" icon="cloud-download-outline" onPress={() => { setMsg('Checking…'); void checkNow(setMsg).then(setMsg); }} />
+        <Button label="Report a bug" icon="flag-outline" onPress={() => setBug(!bug)} />
         <Button label="Sign out" icon="log-out-outline" onPress={() => { void signOut(); }} />
       </View>
+      {bug && (
+        <>
+          <Text style={{ color: C.text, fontSize: d(15), marginTop: d(6) }}>What doesn’t work? What the TV did last goes along, including the songs you played. To write more, use “Report a bug” on your phone.</Text>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: d(10) }}>
+            {AREAS.filter((a) => a !== 'Downloads').map((a) => <Button key={a} label={a} onPress={() => { setBug(false); setMsg('Sending…'); void sendReport(a, `Reported on the TV: ${a}`).then((how) => setMsg(how === 'sent' ? 'Thanks! Your report has been sent.' : how === 'later' ? 'No connection. Your report will be sent later.' : 'That’s a lot of reports for one day. Try again tomorrow.')); }} />)}
+          </View>
+        </>
+      )}
       {!!msg && <Text style={{ color: C.amber, fontSize: d(14) }}>{msg}</Text>}
       <Text style={{ color: C.dim, fontSize: d(13), lineHeight: d(20), marginTop: d(8) }}>
         On the remote: red likes the song, green opens the lyrics, yellow the video, blue search. Channel up and down change the song.{'\n'}
@@ -359,15 +373,14 @@ function Tastes({ initial, onDone }: { initial: Prefs | null; onDone: (p: Prefs)
 
 /* ---------- Now playing ---------- */
 const STEP = 10;
-const jump = (by: number) => { if (snap.duration > 0) snap.seek(Math.max(0, Math.min(snap.duration - 1, snap.position + by))); };
-function Progress() {
-  const pos = useTv((s) => Math.floor(s.position)), dur = useTv((s) => Math.floor(s.duration || 0));
+const jump = (by: number) => { if (peek().duration > 0) peek().seek(Math.max(0, Math.min(peek().duration - 1, shown.get() + by))); };
+const UNIT = d(100) / 100;
+function Progress({ small }: { small?: boolean }) {
+  const pos = useAt(Math.floor), dur = usePick((s) => Math.floor(s.duration || 0));
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: d(12) }}>
       <Text style={st.time}>{fmt(pos)}</Text>
-      <View style={{ flex: 1, height: d(5), borderRadius: d(3), backgroundColor: 'rgba(247,241,255,0.18)' }}>
-        <View style={{ width: `${dur ? Math.min(100, (pos / dur) * 100) : 0}%`, height: '100%', borderRadius: d(3), backgroundColor: C.green }} />
-      </View>
+      <View style={{ flex: 1 }}><Wave small={small} unit={UNIT} bars={88} pct={dur ? Math.min(1, pos / dur) : 0} /></View>
       <Text style={[st.time, { textAlign: 'right' }]}>{fmt(dur)}</Text>
     </View>
   );
@@ -375,8 +388,14 @@ function Progress() {
 /** The bar runs across the whole page, so left and right have nowhere else to go while it has the focus. */
 function SeekBar() {
   const [on, setOn] = useState(false);
-  useRemote((k) => { if (k !== 'left' && k !== 'right') return false; jump(k === 'left' ? -STEP : STEP); return true; }, on);
-  return <Focusable label="Seek" onFocus={() => setOn(true)} onBlur={() => setOn(false)} onPress={() => snap.togglePlay()} style={{ paddingHorizontal: d(8), height: d(30), justifyContent: 'center' }}><Progress /></Focusable>;
+  useRemote((k) => {
+    // Play is right below its middle; Android finds it by itself
+    if (k === 'down' && Platform.OS === 'web') { document.getElementById(PLAY)?.focus(); return true; }
+    if (k !== 'left' && k !== 'right') return false;
+    jump(k === 'left' ? -STEP : STEP);
+    return true;
+  }, on);
+  return <Focusable label="Seek" onFocus={() => setOn(true)} onBlur={() => setOn(false)} onPress={() => peek().togglePlay()} style={{ paddingHorizontal: d(8), height: d(52), justifyContent: 'center', borderRadius: d(16) }}><Progress /></Focusable>;
 }
 /** A few lines next to the cover. OK opens them all. */
 function Lines({ onOpen }: { onOpen: () => void }) {
@@ -391,7 +410,7 @@ function Lines({ onOpen }: { onOpen: () => void }) {
       {[-1, 0, 1, 2].map((k) => {
         const l = lines[at + k];
         const on = at + k === active;
-        return <Text key={k} numberOfLines={2} style={{ color: on ? C.text : C.faint, fontSize: d(on ? 23 : 18), fontFamily: F.displayB }}>{l ? l.text || '♪' : ' '}</Text>;
+        return <Text key={k} numberOfLines={2} style={{ color: on ? C.text : 'rgba(247,241,255,0.5)', fontSize: d(on ? 23 : 18), fontFamily: F.displayB }}>{l ? l.text || '♪' : ' '}</Text>;
       })}
       </Focusable>
       {scripts.length > 1 && (
@@ -404,8 +423,9 @@ function Lines({ onOpen }: { onOpen: () => void }) {
 }
 const LyricRow = memo(function LyricRow({ i, text, on, picked, put }: { i: number; text: string; on: boolean; picked: boolean; put: (i: number, y: number, h: number) => void }) {
   return (
-    <View onLayout={(e) => put(i, e.nativeEvent.layout.y, e.nativeEvent.layout.height)} style={{ paddingHorizontal: d(16), paddingVertical: d(7), borderRadius: d(12), borderWidth: d(2), borderColor: picked ? C.text : 'transparent', backgroundColor: picked ? C.cardHover : 'transparent' }}>
-      <Text style={{ color: on ? C.amber : picked ? C.text : C.dim, fontSize: d(25), lineHeight: d(33), fontFamily: F.displayB }}>{text || '♪'}</Text>
+    <View onLayout={(e) => put(i, e.nativeEvent.layout.y, e.nativeEvent.layout.height)} style={{ flexDirection: 'row', gap: d(14), paddingHorizontal: d(12), paddingVertical: d(7), borderRadius: d(12), borderWidth: d(2), borderColor: picked ? C.text : 'transparent', backgroundColor: picked ? C.cardHover : 'transparent' }}>
+      <View style={{ width: d(4), borderRadius: d(2), backgroundColor: on ? C.amber : 'transparent' }} />
+      <Text style={{ flex: 1, color: on || picked ? C.text : 'rgba(247,241,255,0.45)', fontSize: d(25), lineHeight: d(33), fontFamily: F.displayB }}>{text || '♪'}</Text>
     </View>
   );
 });
@@ -415,7 +435,7 @@ const LyricRow = memo(function LyricRow({ i, text, on, picked, put }: { i: numbe
  */
 function LyricsPage({ onClose }: { onClose: () => void }) {
   const { data, failed, lines, active, offset } = useLyrics();
-  const title = useTv((s) => s.current?.title), playing = useTv((s) => s.playing);
+  const title = usePick((s) => s.current?.title), playing = usePick((s) => s.playing);
   const timed = lines.length > 0;
   const rows = useMemo(() => (timed ? lines.map((l) => l.text) : (data?.plain || '').split('\n')), [timed, lines, data]);
   const [picked, setPicked] = useState<number | null>(null);
@@ -444,9 +464,9 @@ function LyricsPage({ onClose }: { onClose: () => void }) {
     return false;
   });
   const ok = () => {
-    if (!timed || picked === null) { snap.togglePlay(); return; }
-    snap.seek(Math.max(0, lines[picked].t - offset));
-    if (!snap.playing) snap.togglePlay();
+    if (!timed || picked === null) { peek().togglePlay(); return; }
+    peek().seek(Math.max(0, lines[picked].t - offset));
+    if (!peek().playing) peek().togglePlay();
     letGo(1500); // by then the song is there
   };
   return (
@@ -464,42 +484,62 @@ function LyricsPage({ onClose }: { onClose: () => void }) {
           )}
         </View>
       </Focusable>
-      <Progress />
+      <Progress small />
     </View>
   );
 }
-function RoundBtn({ icon, label, onPress, grab, big, color }: { icon: IconName; label: string; onPress: () => void; grab?: boolean; big?: boolean; color?: string }) {
-  const size = big ? 56 : 44;
+/** An icon by itself, as in the other players; coral while it is switched on. The remote's focus fills it in. */
+function RoundBtn({ icon, label, onPress, on: active, quiet, one }: { icon: IconName; label: string; onPress: () => void; on?: boolean; /** not one of the main ones */ quiet?: boolean; one?: boolean }) {
   return (
-    <Focusable label={label} onPress={onPress} grab={grab} style={{ width: d(size), height: d(size), borderRadius: d(size / 2), alignItems: 'center', justifyContent: 'center', backgroundColor: big ? C.green : C.cardHover }} focused={{ backgroundColor: C.text }}>
-      {(on) => <Icon name={icon} size={d(big ? 26 : 20)} color={on || big ? '#1A0F14' : color || C.text} />}
+    <Focusable label={label} onPress={onPress} style={{ width: d(48), height: d(48), borderRadius: d(24), alignItems: 'center', justifyContent: 'center' }} focused={{ backgroundColor: C.text }}>
+      {(on) => {
+        const color = active ? (on ? '#D93F2E' : C.green) : on ? '#1A0F14' : quiet ? C.dim : C.text;
+        return <>
+          <Icon name={icon} size={d(quiet ? 22 : 28)} color={color} />
+          {one && <Text style={{ position: 'absolute', right: d(7), top: d(5), color, fontSize: d(10), fontWeight: '900' }}>1</Text>}
+        </>;
+      }}
+    </Focusable>
+  );
+}
+const PLAY = 'tv-play';
+/** The same button as in the other players. It keeps its colour under the focus, and grows instead. */
+function PlayBtn({ grab }: { grab: boolean }) {
+  const playing = usePick((s) => s.playing), slow = useLong(usePick((s) => s.busy));
+  return (
+    <Focusable id={PLAY} label={playing ? 'Pause' : 'Play'} onPress={() => peek().togglePlay()} grab={grab} focused={{ transform: [{ scale: 1.12 }] }}
+      style={{ width: d(62), height: d(62), borderRadius: d(25), borderWidth: d(3), alignItems: 'center', justifyContent: 'center', backgroundColor: C.green }}>
+      {slow ? <Loader size={d(24)} color="#1A0F14" /> : <Icon name={playing ? 'pause' : 'play'} size={d(29)} color="#1A0F14" style={playing ? undefined : { marginLeft: d(3) }} />}
     </Focusable>
   );
 }
 /** Shown while the song on screen is playing on another device. */
 function PlayHere() {
-  const { remote, me, send } = useConnect();
+  const { remote, playHere } = useConnect();
   if (!remote) return null;
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: d(12), marginBottom: d(16) }}>
       <Text numberOfLines={1} style={{ color: C.mint, fontSize: d(15), fontWeight: '700', flexShrink: 1 }}>{remote.state?.playing ? 'Playing' : 'Paused'} on {remote.name}</Text>
-      <Focusable label="Play on this TV" onPress={() => send(remote.id, { type: 'handoff', to: me })} style={{ backgroundColor: C.card, borderRadius: d(20), paddingHorizontal: d(16), paddingVertical: d(8) }}>
+      <Focusable label="Play on this TV" onPress={playHere} style={{ backgroundColor: C.card, borderRadius: d(20), paddingHorizontal: d(16), paddingVertical: d(8) }}>
         <Text style={{ color: C.text, fontSize: d(14), fontWeight: '700' }}>Play on this TV</Text>
       </Focusable>
     </View>
   );
 }
+/** The song's colours behind the page, out to the edges of the screen. */
+const Backdrop = ({ title }: { title: string }) => <LinearGradient pointerEvents="none" colors={[softPair(title, 0.38)[0], C.bg]} locations={[0, 0.85]} style={{ position: 'absolute', top: -d(27), bottom: -d(27), left: -d(40), right: -d(40) }} />;
 function Player({ go, active, lyrics, setLyrics }: { go: Go; active: boolean; lyrics: boolean; setLyrics: (on: boolean) => void }) {
-  const t = useTv((s) => s.current), playing = useTv((s) => s.playing), hasVideo = useTv((s) => s.hasVideo);
-  const liked = useTv((s) => !!s.current && s.isFav(s.current)), shuffle = useTv((s) => s.shuffle), repeat = useTv((s) => s.repeat);
+  const t = usePick((s) => s.current), hasVideo = usePick((s) => s.hasVideo);
+  const liked = useLiked(t ?? NOTHING), shuffle = usePick((s) => s.shuffle), repeat = usePick((s) => s.repeat);
   const video = useVideoOpen();
   if (!t) return <Note>Nothing is playing. Press Back and pick a song.</Note>;
   if (video) return <Video />;
-  if (lyrics) return <LyricsPage key={t.id} onClose={() => setLyrics(false)} />;
+  if (lyrics) return <><Backdrop title={t.title} /><LyricsPage key={t.id} onClose={() => setLyrics(false)} /></>;
   return (
     <View style={{ flex: 1, justifyContent: 'space-between' }}>
+      <Backdrop title={t.title} />
       <View style={{ flexDirection: 'row', gap: d(32), flex: 1, alignItems: 'center' }}>
-        <Cover key={t.id} uri={t.art} size={250} title={t.title} by={t.artist} />
+        <Enter key={t.id} tv y={0} scale={0.92} ms={260}><Cover uri={t.art} size={250} radius={20} title={t.title} by={t.artist} /></Enter>
         <View style={{ flex: 1, minWidth: 0 }}>
           <Text numberOfLines={2} style={{ color: C.text, fontSize: d(32), lineHeight: d(38), fontFamily: F.display }}>{t.title}</Text>
           <Text numberOfLines={1} style={{ color: C.dim, fontSize: d(17), marginTop: d(4), marginBottom: d(22) }}>{t.artist}</Text>
@@ -508,15 +548,21 @@ function Player({ go, active, lyrics, setLyrics }: { go: Go; active: boolean; ly
         </View>
       </View>
       <SeekBar />
-      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: d(14), marginTop: d(10) }}>
-        <RoundBtn icon="shuffle" label="Shuffle" color={shuffle ? C.amber : undefined} onPress={() => snap.toggleShuffle()} />
-        <RoundBtn icon="play-skip-back" label="Previous" onPress={() => snap.prev()} />
-        <RoundBtn big grab={active} icon={playing ? 'pause' : 'play'} label={playing ? 'Pause' : 'Play'} onPress={() => snap.togglePlay()} />
-        <RoundBtn icon="play-skip-forward" label="Next" onPress={() => snap.next()} />
-        <RoundBtn icon="repeat" label={repeat === 'one' ? 'Repeat one song' : 'Repeat'} color={repeat === 'off' ? undefined : repeat === 'one' ? C.mint : C.amber} onPress={() => snap.cycleRepeat()} />
-        <RoundBtn icon={liked ? 'heart' : 'heart-outline'} label={liked ? 'Unlike' : 'Like'} color={liked ? C.green : undefined} onPress={() => { if (snap.current) snap.toggleFav(snap.current); }} />
-        <RoundBtn icon="list" label="Queue" onPress={() => go.open({ title: 'Up next', load: async () => ({ tracks: snap.queue.slice(snap.index + 1) }) })} />
-        {hasVideo && <RoundBtn icon="videocam-outline" label="Video" onPress={() => snap.showVideo(!snap.videoOn)} />}
+      {/* as on the computer's player bar: what belongs to the song on the left, what opens something on the right, Play in the very middle */}
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: d(14), marginTop: d(8) }}>
+        <View style={st.side}>
+          <RoundBtn quiet icon={liked ? 'heart' : 'heart-outline'} label={liked ? 'Unlike' : 'Like'} on={liked} onPress={() => peek().toggleFav(t)} />
+          <RoundBtn quiet icon="reader-outline" label="Lyrics" onPress={() => setLyrics(true)} />
+        </View>
+        <RoundBtn quiet icon="shuffle" label="Shuffle" on={shuffle} onPress={() => peek().toggleShuffle()} />
+        <RoundBtn icon="play-skip-back" label="Previous" onPress={() => peek().prev()} />
+        <PlayBtn grab={active} />
+        <RoundBtn icon="play-skip-forward" label="Next" onPress={() => peek().next()} />
+        <RoundBtn quiet icon="repeat" label={repeat === 'one' ? 'Repeat one song' : 'Repeat'} on={repeat !== 'off'} one={repeat === 'one'} onPress={() => peek().cycleRepeat()} />
+        <View style={[st.side, { justifyContent: 'flex-end' }]}>
+          {hasVideo && <RoundBtn quiet icon="videocam-outline" label="Video" onPress={() => peek().showVideo(!peek().videoOn)} />}
+          <RoundBtn quiet icon="list" label="Queue" onPress={() => go.open(UP_NEXT)} />
+        </View>
       </View>
     </View>
   );
@@ -524,7 +570,7 @@ function Player({ go, active, lyrics, setLyrics }: { go: Go; active: boolean; ly
 /** The video fills the screen. It is drawn above everything else (see YouTubeHost), so it makes room at the bottom for the song's
  * name and progress, for a few seconds after the remote is used. */
 function Video() {
-  const t = useTv((s) => s.current), playing = useTv((s) => s.playing);
+  const t = usePick((s) => s.current), playing = usePick((s) => s.playing);
   const ready = useVideoReady();
   const [bar, setBar] = useState(true);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -541,7 +587,7 @@ function Video() {
   useRemote((k) => { wake(); if (k === 'left' || k === 'right') jump(k === 'left' ? -STEP : STEP); return k === 'left' || k === 'right' || k === 'up' || k === 'down'; });
   return (
     <View onLayout={(e) => setBox({ w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height })} style={[StyleSheet.absoluteFill, { backgroundColor: '#000' }]}>
-      <Focusable grab label={playing ? 'Pause' : 'Play'} onPress={() => { wake(); snap.togglePlay(); }} style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: d(84), alignItems: 'center', justifyContent: 'center', borderWidth: 0 }}>
+      <Focusable grab label={playing ? 'Pause' : 'Play'} onPress={() => { wake(); peek().togglePlay(); }} style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: d(84), alignItems: 'center', justifyContent: 'center', borderWidth: 0 }}>
         {!ready && !!t && <><Cover uri={t.art} size={200} title={t.title} by={t.artist} /><Text style={{ color: C.dim, fontSize: d(14), marginTop: d(12) }}>{playing ? 'Loading the video…' : 'Paused'}</Text></>}
       </Focusable>
       <View style={{ position: 'absolute', left: d(48), right: d(48), bottom: d(18), height: d(58), justifyContent: 'space-between' }}>
@@ -549,7 +595,7 @@ function Video() {
           <Text numberOfLines={1} style={{ flex: 1, color: C.text, fontSize: d(16), fontWeight: '700' }}>{t?.title} · {t?.artist}</Text>
           <Text style={{ color: C.dim, fontSize: d(12) }}>OK pauses   ◀ ▶ skip {STEP} seconds   Back closes</Text>
         </View>
-        <Progress />
+        <Progress small />
       </View>
     </View>
   );
@@ -558,7 +604,7 @@ function Video() {
 /* ---------- Frame ---------- */
 const TABS: [Tab, string, IconName][] = [['home', 'Home', 'home-outline'], ['search', 'Search', 'search'], ['liked', 'Liked', 'heart-outline'], ['playlists', 'Playlists', 'albums-outline'], ['account', 'Account', 'options-outline']];
 const Rail = memo(function Rail({ tab, setTab, player }: { tab: Tab; setTab: (t: Tab) => void; player: () => void }) {
-  const t = useTv((s) => s.current), playing = useTv((s) => s.playing);
+  const t = usePick((s) => s.current), playing = usePick((s) => s.playing);
   return (
     <View style={{ width: d(92), alignItems: 'center', gap: d(4) }}>
       <AppMark size={d(36)} style={{ marginBottom: d(10) }} />
@@ -572,15 +618,15 @@ const Rail = memo(function Rail({ tab, setTab, player }: { tab: Tab; setTab: (t:
       {!!t && (
         <Focusable label={`Now playing: ${t.title}`} onPress={player} style={{ width: d(84), padding: d(4), alignItems: 'center' }} focused={{ backgroundColor: C.cardHover }}>
           <Cover key={t.id} uri={t.art} size={56} title={t.title} by={t.artist} />
-          <Text numberOfLines={1} style={{ color: playing ? C.amber : C.dim, fontSize: d(10), fontWeight: '700', marginTop: d(4) }}>{playing ? 'Playing' : 'Paused'}</Text>
+          <Text numberOfLines={1} style={{ color: playing ? C.green : C.dim, fontSize: d(10), fontWeight: '700', marginTop: d(4) }}>{playing ? 'Playing' : 'Paused'}</Text>
         </Focusable>
       )}
     </View>
   );
 });
 const Message = () => {
-  const m = useTv((s) => s.message);
-  if (!m || m === LOADING) return null;
+  const m = usePick((s) => s.message);
+  if (!m) return null;
   return <Text numberOfLines={2} style={{ position: 'absolute', bottom: d(24), alignSelf: 'center', maxWidth: d(600), backgroundColor: C.cardHover, color: C.text, fontSize: d(14), fontWeight: '600', paddingHorizontal: d(18), paddingVertical: d(10), borderRadius: d(20), overflow: 'hidden' }}>{m}</Text>;
 };
 
@@ -588,7 +634,7 @@ type Layer = { id: number; page: Detail } | { id: number; player: true };
 function Frame() {
   const [prefs, setPrefs] = useState<Prefs | null | undefined>(undefined);
   const [editing, setEditing] = useState(false);
-  useEffect(() => { void loadPrefs().then(setPrefs); }, []);
+  useEffect(() => { void showPrefs(setPrefs); }, []);
   useEffect(() => listenToRemote(), []);
   const [tab, setTabState] = useState<Tab>('home');
   const [layers, setLayers] = useState<Layer[]>([]);
@@ -610,7 +656,7 @@ function Frame() {
   const player = useCallback(() => add({ player: true }), [add]);
   const go = useMemo<Go>(() => ({ open: (page) => add({ page }), player, tastes: () => setEditing(true) }), [add, player]);
   // A song that was picked opens the player, unless it is already open.
-  const queue = useTv((s) => s.queue), index = useTv((s) => s.index), resolving = useTv((s) => s.resolving);
+  const queue = usePick((s) => s.queue), index = usePick((s) => s.index), resolving = usePick((s) => s.resolving);
   const top = layers[layers.length - 1];
   const picked = useRef<Track[] | null>(null);
   useEffect(() => {
@@ -627,12 +673,12 @@ function Frame() {
   const act = (a: ReturnType<typeof actFor>): boolean => {
     if (!a || !prefs || editing) return false;
     if (a === 'louder' || a === 'quieter' || a === 'forward5' || a === 'back5') return false; // plain arrows move around
-    if (playerAct(a, snap)) return true;
+    if (playerAct(a, peek())) return true;
     if (a === 'lyrics' || a === 'video') {
-      if (!snap.current || (a === 'video' && !snap.hasVideo)) return true;
+      if (!peek().current || (a === 'video' && !peek().hasVideo)) return true;
       if (!inPlayer) player();
-      if (a === 'video') { setLyrics(false); snap.showVideo(!snap.videoOn); } else { setVideoOpen(false); setLyrics(!lyrics); }
-    } else if (a === 'queue') go.open({ title: 'Up next', load: async () => ({ tracks: snap.queue.slice(snap.index + 1) }) });
+      if (a === 'video') { setLyrics(false); peek().showVideo(!peek().videoOn); } else { setVideoOpen(false); setLyrics(!lyrics); }
+    } else if (a === 'queue') go.open(UP_NEXT);
     else if (a === 'help') { leave(); later('account'); }
     else if (a === 'home' || a === 'search' || a === 'liked' || a === 'playlists') { leave(); later(a); }
     else return false;
@@ -645,12 +691,12 @@ function Frame() {
     if (k === 'yellow') return act('video');
     if (k === 'blue') return act('search');
     if (k === 'forward' || k === 'rewind') return act(k === 'forward' ? 'forward' : 'back');
-    if (k === 'info') { if (snap.current && !inPlayer) player(); return true; }
-    if (k === 'playPause') snap.togglePlay();
-    else if (k === 'play') { if (!snap.playing) snap.togglePlay(); }
-    else if (k === 'pause') { if (snap.playing) snap.togglePlay(); }
-    else if (k === 'next') snap.next();
-    else if (k === 'previous') snap.prev();
+    if (k === 'info') { if (peek().current && !inPlayer) player(); return true; }
+    if (k === 'playPause') peek().togglePlay();
+    else if (k === 'play') { if (!peek().playing) peek().togglePlay(); }
+    else if (k === 'pause') { if (peek().playing) peek().togglePlay(); }
+    else if (k === 'next') peek().next();
+    else if (k === 'previous') peek().prev();
     else return false;
     return true;
   });
@@ -662,13 +708,13 @@ function Frame() {
       {/* the page underneath stays as it was, hidden, so Back returns to the same spot */}
       <View style={[st.screen, { flexDirection: 'row', gap: d(20) }, !base && st.hidden]}>
         <Rail tab={tab} setTab={setTab} player={player} />
-        <View style={{ flex: 1, minWidth: 0 }}>
+        <Enter key={tab} tv y={d(10)} ms={220} style={{ flex: 1, minWidth: 0 }}>
           {tab === 'home' ? <Home prefs={prefs} active={base} /> : tab === 'search' ? <Search go={go} active={base} /> : tab === 'liked' ? <Liked go={go} /> : tab === 'playlists' ? <Playlists go={go} /> : <Account go={go} />}
-        </View>
+        </Enter>
       </View>
       {layers.map((l, i) => (
         <View key={l.id} style={[st.screen, i < layers.length - 1 && st.hidden]}>
-          {'page' in l ? <DetailPage page={l.page} go={go} /> : <Player go={go} active={i === layers.length - 1} lyrics={lyrics && i === layers.length - 1} setLyrics={setLyrics} />}
+          {'page' in l ? <Enter tv y={d(10)} ms={220} style={{ flex: 1 }}>{l.page.next ? <UpNext go={go} /> : <DetailPage page={l.page} go={go} />}</Enter> : <Player go={go} active={i === layers.length - 1} lyrics={lyrics && i === layers.length - 1} setLyrics={setLyrics} />}
         </View>
       ))}
       <Message />
@@ -676,7 +722,8 @@ function Frame() {
   );
 }
 export function TVShell() {
-  return <StoreTap><StatusBar hidden /><Frame /></StoreTap>;
+  useEffect(() => { const t = setTimeout(startBugs, 5000); return () => clearTimeout(t); }, []);
+  return <><StatusBar hidden /><Frame /></>;
 }
 
 export function TVLogin() {
@@ -722,4 +769,5 @@ const st = StyleSheet.create({
   tab: { width: d(84), height: d(50), alignItems: 'center', justifyContent: 'center', gap: d(3) },
   box: { flexDirection: 'row', alignItems: 'center', gap: d(10), height: d(44), paddingHorizontal: d(16), marginBottom: d(14), borderRadius: d(14), backgroundColor: C.panel },
   time: { color: C.dim, fontSize: d(12), width: d(40) },
+  side: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: d(12) },
 });

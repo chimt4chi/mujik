@@ -3,15 +3,28 @@
  * /api/lyrics, /api/artist/info, /api/track/info
  */
 
-import { json, error } from "../helpers/response.ts";
-import { getLyrics } from "../services/lyrics.ts";
+import { json, error, keepFor } from "../helpers/response.ts";
+import { findLyrics } from "../services/lyrics.ts";
 import { getArtistInfo, getTrackInfo } from "../services/lastfm.ts";
 
 export async function handleInfoRoutes(pathname: string, searchParams: URLSearchParams): Promise<Response | null> {
   if (pathname === "/api/lyrics") {
     const title = searchParams.get("title"), artist = searchParams.get("artist");
     if (!title || !artist) return error("Missing title and artist");
-    return json(await getLyrics(title, artist, searchParams.get("duration") ? parseInt(searchParams.get("duration")!) : undefined));
+    const duration = Number(searchParams.get("duration")) || 0;
+    try {
+      const found = await findLyrics(title, [artist, ...(searchParams.get("others") || "").split("|").filter(Boolean)], duration);
+      if (!found.length) return json({ success: false, error: "Lyrics not found", results: [] }, 200, keepFor(3600));
+      const off = (r: typeof found[number]) => duration ? Math.abs((r.duration || 0) - duration) : 0;
+      // the same version comes back for more than one artist; synced ones first, then the closest in length
+      const results = [...new Map(found.map((r) => [r.syncedLyrics || r.plainLyrics, r])).values()]
+        .sort((a, b) => Number(!!b.syncedLyrics) - Number(!!a.syncedLyrics) || off(a) - off(b))
+        .map(({ trackName, artistName, albumName, duration, plainLyrics, syncedLyrics }) => ({ trackName, artistName, albumName, duration, plainLyrics: syncedLyrics ? undefined : plainLyrics, syncedLyrics }));
+      // the first one again by itself: that is all that versions of the app before 1.1.65 read
+      return json({ success: true, ...results[0], results }, 200, keepFor(results[0].syncedLyrics ? 7 * 86400 : 3600));
+    } catch (err) {
+      return json({ success: false, error: `Lyrics are out of reach: ${err}` }, 503);
+    }
   }
 
   if (pathname === "/api/artist/info") {

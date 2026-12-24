@@ -9,7 +9,7 @@ import { Art, C, F, IconBtn } from './ui';
 import { Rect, setVideoOpen, setVideoRect, useVideoReady } from './video';
 
 export function VideoScreen() {
-  const { current, playing } = useStore();
+  const { current, playing } = useStore('current', 'playing');
   const ready = useVideoReady();
   const [box, setBox] = useState<Rect | null>(null);
   const area = useRef<React.ComponentRef<typeof View>>(null);

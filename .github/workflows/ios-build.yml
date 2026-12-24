@@ -1,0 +1,110 @@
+# Builds the iPhone and iPad app on GitHub's Macs. Apple only lets an app onto an iPhone when it is signed with an Apple account, which
+# this has none of: the result is an unsigned .ipa that has to be signed by whoever installs it (see the release text below).
+# It runs when something native changes; ordinary code changes reach installed apps through the OTA update workflow.
+name: Build iPhone app
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - package.json
+      - package-lock.json
+      - app.json
+      - app.config.js
+      - plugins/**
+      - patches/**
+      - assets/**
+      - .github/workflows/ios-build.yml
+
+concurrency:
+  group: ios-build
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+env:
+  EXPO_PUBLIC_VEROME_API_URL: ${{ vars.VEROME_API_URL }}   # baked into the app; also the address it checks for updates
+  MUJIK_BUILD: ${{ github.run_number }}
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - { sdk: iphoneos, for: 'generic/platform=iOS' }
+          - { sdk: iphonesimulator, for: 'generic/platform=iOS Simulator' }
+    runs-on: macos-26
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Generate the iOS project
+        run: npx expo prebuild --platform ios --no-install
+      - name: Install the pods
+        working-directory: ios
+        run: pod install
+      - name: Build
+        run: |
+          set -o pipefail
+          xcodebuild -workspace ios/Mujik.xcworkspace -scheme Mujik -configuration Release -sdk ${{ matrix.sdk }} -destination '${{ matrix.for }}' \
+            -derivedDataPath build ARCHS=arm64 ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO build | tee build.log | grep -E "error:|warning: .*mujik|BUILD|^\*\*" || { grep -n "error:" build.log | head -30; tail -40 build.log; exit 1; }
+
+      - name: Open it on a simulated iPhone
+        if: matrix.sdk == 'iphonesimulator'
+        run: |
+          APP=build/Build/Products/Release-iphonesimulator/Mujik.app
+          PHONE=$(xcrun simctl list devices available -j | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>console.log(Object.values(JSON.parse(s).devices).flat().find(d=>/^iPhone/.test(d.name)).udid))")
+          xcrun simctl boot "$PHONE" && xcrun simctl bootstatus "$PHONE" -b
+          xcrun simctl install "$PHONE" "$APP"
+          PID=$(xcrun simctl launch "$PHONE" com.chimt4chi.mujik | awk '{print $2}')
+          sleep 3; xcrun simctl io "$PHONE" screenshot opening.png
+          sleep 25; xcrun simctl io "$PHONE" screenshot opened.png
+          kill -0 "$PID" || { echo "::error::The app stopped by itself"; exit 1; }
+      - if: always() && matrix.sdk == 'iphonesimulator'
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshots
+          path: '*.png'
+
+      - name: Pack the .ipa
+        if: matrix.sdk == 'iphoneos'
+        run: |
+          mkdir Payload && cp -R build/Build/Products/Release-iphoneos/Mujik.app Payload/
+          zip -qry Mujik-iPhone-unsigned.ipa Payload
+      - if: matrix.sdk == 'iphoneos'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ipa
+          path: Mujik-iPhone-unsigned.ipa
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ipa
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ios
+          target_commitish: ${{ github.sha }}
+          name: Mujik for iPhone and iPad
+          body: |
+            Apple does not allow an iPhone to install an app straight from a website. Two ways to get Mujik on yours:
+            - **The easy one**: open https://mujik-tau.vercel.app in Safari, tap Share, then "Add to Home Screen". It gets its own icon and opens like an app.
+            - **The app itself**: `Mujik-iPhone-unsigned.ipa` has to be signed with your own Apple account first, with a tool such as Sideloadly or AltStore. With a free account Apple makes you repeat that every 7 days.
+          files: Mujik-iPhone-unsigned.ipa
+          make_latest: 'false'   # the Android app looks for its updates in the "latest" release
+      - name: Add to the newest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          TAG=$(gh release view --json tagName -q .tagName) || exit 0
+          case "$TAG" in v*) gh release upload "$TAG" Mujik-iPhone-unsigned.ipa --clobber ;; esac

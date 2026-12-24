@@ -3,7 +3,7 @@
  *   GET /api/ota/manifest
  *
  * The OTA workflow (.github/workflows/ota-update.yml) publishes each update to the "ota" branch of the GitHub repository:
- * <runtimeVersion>/manifest.json plus the bundle and assets it points to. Installed apps ask this route for the newest update of
+ * <runtimeVersion>/manifest.json (for iPhones <runtimeVersion>/ios/manifest.json) plus the bundle and assets it points to. Installed apps ask this route for the newest update of
  * their runtime version, and it answers with that manifest in the multipart format the app expects. GitHub only stores the files;
  * this route exists because a static host can't set the response headers the update protocol needs.
  */
@@ -37,13 +37,13 @@ export async function handleOtaRoutes(req: Request, pathname: string, searchPara
 
   const platform = req.headers.get("expo-platform") || searchParams.get("platform");
   const runtime = req.headers.get("expo-runtime-version") || searchParams.get("runtime-version");
-  if (platform !== "android") return new Response("Only Android updates are published", { status: 404 });
+  if (platform !== "android" && platform !== "ios") return new Response("Updates are published for Android and iOS", { status: 404 });
   // the runtime version is used in a URL: accept plain version strings only
   if (!runtime || !/^[0-9A-Za-z._-]{1,64}$/.test(runtime)) return new Response("Missing or invalid runtime version", { status: 400 });
 
   let manifest: { id?: string } | null = null;
   try {
-    const r = await fetch(`${rawBase()}/${runtime}/manifest.json`);
+    const r = await fetch(`${rawBase()}/${runtime}/${platform === "ios" ? "ios/" : ""}manifest.json`);
     if (r.status === 404) return noUpdate(); // nothing published for this version of the app
     if (!r.ok) return new Response("Update storage is unavailable", { status: 502 });
     manifest = await r.json();

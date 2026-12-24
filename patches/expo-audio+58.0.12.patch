@@ -352,3 +352,26 @@ index 18203a3..d94363e 100644
      override fun onEvents(player: Player, events: Player.Events) {
        listener.onEvents(this@MetadataInjectingPlayer, events)
      }
+diff --git a/node_modules/expo-audio/ios/AudioPlayer.swift b/node_modules/expo-audio/ios/AudioPlayer.swift
+index 0f68a52..acbecea 100644
+--- a/node_modules/expo-audio/ios/AudioPlayer.swift
++++ b/node_modules/expo-audio/ios/AudioPlayer.swift
+@@ -523,6 +523,18 @@ public class AudioPlayer: SharedRef<AVPlayer>, Playable, LockScreenPlayable {
+     set { ref.volume = newValue }
+   }
+ 
++  // The queue is kept in JavaScript: the lock screen's next and previous buttons are passed on to it.
++  var supportsNextTrack: Bool { true }
++  var supportsPreviousTrack: Bool { true }
++
++  func nextTrack() {
++    self.emit(event: "remoteCommand", payload: ["action": "next"])
++  }
++
++  func previousTrack() {
++    self.emit(event: "remoteCommand", payload: ["action": "previous"])
++  }
++
+   func pause() {
+     ref.pause()
+   }

@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { Text, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Loader } from './loading';
 import { signIn } from './auth';
+import { Enter, Press } from './motion';
 import { AppMark, C, F, Field, Signature } from './ui';
 
 /** Email or phone number + password. Nothing is verified, and an account is created the first time a number/address signs in. */
@@ -19,7 +20,7 @@ export function Login() {
   return (
     <View style={{ flex: 1, backgroundColor: C.bg, alignItems: 'center', justifyContent: 'center', padding: 20 }}>
       <LinearGradient pointerEvents="none" colors={['rgba(122,59,255,0.28)', 'rgba(21,16,30,0)', 'rgba(255,107,91,0.2)']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }} />
-      <View style={{ width: '100%', maxWidth: 420, backgroundColor: C.panel, borderRadius: 32, padding: 32, gap: 8, borderWidth: 1, borderColor: 'rgba(247,241,255,0.08)' }}>
+      <Enter y={28} ms={560} style={{ width: '100%', maxWidth: 420, backgroundColor: C.panel, borderRadius: 32, padding: 32, gap: 8, borderWidth: 1, borderColor: 'rgba(247,241,255,0.08)' }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 14 }}>
           <AppMark size={48} />
           <Text style={{ color: C.text, fontSize: 28, fontFamily: F.display, letterSpacing: -0.8 }}>Mujik</Text>
@@ -34,12 +35,12 @@ export function Login() {
           textContentType="password" onSubmitEditing={submit} />
         <Text style={{ color: C.faint, fontSize: 12, marginTop: 4 }}>For now every account uses the password 123456.</Text>
         {!!err && <Text style={{ color: '#ff6b6b', fontSize: 14, marginTop: 8 }}>{err}</Text>}
-        <Pressable onPress={submit} disabled={busy || !id.trim() || !pw}
+        <Press onPress={submit} disabled={busy || !id.trim() || !pw}
           style={{ marginTop: 16, backgroundColor: C.green, borderRadius: 18, height: 52, justifyContent: 'center', alignItems: 'center', opacity: busy || !id.trim() || !pw ? 0.5 : 1 }}>
           {busy ? <Loader size={18} color="#1A0F14" /> : <Text style={{ color: '#1A0F14', fontWeight: '800', fontSize: 15 }}>Continue</Text>}
-        </Pressable>
-      </View>
-      <Signature style={{ marginTop: 22 }} />
+        </Press>
+      </Enter>
+      <Enter y={0} delay={350} ms={600}><Signature style={{ marginTop: 22 }} /></Enter>
     </View>
   );
 }

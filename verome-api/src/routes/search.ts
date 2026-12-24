@@ -3,10 +3,10 @@
  * /api/search, /api/search/suggestions, /api/yt_search
  */
 
-import { json, error } from "../helpers/response.ts";
+import { json, error, keepFor, shared } from "../helpers/response.ts";
 import { detectRegionFromIP } from "../helpers/region.ts";
 import type { YTMusic } from "../services/ytmusic.ts";
-import type { YouTubeSearch } from "../services/youtube-search.ts";
+import type { Kind, YouTubeSearch } from "../services/youtube-search.ts";
 
 export async function handleSearch(req: Request, searchParams: URLSearchParams, ytmusic: YTMusic, youtubeSearch: YouTubeSearch): Promise<Response> {
   const query = searchParams.get("q");
@@ -32,7 +32,7 @@ export async function handleSearch(req: Request, searchParams: URLSearchParams, 
     const enhanced = await Promise.all(
       results.results.slice(0, 10).map(async (song: any) => {
         try {
-          const ytResults = await youtubeSearch.searchVideos(`${song.title} ${song.artists?.[0]?.name || ""} official`);
+          const ytResults = await youtubeSearch.search("video", `${song.title} ${song.artists?.[0]?.name || ""} official`);
           const alt = ytResults.results?.find((v: any) => v.channel?.name && !v.channel.name.includes("Topic") && v.id);
           if (alt) return { ...song, fallbackVideoId: alt.id, fallbackTitle: alt.title };
         } catch { /* skip */ }
@@ -42,7 +42,7 @@ export async function handleSearch(req: Request, searchParams: URLSearchParams, 
     results.results = [...enhanced, ...results.results.slice(10)];
   }
 
-  return json({ query, filter, region, language, ...results });
+  return shared({ query, filter, region, language, ...results }, 86400, { Vary: "X-Vercel-IP-Country" });
 }
 
 export async function handleSearchSuggestions(searchParams: URLSearchParams, ytmusic: YTMusic, youtubeSearch: YouTubeSearch): Promise<Response> {
@@ -53,25 +53,17 @@ export async function handleSearchSuggestions(searchParams: URLSearchParams, ytm
   return json({ suggestions, source: music === "1" ? "youtube_music" : "youtube" });
 }
 
-export async function handleYTSearch(searchParams: URLSearchParams, youtubeSearch: YouTubeSearch): Promise<Response> {
+const KINDS: Record<string, Kind[]> = { videos: ["video"], channels: ["channel"], playlists: ["playlist"], all: ["video", "channel", "playlist"] };
+
+export async function handleYTSearch(req: Request, searchParams: URLSearchParams, youtubeSearch: YouTubeSearch): Promise<Response> {
   const query = searchParams.get("q");
   const filter = searchParams.get("filter") || "all";
   const continuationToken = searchParams.get("continuationToken") || undefined;
-
   if (!query && !continuationToken) return error("Missing 'q' or 'continuationToken'");
 
-  const results: unknown[] = [];
-  let nextToken: string | null = null;
-
-  if (continuationToken) {
-    if (filter === "videos") { const r = await youtubeSearch.searchVideos(null, continuationToken); results.push(...r.results); nextToken = r.continuationToken; }
-    else if (filter === "channels") { const r = await youtubeSearch.searchChannels(null, continuationToken); results.push(...r.results); nextToken = r.continuationToken; }
-    else if (filter === "playlists") { const r = await youtubeSearch.searchPlaylists(null, continuationToken); results.push(...r.results); nextToken = r.continuationToken; }
-  } else if (query) {
-    if (filter === "videos" || filter === "all") { const r = await youtubeSearch.searchVideos(query); results.push(...r.results); nextToken = r.continuationToken; }
-    if (filter === "channels" || filter === "all") { const r = await youtubeSearch.searchChannels(query); results.push(...r.results); if (!nextToken) nextToken = r.continuationToken; }
-    if (filter === "playlists" || filter === "all") { const r = await youtubeSearch.searchPlaylists(query); results.push(...r.results); if (!nextToken) nextToken = r.continuationToken; }
-  }
-
-  return json({ filter, query, results, continuationToken: nextToken });
+  const region = (await detectRegionFromIP(req))?.country;
+  const pages = await Promise.all((KINDS[filter] || []).map((kind) => youtubeSearch.search(kind, query, continuationToken, region)));
+  const results = pages.flatMap((p) => p.results);
+  const nextToken = pages.find((p) => p.continuationToken)?.continuationToken || null;
+  return json({ filter, query, results, continuationToken: nextToken }, 200, results.length ? { ...keepFor(86400), Vary: "X-Vercel-IP-Country" } : {});
 }

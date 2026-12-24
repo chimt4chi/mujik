@@ -3,7 +3,7 @@
  * /api/songs/:id, /api/albums/:id, /api/artists/:id, /api/playlists/:id, /api/chain/:id
  */
 
-import { json } from "../helpers/response.ts";
+import { json, shared } from "../helpers/response.ts";
 import { matchRoute } from "../helpers/router.ts";
 import type { YTMusic } from "../services/ytmusic.ts";
 import { getSongComplete, getAlbumComplete, getArtistComplete, getFullChain } from "../services/entities.ts";
@@ -15,13 +15,13 @@ export async function handleContentRoutes(pathname: string, searchParams: URLSea
   if (params) return json(await getSongComplete(params.videoId, ytmusic));
 
   params = matchRoute(pathname, "/api/albums/:browseId");
-  if (params) return json(await getAlbumComplete(params.browseId, ytmusic));
+  if (params) return shared(await getAlbumComplete(params.browseId, ytmusic), 7 * 86400);
 
   params = matchRoute(pathname, "/api/album/:id");
   if (params) return json(await getAlbumComplete(params.id, ytmusic));
 
   params = matchRoute(pathname, "/api/artists/:browseId");
-  if (params) return json(await getArtistComplete(params.browseId, ytmusic));
+  if (params) return shared(await getArtistComplete(params.browseId, ytmusic), 86400);
 
   // /api/artist/:artistId (but NOT /api/artist/info)
   if (pathname !== "/api/artist/info") {
@@ -39,7 +39,7 @@ export async function handleContentRoutes(pathname: string, searchParams: URLSea
   if (params) return json(await ytmusic.getPlaylist(params.id));
 
   params = matchRoute(pathname, "/api/related/:id");
-  if (params) return json({ success: true, data: await ytmusic.getRelated(params.id) });
+  if (params) return shared({ success: true, data: await ytmusic.getRelated(params.id) }, 86400);
 
   params = matchRoute(pathname, "/api/chain/:videoId");
   if (params) return json(await getFullChain(params.videoId, ytmusic));

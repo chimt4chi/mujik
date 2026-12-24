@@ -80,6 +80,8 @@ export async function login(identifier: unknown, password: unknown): Promise<Log
   return { ok: true, token, user, created };
 }
 
+/** What a request's session is stored under; null without one. */
+export const bearerHash = async (req: Request): Promise<string | null> => { const t = bearer(req); return t ? await sha256(t) : null; };
 const bearer = (req: Request) => /^Bearer\s+([0-9a-f]{64})$/i.exec(req.headers.get("Authorization") || "")?.[1] ?? null;
 
 /** The signed-in user for a request, or null. */

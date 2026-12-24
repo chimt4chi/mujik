@@ -4,20 +4,45 @@
  * Built entirely from the local history in `stats.ts`: no account needed and
  * nothing leaves the device.
  */
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { Art, C, F, Card, EmptyState, GreenPlay, Pill, Shelf, useWide } from './ui';
+import { Enter } from './motion';
 import { useStore } from './store';
 import { track } from './analytics';
-import { Bucket, Count, RANGES, Range, Stats, clearHistory, humanHour, humanMs, summarize, trackOf, useHistory } from './stats';
+import { forget, whatILearned } from './taste';
+import { Bucket, Count, RANGES, Range, Stats, humanHour, humanMs, summarize, trackOf, useHistory } from './stats';
 
 function Tile({ icon, value, label }: { icon: React.ComponentProps<typeof Ionicons>['name']; value: string; label: string }) {
   return (
-    <View style={st.tile}>
+    <Enter scale={0.92} spring ms={420} style={st.tile}>
       <Ionicons name={icon} size={18} color={C.green} />
-      <Text numberOfLines={1} style={st.tileValue}>{value}</Text>
+      <Enter key={value} y={10}><Text numberOfLines={1} style={st.tileValue}>{value}</Text></Enter>
       <Text numberOfLines={1} style={st.tileLabel}>{label}</Text>
+    </Enter>
+  );
+}
+
+/** What the suggestions are based on. Looked up when the page opens. */
+function Learned() {
+  const [l, setL] = useState<Awaited<ReturnType<typeof whatILearned>> | null>(null);
+  useEffect(() => { let live = true; void whatILearned().then((x) => { if (live) setL(x); }); return () => { live = false; }; }, []);
+  if (!l || (!l.likes.length && !l.less.length)) return null;
+  const count = (n: number, what: string) => `${n} ${n === 1 ? what : what + 's'}`;
+  const chips = (names: string[], color: string) => (
+    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 10 }}>
+      {names.map((n, i) => (
+        <Enter key={n} i={i} scale={0.9}><View style={{ borderRadius: 999, borderWidth: 1, borderColor: color, paddingHorizontal: 14, paddingVertical: 7 }}><Text style={{ color: C.text, fontSize: 13, fontWeight: '600' }}>{n}</Text></View></Enter>
+      ))}
+    </View>
+  );
+  return (
+    <View style={{ paddingHorizontal: 20 }}>
+      <Text style={[st.section, { paddingHorizontal: 0 }]}>What Mujik has learned</Text>
+      <Text style={[st.sub, { marginTop: 4 }]}>From {count(l.finished, 'song')} you played, {l.skipped} you skipped and {l.liked} you liked. It adjusts with every song.</Text>
+      {l.likes.length > 0 && chips(l.likes, 'rgba(183,156,255,0.45)')}
+      {l.less.length > 0 && <><Text style={[st.sub, { marginTop: 16 }]}>You hear less of</Text>{chips(l.less, 'rgba(247,241,255,0.14)')}</>}
     </View>
   );
 }
@@ -30,7 +55,7 @@ function Bars({ data, caption }: { data: Bucket[]; caption: string }) {
         {data.map((d, i) => (
           <View key={i} style={{ flex: 1, alignItems: 'center', gap: 6, minWidth: 0 }}>
             <View style={st.barTrack}>
-              <View style={[st.bar, { height: `${d.plays ? Math.max(8, (d.plays / max) * 100) : 2}%` }, !d.plays && { backgroundColor: '#2B2142' }]} />
+              <Enter i={i / 2} y={0} scale={0.2} ms={520} style={[st.bar, { transformOrigin: 'bottom', height: `${d.plays ? Math.max(8, (d.plays / max) * 100) : 2}%` }, !d.plays && { backgroundColor: '#2B2142' }]} />
             </View>
             <Text numberOfLines={1} style={st.barLabel}>{d.label}</Text>
           </View>
@@ -66,7 +91,7 @@ function RankRow({ c, i, onPress }: { c: Count; i: number; onPress: () => void }
 
 export function StatsScreen() {
   const wide = useWide();
-  const { playList } = useStore();
+  const { playList } = useStore('playList');
   const { history, ready } = useHistory();
   const [range, setRange] = useState<Range>('30d');
   const [confirmClear, setConfirmClear] = useState(false);
@@ -132,13 +157,15 @@ export function StatsScreen() {
             </Shelf>
           )}
 
+          <Learned />
+
           {top.length > 0 && (
             <>
               <View style={st.sectionRow}>
                 <Text style={[st.section, { paddingTop: 0 }]}>Your top songs</Text>
                 <GreenPlay size={40} onPress={() => playTop(top, 0)} />
               </View>
-              {top.map((c, i) => <RankRow key={c.key} c={c} i={i} onPress={() => playTop(top, i)} />)}
+              {top.map((c, i) => <Enter key={c.key} i={i} off={i > 9}><RankRow c={c} i={i} onPress={() => playTop(top, i)} /></Enter>)}
             </>
           )}
         </>
@@ -147,7 +174,7 @@ export function StatsScreen() {
       <Pressable
         onPress={() => {
           if (!confirmClear) return setConfirmClear(true);
-          clearHistory();
+          forget();
           setConfirmClear(false);
           track('stats_cleared');
         }}

@@ -104,8 +104,8 @@ function parseSuggestions(data) {
   const contents = data?.contents?.[0]?.searchSuggestionsSectionRenderer?.contents || data?.contents || [];
   for (const content of contents) {
     const runs = content?.searchSuggestionRenderer?.suggestion?.runs || [];
-    const text = runs.map((r) => r.text).join("");
-    if (text) suggestions.push(text);
+    const text2 = runs.map((r) => r.text).join("");
+    if (text2) suggestions.push(text2);
   }
   return suggestions;
 }
@@ -515,146 +515,56 @@ var YTMusic = class {
 };
 
 // verome-api/src/services/youtube-search.ts
+var ONLY = { video: "EgIQAQ%3D%3D", channel: "EgIQAg%3D%3D", playlist: "EgIQAw%3D%3D" };
 var YouTubeSearch = class {
-  searchURL = "https://www.youtube.com/results";
-  continuationURL = "https://www.youtube.com/youtubei/v1/search";
   suggestionsURL = "https://suggestqueries-clients6.youtube.com/complete/search";
-  apiKey = null;
-  clientVersion = null;
-  async searchVideos(query, continuationToken) {
-    if (continuationToken) return this.fetchContinuation(continuationToken, "video");
-    if (!query) throw new Error("Query is required for initial search");
-    const response = await fetch(`${this.searchURL}?search_query=${encodeURIComponent(query.normalize("NFC"))}&sp=EgIQAQ%253D%253D`);
-    const html2 = await response.text();
-    this.extractAPIConfig(html2);
-    return this.parseVideoResults(html2);
-  }
-  async searchChannels(query, continuationToken) {
-    if (continuationToken) return this.fetchContinuation(continuationToken, "channel");
-    if (!query) throw new Error("Query is required for initial search");
-    const response = await fetch(`${this.searchURL}?search_query=${encodeURIComponent(query.normalize("NFC"))}&sp=EgIQAg%253D%253D`);
-    const html2 = await response.text();
-    this.extractAPIConfig(html2);
-    return this.parseChannelResults(html2);
-  }
-  async searchPlaylists(query, continuationToken) {
-    if (continuationToken) return this.fetchContinuation(continuationToken, "playlist");
-    if (!query) throw new Error("Query is required for initial search");
-    const response = await fetch(`${this.searchURL}?search_query=${encodeURIComponent(query.normalize("NFC"))}&sp=EgIQAw%253D%253D`);
-    const html2 = await response.text();
-    this.extractAPIConfig(html2);
-    return this.parsePlaylistResults(html2);
+  /** Throws when YouTube cannot be reached or sends something else, so that "no results" always means just that. */
+  async search(kind, query, continuationToken, region) {
+    if (!query && !continuationToken) throw new Error("Query is required for initial search");
+    const what = continuationToken ? { continuation: continuationToken } : { query: query.normalize("NFC"), params: ONLY[kind] };
+    const context = { client: { clientName: "WEB", clientVersion: "2.20251013.01.00", hl: "en", ...region ? { gl: region } : {} } };
+    const response = await fetch("https://www.youtube.com/youtubei/v1/search?prettyPrint=false", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...what, context }),
+      signal: AbortSignal.timeout(6e3)
+    });
+    if (!response.ok) throw new Error(`YouTube ${response.status}`);
+    const data = await response.json();
+    const rows = data?.contents?.twoColumnSearchResultsRenderer?.primaryContents?.sectionListRenderer?.contents || data?.onResponseReceivedCommands?.flatMap((c) => c.appendContinuationItemsAction?.continuationItems || []);
+    if (!rows) throw new Error("YouTube sent no results page");
+    return this.read(rows, kind);
   }
   async getSuggestions(query) {
     try {
       const url = `${this.suggestionsURL}?ds=yt&client=youtube&q=${encodeURIComponent(query.normalize("NFC"))}`;
       const response = await fetch(url);
-      const text = await response.text();
-      const start = text.indexOf("(");
-      const end = text.lastIndexOf(")");
+      const text2 = await response.text();
+      const start = text2.indexOf("(");
+      const end = text2.lastIndexOf(")");
       if (start === -1 || end === -1) return this.getStaticSuggestions(query);
-      const json2 = JSON.parse(text.slice(start + 1, end));
+      const json2 = JSON.parse(text2.slice(start + 1, end));
       return (json2[1] || []).map((item) => Array.isArray(item) ? item[0] : item).slice(0, 10);
     } catch {
       return this.getStaticSuggestions(query);
     }
   }
   // ─── Private ──────────────────────────────────────────────
-  extractAPIConfig(html2) {
-    const apiKeyMatch = html2.match(/"INNERTUBE_API_KEY":"([^"]+)"/);
-    const clientVersionMatch = html2.match(/"clientVersion":"([^"]+)"/);
-    if (apiKeyMatch) this.apiKey = apiKeyMatch[1];
-    if (clientVersionMatch) this.clientVersion = clientVersionMatch[1];
-  }
-  async fetchContinuation(token, type) {
-    if (!this.apiKey) throw new Error("API key not initialized");
-    const response = await fetch(`${this.continuationURL}?key=${this.apiKey}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ continuation: token, context: { client: { clientName: "WEB", clientVersion: this.clientVersion || "2.20231219.01.00" } } })
-    });
-    const data = await response.json();
-    return this.parseContinuationResults(data, type);
-  }
-  parseVideoResults(html2) {
+  read(rows, kind) {
     const results = [];
     let continuationToken = null;
-    const jsonMatch = html2.match(/var ytInitialData = ({.+?});/);
-    if (!jsonMatch) return { results, continuationToken };
-    const data = JSON.parse(jsonMatch[1]);
-    const sections = data?.contents?.twoColumnSearchResultsRenderer?.primaryContents?.sectionListRenderer?.contents || [];
-    const items = sections[0]?.itemSectionRenderer?.contents || [];
-    for (const item of items) {
-      if (item.videoRenderer) results.push(this.parseVideoRenderer(item.videoRenderer));
-    }
-    continuationToken = this.extractContinuationToken(data);
-    return { results, continuationToken };
-  }
-  parseChannelResults(html2) {
-    const results = [];
-    let continuationToken = null;
-    const jsonMatch = html2.match(/var ytInitialData = ({.+?});/);
-    if (!jsonMatch) return { results, continuationToken };
-    const data = JSON.parse(jsonMatch[1]);
-    const sections = data?.contents?.twoColumnSearchResultsRenderer?.primaryContents?.sectionListRenderer?.contents || [];
-    for (const section of sections) {
-      for (const item of section?.itemSectionRenderer?.contents || []) {
-        if (item.channelRenderer) results.push(this.parseChannelRenderer(item.channelRenderer));
-      }
-    }
-    continuationToken = this.extractContinuationToken(data);
-    return { results, continuationToken };
-  }
-  parsePlaylistResults(html2) {
-    const results = [];
-    let continuationToken = null;
-    const jsonMatch = html2.match(/var ytInitialData = ({.+?});/);
-    if (!jsonMatch) return { results, continuationToken };
-    const data = JSON.parse(jsonMatch[1]);
-    const sections = data?.contents?.twoColumnSearchResultsRenderer?.primaryContents?.sectionListRenderer?.contents || [];
-    for (const section of sections) {
-      for (const item of section?.itemSectionRenderer?.contents || []) {
-        if (item.playlistRenderer) results.push(this.parsePlaylistRenderer(item.playlistRenderer));
-      }
-    }
-    continuationToken = this.extractContinuationToken(data);
-    return { results, continuationToken };
-  }
-  parseContinuationResults(data, type) {
-    const results = [];
-    let continuationToken = null;
-    const actions = data?.onResponseReceivedCommands || [];
-    for (const action of actions) {
-      const items = action?.appendContinuationItemsAction?.continuationItems || [];
-      for (const item of items) {
-        if (item.continuationItemRenderer) {
-          continuationToken = item.continuationItemRenderer?.continuationEndpoint?.continuationCommand?.token;
-          continue;
-        }
-        if (type === "video" && item.videoRenderer) results.push(this.parseVideoRenderer(item.videoRenderer));
-        else if (type === "channel" && item.channelRenderer) results.push(this.parseChannelRenderer(item.channelRenderer));
-        else if (type === "playlist" && item.playlistRenderer) results.push(this.parsePlaylistRenderer(item.playlistRenderer));
-        if (item.itemSectionRenderer?.contents) {
-          for (const inner of item.itemSectionRenderer.contents) {
-            if (type === "video" && inner.videoRenderer) results.push(this.parseVideoRenderer(inner.videoRenderer));
-            else if (type === "channel" && inner.channelRenderer) results.push(this.parseChannelRenderer(inner.channelRenderer));
-            else if (type === "playlist" && inner.playlistRenderer) results.push(this.parsePlaylistRenderer(inner.playlistRenderer));
-          }
-        }
+    for (const row of rows) {
+      continuationToken = row.continuationItemRenderer?.continuationEndpoint?.continuationCommand?.token || continuationToken;
+      for (const item of [row, ...row.itemSectionRenderer?.contents || []]) {
+        if (kind === "video" && item.videoRenderer) results.push(this.parseVideoRenderer(item.videoRenderer));
+        else if (kind === "channel" && item.channelRenderer) results.push(this.parseChannelRenderer(item.channelRenderer));
+        else if (kind === "playlist" && item.playlistRenderer) results.push(this.parsePlaylistRenderer(item.playlistRenderer));
       }
     }
     return { results, continuationToken };
-  }
-  extractContinuationToken(data) {
-    const sections = data?.contents?.twoColumnSearchResultsRenderer?.primaryContents?.sectionListRenderer?.contents || [];
-    for (const section of sections) {
-      if (section.continuationItemRenderer) {
-        return section.continuationItemRenderer?.continuationEndpoint?.continuationCommand?.token || null;
-      }
-    }
-    return null;
   }
   parseVideoRenderer(v) {
+    const badges = (v.ownerBadges || []).map((b) => b.metadataBadgeRenderer?.style);
     return {
       type: "video",
       id: v.videoId,
@@ -664,6 +574,10 @@ var YouTubeSearch = class {
       thumbnails: v.thumbnail?.thumbnails,
       publishedTime: v.publishedTimeText?.simpleText,
       viewCount: { text: v.viewCountText?.simpleText },
+      /** YouTube vouches for the channel: a known one, or the artist's own */
+      verified: badges.some((b) => b?.startsWith("BADGE_STYLE_TYPE_VERIFIED")),
+      artistChannel: badges.includes("BADGE_STYLE_TYPE_VERIFIED_ARTIST"),
+      about: (v.detailedMetadataSnippets || []).flatMap((s) => s.snippetText?.runs || []).map((r) => r.text).join("") || void 0,
       link: `https://www.youtube.com/watch?v=${v.videoId}`
     };
   }
@@ -700,12 +614,14 @@ var corsHeaders = {
   "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
   "Access-Control-Allow-Headers": "Content-Type, Authorization"
 };
-function json(data, status = 200) {
+var keepFor = (seconds) => ({ "Cache-Control": `public, max-age=300, s-maxage=${seconds}, stale-while-revalidate=${seconds * 4}` });
+function json(data, status = 200, headers2 = {}) {
   return new Response(JSON.stringify(data), {
     status,
-    headers: { "Content-Type": "application/json", ...corsHeaders }
+    headers: { "Content-Type": "application/json", ...corsHeaders, ...headers2 }
   });
 }
+var shared = (data, seconds, headers2 = {}) => json(data, 200, data && data.success !== false && !data.error && (data.results ?? data.data ?? data.tracks ?? [1]).length ? { ...keepFor(seconds), ...headers2 } : {});
 function error(message, status = 400) {
   return json({ error: message }, status);
 }
@@ -1269,7 +1185,7 @@ function getLanguageForCountry(code) {
 }
 async function detectRegionFromIP(req) {
   try {
-    const cfCountry = req.headers.get("cf-ipcountry") || req.headers.get("x-country");
+    const cfCountry = req.headers.get("x-vercel-ip-country") || req.headers.get("cf-ipcountry") || req.headers.get("x-country");
     if (cfCountry && cfCountry !== "XX") {
       return { country: cfCountry, language: getLanguageForCountry(cfCountry) };
     }
@@ -1313,7 +1229,7 @@ async function handleSearch(req, searchParams, ytmusic2, youtubeSearch2) {
     const enhanced = await Promise.all(
       results.results.slice(0, 10).map(async (song) => {
         try {
-          const ytResults = await youtubeSearch2.searchVideos(`${song.title} ${song.artists?.[0]?.name || ""} official`);
+          const ytResults = await youtubeSearch2.search("video", `${song.title} ${song.artists?.[0]?.name || ""} official`);
           const alt = ytResults.results?.find((v) => v.channel?.name && !v.channel.name.includes("Topic") && v.id);
           if (alt) return { ...song, fallbackVideoId: alt.id, fallbackTitle: alt.title };
         } catch {
@@ -1323,7 +1239,7 @@ async function handleSearch(req, searchParams, ytmusic2, youtubeSearch2) {
     );
     results.results = [...enhanced, ...results.results.slice(10)];
   }
-  return json({ query, filter, region, language, ...results });
+  return shared({ query, filter, region, language, ...results }, 86400, { Vary: "X-Vercel-IP-Country" });
 }
 async function handleSearchSuggestions(searchParams, ytmusic2, youtubeSearch2) {
   const query = searchParams.get("q");
@@ -1332,45 +1248,17 @@ async function handleSearchSuggestions(searchParams, ytmusic2, youtubeSearch2) {
   const suggestions = music === "1" ? await ytmusic2.getSearchSuggestions(query) : await youtubeSearch2.getSuggestions(query);
   return json({ suggestions, source: music === "1" ? "youtube_music" : "youtube" });
 }
-async function handleYTSearch(searchParams, youtubeSearch2) {
+var KINDS = { videos: ["video"], channels: ["channel"], playlists: ["playlist"], all: ["video", "channel", "playlist"] };
+async function handleYTSearch(req, searchParams, youtubeSearch2) {
   const query = searchParams.get("q");
   const filter = searchParams.get("filter") || "all";
   const continuationToken = searchParams.get("continuationToken") || void 0;
   if (!query && !continuationToken) return error("Missing 'q' or 'continuationToken'");
-  const results = [];
-  let nextToken = null;
-  if (continuationToken) {
-    if (filter === "videos") {
-      const r = await youtubeSearch2.searchVideos(null, continuationToken);
-      results.push(...r.results);
-      nextToken = r.continuationToken;
-    } else if (filter === "channels") {
-      const r = await youtubeSearch2.searchChannels(null, continuationToken);
-      results.push(...r.results);
-      nextToken = r.continuationToken;
-    } else if (filter === "playlists") {
-      const r = await youtubeSearch2.searchPlaylists(null, continuationToken);
-      results.push(...r.results);
-      nextToken = r.continuationToken;
-    }
-  } else if (query) {
-    if (filter === "videos" || filter === "all") {
-      const r = await youtubeSearch2.searchVideos(query);
-      results.push(...r.results);
-      nextToken = r.continuationToken;
-    }
-    if (filter === "channels" || filter === "all") {
-      const r = await youtubeSearch2.searchChannels(query);
-      results.push(...r.results);
-      if (!nextToken) nextToken = r.continuationToken;
-    }
-    if (filter === "playlists" || filter === "all") {
-      const r = await youtubeSearch2.searchPlaylists(query);
-      results.push(...r.results);
-      if (!nextToken) nextToken = r.continuationToken;
-    }
-  }
-  return json({ filter, query, results, continuationToken: nextToken });
+  const region = (await detectRegionFromIP(req))?.country;
+  const pages = await Promise.all((KINDS[filter] || []).map((kind) => youtubeSearch2.search(kind, query, continuationToken, region)));
+  const results = pages.flatMap((p) => p.results);
+  const nextToken = pages.find((p) => p.continuationToken)?.continuationToken || null;
+  return json({ filter, query, results, continuationToken: nextToken }, 200, results.length ? { ...keepFor(86400), Vary: "X-Vercel-IP-Country" } : {});
 }
 
 // verome-api/src/helpers/router.ts
@@ -1454,11 +1342,11 @@ async function handleContentRoutes(pathname, searchParams, ytmusic2) {
   params = matchRoute(pathname, "/api/songs/:videoId");
   if (params) return json(await getSongComplete(params.videoId, ytmusic2));
   params = matchRoute(pathname, "/api/albums/:browseId");
-  if (params) return json(await getAlbumComplete(params.browseId, ytmusic2));
+  if (params) return shared(await getAlbumComplete(params.browseId, ytmusic2), 7 * 86400);
   params = matchRoute(pathname, "/api/album/:id");
   if (params) return json(await getAlbumComplete(params.id, ytmusic2));
   params = matchRoute(pathname, "/api/artists/:browseId");
-  if (params) return json(await getArtistComplete(params.browseId, ytmusic2));
+  if (params) return shared(await getArtistComplete(params.browseId, ytmusic2), 86400);
   if (pathname !== "/api/artist/info") {
     params = matchRoute(pathname, "/api/artist/:artistId");
     if (params) {
@@ -1471,7 +1359,7 @@ async function handleContentRoutes(pathname, searchParams, ytmusic2) {
   params = matchRoute(pathname, "/api/playlist/:id");
   if (params) return json(await ytmusic2.getPlaylist(params.id));
   params = matchRoute(pathname, "/api/related/:id");
-  if (params) return json({ success: true, data: await ytmusic2.getRelated(params.id) });
+  if (params) return shared({ success: true, data: await ytmusic2.getRelated(params.id) }, 86400);
   params = matchRoute(pathname, "/api/chain/:videoId");
   if (params) return json(await getFullChain(params.videoId, ytmusic2));
   return null;
@@ -1709,7 +1597,7 @@ async function getSimilarTracks(title, artist, limit, youtubeSearch2) {
   if ("error" in similar) return { error: similar.error };
   const ytResults = await Promise.all(
     similar.map(async (t) => {
-      const r = await youtubeSearch2.searchVideos(`${t.title} ${t.artist}`);
+      const r = await youtubeSearch2.search("video", `${t.title} ${t.artist}`);
       return r.results[0] || null;
     })
   );
@@ -1741,7 +1629,7 @@ async function handleDiscoverRoutes(pathname, searchParams, ytmusic2, youtubeSea
     ));
   }
   if (pathname === "/api/trending") {
-    return json(await getTrendingMusic(searchParams.get("country") || "United States", ytmusic2));
+    return shared(await getTrendingMusic(searchParams.get("country") || "United States", ytmusic2), 6 * 3600);
   }
   if (pathname === "/api/radio") {
     const videoId = searchParams.get("videoId");
@@ -1751,7 +1639,7 @@ async function handleDiscoverRoutes(pathname, searchParams, ytmusic2, youtubeSea
   if (pathname === "/api/song_radio") {
     const videoId = searchParams.get("videoId");
     if (!videoId) return error("Missing videoId");
-    return json({ results: await ytmusic2.getSongRadio(videoId) });
+    return shared({ results: await ytmusic2.getSongRadio(videoId) }, 86400);
   }
   if (pathname === "/api/similar") {
     const title = searchParams.get("title"), artist = searchParams.get("artist");
@@ -1960,35 +1848,38 @@ async function handleMusicFind(searchParams, ytmusic2) {
 }
 
 // verome-api/src/services/lyrics.ts
-async function getLyrics(title, artist, duration) {
-  try {
-    let url = `https://lrclib.net/api/get?track_name=${encodeURIComponent(title)}&artist_name=${encodeURIComponent(artist)}`;
-    if (duration) url += `&duration=${duration}`;
-    let response = await fetch(url);
-    let data = await response.json();
-    if (!data || data.statusCode === 404) {
-      const searchUrl = `https://lrclib.net/api/search?q=${encodeURIComponent(`${title} ${artist}`)}`;
-      response = await fetch(searchUrl);
-      const results = await response.json();
-      if (Array.isArray(results) && results.length > 0) {
-        data = results[0];
-      }
+var pause = (ms) => new Promise((r) => setTimeout(r, ms));
+async function ask(params, until) {
+  for (; ; ) {
+    const response = await fetch(`https://lrclib.net/api/search?${new URLSearchParams(params)}`, {
+      headers: { "User-Agent": "MusicApp v1.1" },
+      signal: AbortSignal.timeout(Math.max(1e3, until - Date.now()))
+    });
+    if (response.ok) {
+      const rows = await response.json();
+      return (Array.isArray(rows) ? rows : []).filter((r) => r.syncedLyrics || r.plainLyrics?.trim());
     }
-    if (!data || data.statusCode) {
-      return { success: false, error: "Lyrics not found" };
-    }
-    return {
-      success: true,
-      trackName: data.trackName,
-      artistName: data.artistName,
-      albumName: data.albumName,
-      duration: data.duration,
-      plainLyrics: data.plainLyrics,
-      syncedLyrics: data.syncedLyrics
-    };
-  } catch (err) {
-    return { success: false, error: String(err) };
+    const wait = (Number(response.headers.get("retry-after")) || 1) * 1e3 * (1 + Math.random() * 0.3);
+    if (response.status !== 429 || Date.now() + wait > until - 1500) throw new Error(`LRCLib ${response.status}`);
+    await pause(wait);
   }
+}
+async function findLyrics(title, artists, duration = 0) {
+  const until = Date.now() + 14e3;
+  const found = [];
+  const good = () => found.some((r) => r.syncedLyrics && (!duration || Math.abs((r.duration || 0) - duration) <= 2));
+  for (const artist of artists.slice(0, 3)) {
+    try {
+      found.push(...await ask({ track_name: title, artist_name: artist }, until));
+    } catch (err) {
+      if (found.length) return found;
+      throw err;
+    }
+    if (good()) return found;
+  }
+  const bare = title.replace(/\s*[([].*$|\s+[-–]\s.*$/, "") || title;
+  if (!found.length) found.push(...await ask({ q: `${bare} ${artists[0]}` }, until));
+  return found;
 }
 
 // verome-api/src/routes/info.ts
@@ -1996,7 +1887,16 @@ async function handleInfoRoutes(pathname, searchParams) {
   if (pathname === "/api/lyrics") {
     const title = searchParams.get("title"), artist = searchParams.get("artist");
     if (!title || !artist) return error("Missing title and artist");
-    return json(await getLyrics(title, artist, searchParams.get("duration") ? parseInt(searchParams.get("duration")) : void 0));
+    const duration = Number(searchParams.get("duration")) || 0;
+    try {
+      const found = await findLyrics(title, [artist, ...(searchParams.get("others") || "").split("|").filter(Boolean)], duration);
+      if (!found.length) return json({ success: false, error: "Lyrics not found", results: [] }, 200, keepFor(3600));
+      const off = (r) => duration ? Math.abs((r.duration || 0) - duration) : 0;
+      const results = [...new Map(found.map((r) => [r.syncedLyrics || r.plainLyrics, r])).values()].sort((a, b) => Number(!!b.syncedLyrics) - Number(!!a.syncedLyrics) || off(a) - off(b)).map(({ trackName, artistName, albumName, duration: duration2, plainLyrics, syncedLyrics }) => ({ trackName, artistName, albumName, duration: duration2, plainLyrics: syncedLyrics ? void 0 : plainLyrics, syncedLyrics }));
+      return json({ success: true, ...results[0], results }, 200, keepFor(results[0].syncedLyrics ? 7 * 86400 : 3600));
+    } catch (err) {
+      return json({ success: false, error: `Lyrics are out of reach: ${err}` }, 503);
+    }
   }
   if (pathname === "/api/artist/info") {
     const artist = searchParams.get("artist");
@@ -2149,7 +2049,36 @@ var SCHEMA = [
      device_id TEXT NOT NULL,
      body TEXT NOT NULL,
      created_at INTEGER NOT NULL
-   )`
+   )`,
+  `CREATE INDEX IF NOT EXISTS device_commands_to ON device_commands(user_id, device_id)`,
+  // What the other devices are told at once: a signature that changes with it, and the queue (apart from `devices`, which is read all the time).
+  `CREATE TABLE IF NOT EXISTS device_live (
+     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+     device_id TEXT NOT NULL,
+     sig TEXT NOT NULL,
+     queue_v TEXT,
+     queue TEXT,
+     PRIMARY KEY (user_id, device_id)
+   )`,
+  // Bugs reported in the app, and crashes it noticed itself (`sig` tells the same crash; `times` counts it).
+  `CREATE TABLE IF NOT EXISTS reports (
+     id TEXT PRIMARY KEY,
+     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+     kind TEXT NOT NULL,
+     sig TEXT NOT NULL DEFAULT '',
+     area TEXT NOT NULL DEFAULT '',
+     text TEXT NOT NULL,
+     log TEXT NOT NULL,
+     version TEXT NOT NULL,
+     platform TEXT NOT NULL,
+     times INTEGER NOT NULL DEFAULT 1,
+     status TEXT NOT NULL DEFAULT 'open',
+     fixed_in TEXT,
+     created_at INTEGER NOT NULL,
+     seen_at INTEGER NOT NULL
+   )`,
+  `CREATE INDEX IF NOT EXISTS reports_open ON reports(status, seen_at)`,
+  `CREATE INDEX IF NOT EXISTS reports_user ON reports(user_id, created_at)`
 ];
 function toTursoArg(a) {
   if (a === null) return { type: "null" };
@@ -2164,21 +2093,23 @@ function fromTursoValue(v) {
 }
 function tursoDb(rawUrl, token) {
   const base = rawUrl.replace(/^libsql:\/\//, "https://").replace(/\/+$/, "");
-  return {
-    async run(sql, args = []) {
-      const res = await fetch(`${base}/v2/pipeline`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", ...token ? { Authorization: `Bearer ${token}` } : {} },
-        body: JSON.stringify({ requests: [{ type: "execute", stmt: { sql, args: args.map(toTursoArg) } }, { type: "close" }] })
-      });
-      if (!res.ok) throw new Error(`Database error ${res.status}: ${(await res.text()).slice(0, 200)}`);
-      const first = (await res.json()).results?.[0];
-      if (first?.type === "error") throw new Error(`Database error: ${first.error?.message ?? "unknown"}`);
-      const result = first?.response?.result;
+  const batch = async (stmts) => {
+    const res = await fetch(`${base}/v2/pipeline`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...token ? { Authorization: `Bearer ${token}` } : {} },
+      body: JSON.stringify({ requests: [...stmts.map(([sql, args = []]) => ({ type: "execute", stmt: { sql, args: args.map(toTursoArg) } })), { type: "close" }] })
+    });
+    if (!res.ok) throw new Error(`Database error ${res.status}: ${(await res.text()).slice(0, 200)}`);
+    const results = (await res.json()).results ?? [];
+    return stmts.map((_, k) => {
+      const one = results[k];
+      if (one?.type !== "ok") throw new Error(`Database error: ${one?.error?.message ?? "unknown"}`);
+      const result = one.response?.result;
       const cols = (result?.cols ?? []).map((c) => c.name);
       return (result?.rows ?? []).map((r) => Object.fromEntries(cols.map((c, i) => [c, fromTursoValue(r[i])])));
-    }
+    });
   };
+  return { batch, run: async (sql, args) => (await batch([[sql, args]]))[0] };
 }
 async function localDb() {
   const path = env("MUJIK_DB_FILE") || "./data/mujik.db";
@@ -2201,11 +2132,12 @@ async function localDb() {
   }
   const sqlite = new DatabaseSync(path);
   sqlite.exec("PRAGMA foreign_keys = ON");
-  return {
-    run(sql, args = []) {
-      return Promise.resolve(sqlite.prepare(sql).all(...args));
-    }
-  };
+  const run = async (sql, args = []) => sqlite.prepare(sql).all(...args);
+  return { run, batch: async (stmts) => {
+    const out = [];
+    for (const [sql, args] of stmts) out.push(await run(sql, args));
+    return out;
+  } };
 }
 var ready = null;
 function getDb() {
@@ -2215,7 +2147,7 @@ function getDb() {
     if (url) db = tursoDb(url, env("TURSO_AUTH_TOKEN"));
     else if (env("VERCEL")) throw new Error("Database is not configured: set TURSO_DATABASE_URL and TURSO_AUTH_TOKEN in the Vercel project settings.");
     else db = await localDb();
-    for (const stmt of SCHEMA) await db.run(stmt);
+    await db.batch(SCHEMA.map((sql) => [sql]));
     return db;
   })();
   ready.catch(() => {
@@ -2231,7 +2163,7 @@ var enc = new TextEncoder();
 var defaultPassword = () => env("MUJIK_DEFAULT_PASSWORD") || "123456";
 var hex = (b) => [...new Uint8Array(b instanceof Uint8Array ? b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) : b)].map((x) => x.toString(16).padStart(2, "0")).join("");
 var unhex = (s) => new Uint8Array(s.match(/../g).map((h) => parseInt(h, 16)));
-var randomHex = (bytes) => hex(crypto.getRandomValues(new Uint8Array(bytes)));
+var randomHex = (bytes2) => hex(crypto.getRandomValues(new Uint8Array(bytes2)));
 var sha256 = async (s) => hex(await crypto.subtle.digest("SHA-256", enc.encode(s)));
 async function pbkdf2(password, salt, iterations) {
   const key = await crypto.subtle.importKey("raw", enc.encode(password), "PBKDF2", false, ["deriveBits"]);
@@ -2284,6 +2216,10 @@ async function login(identifier, password) {
   await db.run("DELETE FROM sessions WHERE expires_at < ?", [now]);
   return { ok: true, token, user, created };
 }
+var bearerHash = async (req) => {
+  const t = bearer(req);
+  return t ? await sha256(t) : null;
+};
 var bearer = (req) => /^Bearer\s+([0-9a-f]{64})$/i.exec(req.headers.get("Authorization") || "")?.[1] ?? null;
 async function userFromRequest(req) {
   const token = bearer(req);
@@ -2301,11 +2237,223 @@ async function logout(req) {
   if (token) await (await getDb()).run("DELETE FROM sessions WHERE token_hash = ?", [await sha256(token)]);
 }
 
+// verome-api/src/services/devices.ts
+var ONLINE_MS = 9e4;
+var MAX_WAIT = 22e3;
+var LOOK_EVERY = 300;
+var LATE = 8e3;
+var LATE_HANDOVER = 3e4;
+var ME = "(SELECT user_id FROM sessions WHERE token_hash = ?1 AND expires_at > ?2)";
+var FROM_ME = "FROM sessions WHERE token_hash = ?1 AND expires_at > ?2";
+var HANDOVERS = ["transfer", "handoff"];
+var waiting = /* @__PURE__ */ new Map();
+var wake = (user, except = "") => waiting.get(user)?.forEach((w, device) => {
+  if (device !== except) w.look();
+});
+var parse = (v) => {
+  try {
+    return JSON.parse(String(v));
+  } catch {
+    return null;
+  }
+};
+async function report(req, r) {
+  const token = await bearerHash(req);
+  if (!token) return null;
+  const db = await getDb();
+  const old = r.done === void 0;
+  const have = r.have.slice(0, 12);
+  const sig = String(r.state?.n ?? `${r.state?.title ?? ""}|${r.state?.playing ?? ""}`).slice(0, 300);
+  const news = (now2) => [
+    [`SELECT d.device_id, d.name, d.state, d.seen_at, l.queue_v, CASE WHEN l.queue_v IN (${have.map((_, i) => `?${i + 5}`).join(", ") || "''"}) THEN NULL ELSE l.queue END AS queue
+      FROM devices d LEFT JOIN device_live l ON l.user_id = d.user_id AND l.device_id = d.device_id
+      WHERE d.user_id = ${ME} AND d.device_id <> ?3 AND d.seen_at > ?4`, [token, now2, r.id, now2 - ONLINE_MS, ...have]],
+    old ? [`DELETE FROM device_commands WHERE user_id = ${ME} AND device_id = ?3 RETURNING id, body, created_at`, [token, now2, r.id]] : [`SELECT id, body, created_at FROM device_commands WHERE user_id = ${ME} AND device_id = ?3 AND id > ?4 ORDER BY id`, [token, now2, r.id, r.done]],
+    [`SELECT key, updated_at FROM user_data WHERE user_id = ${ME} AND key IN ('favs', 'playlists')`, [token, now2]],
+    look(now2)
+  ];
+  const look = (now2) => [
+    `SELECT (SELECT group_concat(x) FROM (SELECT d.device_id || ':' || COALESCE(l.sig, '') AS x FROM devices d LEFT JOIN device_live l ON l.user_id = d.user_id AND l.device_id = d.device_id
+        WHERE d.user_id = ${ME} AND d.device_id <> ?3 AND d.seen_at > ?4 ORDER BY d.device_id)) AS others,
+      (SELECT group_concat(x) FROM (SELECT key || updated_at AS x FROM user_data WHERE user_id = ${ME} AND key IN ('favs', 'playlists') ORDER BY key)) AS docs,
+      (SELECT max(id) FROM device_commands WHERE user_id = ${ME} AND device_id = ?3) AS command`,
+    [token, now2, r.id, now2 - ONLINE_MS]
+  ];
+  const markOf = (x) => `${x.others ?? ""}#${x.docs ?? ""}`;
+  const pressed = (x) => Number(x.command ?? 0) > (r.done ?? 0);
+  let now = Date.now();
+  const first = [
+    [`SELECT user_id, (SELECT sig FROM device_live l WHERE l.user_id = sessions.user_id AND l.device_id = ?3) AS sig ${FROM_ME}`, [token, now, r.id]],
+    [`INSERT INTO devices (user_id, device_id, name, state, seen_at) SELECT user_id, ?3, ?4, ?5, ?2 ${FROM_ME}
+      ON CONFLICT(user_id, device_id) DO UPDATE SET name = excluded.name, state = excluded.state, seen_at = excluded.seen_at`, [token, now, r.id, r.name, JSON.stringify(r.state)]],
+    [
+      `INSERT INTO device_live (user_id, device_id, sig, queue_v, queue) SELECT user_id, ?3, ?4, ?5, ?6 ${FROM_ME}
+      ON CONFLICT(user_id, device_id) DO UPDATE SET sig = excluded.sig, queue_v = COALESCE(excluded.queue_v, queue_v), queue = COALESCE(excluded.queue, queue)`,
+      [token, now, r.id, sig, r.queue?.v ?? null, r.queue ? JSON.stringify(r.queue.tracks) : null]
+    ],
+    ...r.done ? [[`DELETE FROM device_commands WHERE user_id = ${ME} AND device_id = ?3 AND id <= ?4`, [token, now, r.id, r.done]]] : []
+  ];
+  const rows = await db.batch([...first, ...news(now)]);
+  const user = rows[0][0]?.user_id;
+  if (!user) return null;
+  const me = String(user);
+  waiting.get(me)?.get(r.id)?.end();
+  if (rows[0][0].sig !== sig) wake(me, r.id);
+  let [others, commands, docs, [at]] = rows.slice(first.length);
+  if (r.wait > 0 && !commands.length && markOf(at) === r.mark) {
+    const until = now + Math.min(MAX_WAIT, r.wait);
+    const mine = waiting.get(me) ?? /* @__PURE__ */ new Map();
+    waiting.set(me, mine);
+    let over = false, go = () => {
+    };
+    const self = { look: () => go(), end: () => {
+      over = true;
+      go();
+    } };
+    mine.set(r.id, self);
+    try {
+      while (Date.now() < until) {
+        await new Promise((done) => {
+          const t = setTimeout(done, LOOK_EVERY);
+          go = () => {
+            clearTimeout(t);
+            done();
+          };
+        });
+        if (over) break;
+        const [x] = await db.run(...look(Date.now()));
+        if (!pressed(x) && markOf(x) === r.mark) continue;
+        [others, commands, docs, [at]] = await db.batch(news(Date.now()));
+        break;
+      }
+    } finally {
+      if (mine.get(r.id) === self) mine.delete(r.id);
+      if (!mine.size && waiting.get(me) === mine) waiting.delete(me);
+    }
+  }
+  now = Date.now();
+  const all = commands.map((c) => ({ id: Number(c.id), cmd: parse(c.body), age: now - Number(c.created_at) })).sort((a, b) => a.id - b.id);
+  const timely = all.filter(({ cmd, age }) => cmd && age < (HANDOVERS.includes(cmd.type) ? LATE_HANDOVER : LATE));
+  return {
+    devices: others.map((d) => ({
+      id: d.device_id,
+      name: d.name,
+      state: parse(d.state),
+      age: now - Number(d.seen_at),
+      ...!old && d.queue ? { queue: { v: d.queue_v, tracks: parse(d.queue) ?? [] } } : {}
+    })),
+    commands: timely.map(({ id, cmd }) => old ? cmd : { id, cmd }),
+    versions: Object.fromEntries(docs.map((v) => [String(v.key), Number(v.updated_at)])),
+    ...old ? {} : { mark: markOf(at), done: all.length ? all[all.length - 1].id : r.done }
+  };
+}
+async function command(req, to, cmd) {
+  const token = await bearerHash(req);
+  if (!token) return null;
+  const now = Date.now();
+  const args = [token, now];
+  const [added] = await (await getDb()).batch([
+    [`INSERT INTO device_commands (user_id, device_id, body, created_at) SELECT user_id, ?3, ?4, ?2 ${FROM_ME} RETURNING id, user_id`, [...args, to, cmd]],
+    [`DELETE FROM device_commands WHERE user_id = ${ME} AND created_at < ?3`, [...args, now - 2 * LATE_HANDOVER]]
+    // for devices that never came back
+  ]);
+  if (!added.length) return null;
+  wake(String(added[0].user_id));
+  return { id: Number(added[0].id) };
+}
+
+// verome-api/src/services/logs.ts
+var MAX = { history: 1e3, skips: 400 };
+function together(mine, theirs, max) {
+  const all = new Map(mine.filter((e) => e.at > 0).map((e) => [`${e.id}|${e.at}`, e]));
+  let news = false;
+  for (const e of theirs) {
+    const key = `${e.id}|${e.at}`, own = all.get(key);
+    if (!(e.at > 0) || own && (own.played ?? 0) >= (e.played ?? 0)) continue;
+    all.set(key, e);
+    news = true;
+  }
+  const list = [...all.values()].sort((a, b) => b.at - a.at).slice(0, max);
+  return { list, news: news && list.some((e) => !mine.includes(e)) };
+}
+function merge(mine, theirs) {
+  if (Array.isArray(mine) && Array.isArray(theirs)) {
+    const { list, news } = together(mine, theirs, MAX.history);
+    return { value: list, news };
+  }
+  if (Array.isArray(mine?.skips) && Array.isArray(theirs?.skips)) {
+    const { list, news } = together(mine.skips, theirs.skips, MAX.skips);
+    const genres = { ...theirs.genres, ...mine.genres };
+    return { value: { ...mine, skips: list, genres }, news: news || Object.keys(genres).length > Object.keys(mine.genres ?? {}).length };
+  }
+  return { value: mine, news: false };
+}
+
+// verome-api/src/services/bugs-key.ts
+var BUGS_KEY = { x: "Ad7UoLzH2pvlB-vnD9QCKq4Roz63AvB2epL2hLMo4n8", y: "1i9n_S_3KHAu6246IuMLtpR8csfq5pvxCUa8n2ReAbA" };
+
+// verome-api/src/services/bugs.ts
+var DAY = 864e5;
+var text = (v, max) => typeof v === "string" ? v.replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, "").trim().slice(0, max) : "";
+async function addReport(userId, b) {
+  const db = await getDb(), now = Date.now(), crash = b.kind === "crash";
+  const sig = crash ? text(b.sig, 200) : "", version = text(b.version, 20), platform = text(b.platform, 160);
+  const [mine, same] = await db.batch([
+    ["SELECT COUNT(*) AS n FROM reports WHERE user_id = ? AND kind = ? AND created_at > ?", [userId, crash ? "crash" : "report", now - DAY]],
+    ["SELECT id FROM reports WHERE kind = 'crash' AND status = 'open' AND sig = ? AND sig <> '' LIMIT 1", [sig]]
+  ]);
+  if (same.length) {
+    await db.run("UPDATE reports SET times = times + 1, seen_at = ?, version = ? WHERE id = ?", [now, version, same[0].id]);
+    return String(same[0].id);
+  }
+  if (Number(mine[0].n) >= 20) return null;
+  const id = Array.from(crypto.getRandomValues(new Uint8Array(4)), (x) => x.toString(16).padStart(2, "0")).join("");
+  await db.batch([
+    ["DELETE FROM reports WHERE status <> 'open' AND seen_at < ?", [now - 180 * DAY]],
+    [
+      "INSERT INTO reports (id, user_id, kind, sig, area, text, log, version, platform, created_at, seen_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      [id, userId, crash ? "crash" : "report", sig, text(b.area, 40), text(b.text, 2e3), text(b.log, 2e4), version, platform, now, now]
+    ]
+  ]);
+  return id;
+}
+async function myReports(userId) {
+  const rows = await (await getDb()).run("SELECT id, area, text, status, fixed_in, created_at FROM reports WHERE user_id = ? AND kind = 'report' ORDER BY created_at DESC LIMIT 20", [userId]);
+  return rows.map((r) => ({ id: r.id, area: r.area, text: r.text, status: r.status, fixedIn: r.fixed_in, at: r.created_at }));
+}
+var bytes = (s) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+async function signedByOwner(req, body2, key = BUGS_KEY) {
+  const at = Number(req.headers.get("x-bugs-time")), sign = req.headers.get("x-bugs-sign");
+  if (!key || !sign || !(Math.abs(Date.now() - at) < 5 * 6e4)) return false;
+  try {
+    const url = new URL(req.url);
+    const pub = await crypto.subtle.importKey("jwk", { kty: "EC", crv: "P-256", x: key.x, y: key.y }, { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"]);
+    return await crypto.subtle.verify({ name: "ECDSA", hash: "SHA-256" }, pub, bytes(sign), new TextEncoder().encode(`${req.method}
+${url.pathname}${url.search}
+${at}
+${body2}`));
+  } catch {
+    return false;
+  }
+}
+async function listReports(status) {
+  const all = status === "all";
+  const rows = await (await getDb()).run(
+    `SELECT id, kind, area, text, log, version, platform, times, status, fixed_in, created_at, seen_at FROM reports ${all ? "" : "WHERE status = ?"} ORDER BY kind = 'report' DESC, times DESC, seen_at DESC LIMIT 100`,
+    all ? [] : [status || "open"]
+  );
+  return rows;
+}
+async function closeReports(ids, status, version) {
+  const args = [status, status === "fixed" ? version.slice(0, 20) : null, Date.now(), ...ids];
+  const rows = await (await getDb()).run(`UPDATE reports SET status = ?, fixed_in = ?, seen_at = ? WHERE id IN (${ids.map(() => "?").join(", ")}) RETURNING id`, args);
+  return rows.length;
+}
+
 // verome-api/src/routes/account.ts
-var KEYS = /* @__PURE__ */ new Set(["favs", "playlists", "history", "prefs", "session"]);
+var KEYS = /* @__PURE__ */ new Set(["favs", "playlists", "history", "prefs", "session", "taste"]);
 var MAX_BYTES = 2e6;
 var DEVICE_ID = /^[a-z0-9]{6,40}$/;
-var ONLINE_MS = 9e4;
 var body = async (req) => {
   try {
     const v = await req.json();
@@ -2315,13 +2463,51 @@ var body = async (req) => {
   }
 };
 async function handleAccountRoutes(req, pathname) {
-  if (!pathname.startsWith("/api/auth/") && !pathname.startsWith("/api/me/")) return null;
+  if (!pathname.startsWith("/api/auth/") && !pathname.startsWith("/api/me/") && pathname !== "/api/bugs") return null;
   try {
+    if (pathname === "/api/bugs") {
+      const raw = req.method === "GET" ? "" : await req.text();
+      if (!await signedByOwner(req, raw)) return error("Not allowed", 403);
+      if (req.method === "GET") return json({ reports: await listReports(new URL(req.url).searchParams.get("status") ?? "open") });
+      const b = JSON.parse(raw);
+      const ids = Array.isArray(b.ids) ? b.ids.map(String).slice(0, 50) : [], status = b.status;
+      if (!ids.length || status !== "fixed" && status !== "dismissed" && status !== "open") return error("Missing ids or status");
+      return json({ closed: await closeReports(ids, status, String(b.version ?? "")) });
+    }
     if (pathname === "/api/auth/login") {
       if (req.method !== "POST") return error("Use POST", 405);
       const b = await body(req);
       const r = await login(b?.identifier, b?.password);
       return r.ok ? json({ token: r.token, user: r.user, created: r.created }) : error(r.error, r.status);
+    }
+    if (pathname === "/api/me/devices" && req.method === "POST") {
+      const b = await body(req);
+      const id = String(b?.id ?? "");
+      if (!DEVICE_ID.test(id)) return error("Missing device id");
+      const state = b?.state && typeof b.state === "object" ? b.state : null;
+      const q = b?.queue;
+      const queue = q && typeof q.v === "string" && Array.isArray(q.tracks) ? { v: q.v.slice(0, 60), tracks: q.tracks } : null;
+      if (JSON.stringify(state).length > 2e4 || queue && JSON.stringify(queue.tracks).length > 4e5) return error("Too large", 413);
+      const r = await report(req, {
+        id,
+        state,
+        queue,
+        name: String(b?.name ?? "Device").slice(0, 60),
+        have: Array.isArray(b?.have) ? b.have.map(String) : [],
+        done: typeof b?.done === "number" ? b.done : void 0,
+        mark: String(b?.mark ?? ""),
+        wait: Number(b?.wait) || 0
+      });
+      return r ? json(r) : error("Please sign in again.", 401);
+    }
+    if (pathname === "/api/me/command" && req.method === "POST") {
+      const b = await body(req);
+      const to = String(b?.to ?? "");
+      const cmd = JSON.stringify(b?.cmd ?? null);
+      if (!DEVICE_ID.test(to) || cmd === "null") return error("Missing device or command");
+      if (cmd.length > 4e5) return error("Too large", 413);
+      const r = await command(req, to, cmd);
+      return r ? json({ ok: true, ...r }) : error("Please sign in again.", 401);
     }
     const user = await userFromRequest(req);
     if (!user) return error("Please sign in again.", 401);
@@ -2343,35 +2529,6 @@ async function handleAccountRoutes(req, pathname) {
       }
       return json({ data });
     }
-    if (pathname === "/api/me/devices" && req.method === "POST") {
-      const b = await body(req);
-      const id = String(b?.id ?? "");
-      if (!DEVICE_ID.test(id)) return error("Missing device id");
-      const state = JSON.stringify(b?.state ?? null);
-      if (state.length > 2e4) return error("Too large", 413);
-      const now = Date.now();
-      await db.run(
-        "INSERT INTO devices (user_id, device_id, name, state, seen_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(user_id, device_id) DO UPDATE SET name = excluded.name, state = excluded.state, seen_at = excluded.seen_at",
-        [user.id, id, String(b?.name ?? "Device").slice(0, 60), state, now]
-      );
-      const rows = await db.run("SELECT device_id, name, state, seen_at FROM devices WHERE user_id = ? AND device_id <> ? AND seen_at > ?", [user.id, id, now - ONLINE_MS]);
-      const commands = await db.run("DELETE FROM device_commands WHERE user_id = ? AND device_id = ? RETURNING id, body, created_at", [user.id, id]);
-      const versions = await db.run("SELECT key, updated_at FROM user_data WHERE user_id = ? AND key IN ('favs', 'playlists')", [user.id]);
-      return json({
-        devices: rows.map((r) => ({ id: r.device_id, name: r.name, state: JSON.parse(String(r.state)), age: now - Number(r.seen_at) })),
-        commands: commands.sort((x, y) => Number(x.id) - Number(y.id)).map((c) => ({ cmd: JSON.parse(String(c.body)), age: now - Number(c.created_at) })).filter(({ cmd, age }) => age < (cmd?.type === "transfer" || cmd?.type === "handoff" ? 3e4 : 8e3)).map(({ cmd }) => cmd),
-        versions: Object.fromEntries(versions.map((v) => [String(v.key), Number(v.updated_at)]))
-      });
-    }
-    if (pathname === "/api/me/command" && req.method === "POST") {
-      const b = await body(req);
-      const to = String(b?.to ?? "");
-      const cmd = JSON.stringify(b?.cmd ?? null);
-      if (!DEVICE_ID.test(to) || cmd === "null") return error("Missing device or command");
-      if (cmd.length > 2e5) return error("Too large", 413);
-      await db.run("INSERT INTO device_commands (user_id, device_id, body, created_at) VALUES (?, ?, ?, ?)", [user.id, to, cmd, Date.now()]);
-      return json({ ok: true });
-    }
     const m = /^\/api\/me\/data\/([a-z]+)$/.exec(pathname);
     if (m) {
       const key = m[1];
@@ -2381,22 +2538,40 @@ async function handleAccountRoutes(req, pathname) {
         return json({ value: rows.length ? JSON.parse(String(rows[0].value)) : null });
       }
       if (req.method === "PUT") {
-        const text = await req.text();
-        if (text.length > MAX_BYTES) return error("Too large", 413);
+        const text2 = await req.text();
+        if (text2.length > MAX_BYTES) return error("Too large", 413);
         let value;
         try {
-          value = JSON.parse(text)?.value;
+          value = JSON.parse(text2)?.value;
         } catch {
           return error("Invalid JSON");
         }
         if (value === void 0) return error("Missing value");
+        let news = false;
+        if (new URL(req.url).searchParams.has("merge")) {
+          const rows = await db.run("SELECT value FROM user_data WHERE user_id = ? AND key = ?", [user.id, key]);
+          if (rows.length) {
+            try {
+              ({ value, news } = merge(value, JSON.parse(String(rows[0].value))));
+            } catch {
+            }
+          }
+        }
         await db.run(
           "INSERT INTO user_data (user_id, key, value, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(user_id, key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
           [user.id, key, JSON.stringify(value), Date.now()]
         );
-        return json({ ok: true });
+        return json({ ok: true, ...news ? { value } : {} });
       }
       return error("Method not allowed", 405);
+    }
+    if (pathname === "/api/me/reports") {
+      if (req.method === "GET") return json({ reports: await myReports(user.id) });
+      if (req.method !== "POST") return error("Method not allowed", 405);
+      const b = await body(req);
+      if (!b || typeof b.text !== "string" || !b.text.trim()) return error("Missing text");
+      const id = await addReport(user.id, b);
+      return id ? json({ id }) : error("Too many reports today", 429);
     }
     return json({ error: "Route not found", path: pathname }, 404);
   } catch (err) {
@@ -2433,11 +2608,11 @@ async function handleOtaRoutes(req, pathname, searchParams) {
   if (req.method !== "GET") return new Response("Use GET", { status: 405 });
   const platform = req.headers.get("expo-platform") || searchParams.get("platform");
   const runtime = req.headers.get("expo-runtime-version") || searchParams.get("runtime-version");
-  if (platform !== "android") return new Response("Only Android updates are published", { status: 404 });
+  if (platform !== "android" && platform !== "ios") return new Response("Updates are published for Android and iOS", { status: 404 });
   if (!runtime || !/^[0-9A-Za-z._-]{1,64}$/.test(runtime)) return new Response("Missing or invalid runtime version", { status: 400 });
   let manifest = null;
   try {
-    const r = await fetch(`${rawBase()}/${runtime}/manifest.json`);
+    const r = await fetch(`${rawBase()}/${runtime}/${platform === "ios" ? "ios/" : ""}manifest.json`);
     if (r.status === 404) return noUpdate();
     if (!r.ok) return new Response("Update storage is unavailable", { status: 502 });
     manifest = await r.json();
@@ -2517,7 +2692,7 @@ async function handler(req) {
     if (pathname === "/health") return json({ status: "ok", version: "2.0.0" });
     if (pathname === "/api/search") return await handleSearch(req, searchParams, ytmusic, youtubeSearch);
     if (pathname === "/api/search/suggestions") return await handleSearchSuggestions(searchParams, ytmusic, youtubeSearch);
-    if (pathname === "/api/yt_search") return await handleYTSearch(searchParams, youtubeSearch);
+    if (pathname === "/api/yt_search") return await handleYTSearch(req, searchParams, youtubeSearch);
     const contentResponse = await handleContentRoutes(pathname, searchParams, ytmusic);
     if (contentResponse) return contentResponse;
     const discoverResponse = await handleDiscoverRoutes(pathname, searchParams, ytmusic, youtubeSearch);

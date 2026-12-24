@@ -148,7 +148,7 @@ export async function getSimilarTracks(title: string, artist: string, limit: str
 
   const ytResults = await Promise.all(
     (similar as any[]).map(async (t: any) => {
-      const r = await youtubeSearch.searchVideos(`${t.title} ${t.artist}`);
+      const r = await youtubeSearch.search("video", `${t.title} ${t.artist}`);
       return r.results[0] || null;
     })
   );

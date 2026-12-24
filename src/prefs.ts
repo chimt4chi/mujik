@@ -1,4 +1,4 @@
-import { loadDoc, saveDoc } from './persist';
+import { loadDoc, localDoc, saveDoc } from './persist';
 
 /** What the listener told us at first launch; drives the personalised shelves on Home. */
 export type Prefs = { languages: string[]; genres: string[]; artists: string[] };
@@ -7,6 +7,13 @@ export const LANGUAGES = ['Hindi', 'English', 'Punjabi', 'Tamil', 'Telugu', 'Ben
 export const GENRES = ['Pop', 'Hip-Hop', 'Rock', 'Electronic', 'Lo-fi', 'Chill', 'R&B', 'Indie', 'Jazz', 'Classical', 'Workout', 'Focus', 'Romantic', 'Party', 'Devotional', 'Sufi'];
 
 export const loadPrefs = (): Promise<Prefs | null> => loadDoc<Prefs>('prefs');
+/** Shows this device's copy at once, and the account's when it turns out to be another one. */
+export async function showPrefs(show: (p: Prefs | null) => void): Promise<void> {
+  const here = await localDoc<Prefs>('prefs');
+  if (here) show(here);
+  const there = await loadPrefs();
+  if (JSON.stringify(there) !== JSON.stringify(here) || !here) show(there);
+}
 export const savePrefs = (p: Prefs) => saveDoc('prefs', p);
 
 /** Home shelves to build for these tastes: a title and the search that fills it. */

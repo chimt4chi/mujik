@@ -8,70 +8,51 @@ import { pushBack } from './back';
 import { DevicesButton } from './connect';
 import { Icon } from './icon';
 import { Loader } from './loading';
-import { useStore } from './store';
+import { Enter, Melt, justSwiped, useSwipe } from './motion';
+import { usePick, useStore } from './store';
 import { setPlayerOpen, setVideoRect, usePlayerOpen, useVideoOpen, useVideoReady, videoScroll } from './video';
 import {
-  Art, ArtistLinks, C, EmptyState, F, IconBtn, LOADING, LyricsModal, MoreButton, QueueRow, QueueSearch, PlayButton, PlayerControls, Slider, VideoButton,
-  fmt, s, softPair, tint, useArtistPhoto, useLyrics,
+  Art, ArtistLinks, C, EmptyState, F, Heart, IconBtn, LyricsModal, MoreButton, QueueRow, QueueSearch, PlayButton, PlayerControls, SeekRow, VideoButton,
+  s, softPair, tint, useArtistPhoto, useLyrics,
+  RefreshQueue,
 } from './ui';
 
-/** Follows a finger sideways and reports a swipe; with `down`, also a downward one. The content springs back afterwards. */
-function useSwipe(on: { left?: () => void; right?: () => void; down?: () => void }) {
-  const act = useRef(on);
-  useEffect(() => { act.current = on; });
-  const [x] = useState(() => new Animated.Value(0));
-  const pan = useMemo(() => {
-    const back = () => Animated.spring(x, { toValue: 0, useNativeDriver: Platform.OS !== 'web' }).start();
-    // eslint-disable-next-line react-hooks/refs -- the handlers run on touch, never while rendering
-    return PanResponder.create({
-      onMoveShouldSetPanResponder: (_e, g) => (Math.abs(g.dx) > 14 && Math.abs(g.dx) > Math.abs(g.dy) * 1.5 && !!(act.current.left || act.current.right))
-        || (!!act.current.down && g.dy > 14 && g.dy > Math.abs(g.dx) * 1.5),
-      onPanResponderMove: (_e, g) => { if (act.current.left) x.setValue(g.dx * 0.6); },
-      onPanResponderRelease: (_e, g) => {
-        if (act.current.down && g.dy > 60 && g.dy > Math.abs(g.dx)) act.current.down();
-        else if (g.dx < -60) act.current.left?.();
-        else if (g.dx > 60) act.current.right?.();
-        back();
-      },
-      onPanResponderTerminate: back,
-    });
-  }, [x]);
-  return { x, handlers: pan.panHandlers };
+/** Which way the last change of song went: 1 to a later one in the queue, -1 back, 0 before there was any. */
+function useTurn(): number {
+  const { current, index } = useStore('current', 'index');
+  const [at, setAt] = useState({ id: current?.id, index, turn: 0 });
+  if (at.id !== current?.id) setAt({ id: current?.id, index, turn: !at.id ? 0 : index < at.index ? -1 : 1 });
+  return at.turn;
 }
 
 export function MiniPlayer() {
-  const { current, position, duration, seek, toggleFav, isFav, message, next, prev } = useStore();
+  const { current, message, next, prev } = useStore('current', 'message', 'next', 'prev');
+  const turn = useTurn();
   const open = usePlayerOpen();
-  const swipedAt = useRef(0); // on web the end of a swipe also counts as a click
-  const swiped = (go: () => void) => () => { swipedAt.current = Date.now(); go(); };
-  const swipe = useSwipe({ left: swiped(next), right: swiped(prev) });
-  if (!current) return !!message ? <Text style={s.toast}>{message}</Text> : null;
+  const swipe = useSwipe({ left: next, right: prev });
+  if (!current) return !!message ? <Enter key={message}><Text style={s.toast}>{message}</Text></Enter> : null;
   return (
-    <>
-      {!!message && message !== LOADING && !open && <Text style={s.toast} numberOfLines={1}>{message}</Text>}
+    <Enter y={80} ms={460}>
+      {!!message && !open && <Enter key={message} scale={0.94}><Text style={s.toast} numberOfLines={1}>{message}</Text></Enter>}
       {/* around the button, not in it: a touch the button has taken is only ever offered to what surrounds it */}
       <View {...swipe.handlers} style={{ touchAction: 'pan-y' } as object}>
-      <Pressable accessibilityLabel="Open player" onPress={() => { if (Date.now() - swipedAt.current > 300) setPlayerOpen(true); }} style={[s.mini, { backgroundColor: '#2B2142', overflow: 'hidden' }]}>
+      <Pressable accessibilityLabel="Open player" onPress={() => { if (!justSwiped()) setPlayerOpen(true); }} style={[s.mini, { backgroundColor: '#2B2142', overflow: 'hidden' }]}>
         <View pointerEvents="none" style={{ position: 'absolute', left: -40, top: -40, width: 140, height: 140, borderRadius: 70, backgroundColor: tint(current.title), opacity: 0.2 }} />
         <View style={{ flexDirection: 'row', alignItems: 'center' }}>
           <Animated.View style={{ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 12, transform: [{ translateX: swipe.x }] }}>
-            <Art uri={current.art} seed={current.title} by={current.artist} size={46} radius={12} />
-            <View style={{ flex: 1, minWidth: 0 }}>
+            <Enter key={'c' + current.id} off={!turn} x={turn * 26} y={0}><Art uri={current.art} seed={current.title} by={current.artist} size={46} radius={12} /></Enter>
+            <Enter key={current.id} off={!turn} x={turn * 26} y={0} delay={40} style={{ flex: 1, minWidth: 0 }}>
               <Text numberOfLines={1} style={s.title}>{current.title}</Text>
               <Text numberOfLines={1} style={s.sub}>{current.artist}</Text>
-            </View>
+            </Enter>
           </Animated.View>
-          <IconBtn name={isFav(current) ? 'heart' : 'heart-outline'} color={isFav(current) ? C.green : C.text} onPress={() => toggleFav(current)} />
+          <Heart key={'h' + current.id} t={current} size={22} color={C.text} />
           <View style={{ marginLeft: 4, marginRight: 2 }}><PlayButton size={42} /></View>
         </View>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-          <Text style={s.time}>{fmt(position)}</Text>
-          <Slider wave small label={(v) => fmt(v * duration)} value={duration > 0 ? position / duration : 0} onChange={(v) => { if (duration > 0) seek(v * duration); }} />
-          <Text style={s.time}>{fmt(duration)}</Text>
-        </View>
+        <SeekRow small />
       </Pressable>
       </View>
-    </>
+    </Enter>
   );
 }
 
@@ -107,14 +88,15 @@ function Sheet({ visible, onClose, children }: { visible: boolean; onClose: () =
 
 /** The store's short messages; the shell's own are hidden behind a sheet. */
 function Toast({ bottom }: { bottom: number }) {
-  const { message } = useStore();
-  if (!message || message === LOADING) return null;
-  return <View pointerEvents="none" style={{ position: 'absolute', left: 16, right: 16, bottom, alignItems: 'center' }}><Text numberOfLines={2} style={s.toast}>{message}</Text></View>;
+  const message = usePick((s) => s.message);
+  if (!message) return null;
+  return <View pointerEvents="none" style={{ position: 'absolute', left: 16, right: 16, bottom, alignItems: 'center' }}><Enter key={message} scale={0.94}><Text numberOfLines={2} style={s.toast}>{message}</Text></Enter></View>;
 }
 
 /* ---------- Full-screen player ---------- */
 function NowPlaying({ settled, onClose }: { /** it has finished sliding in */ settled: boolean; onClose: () => void }) {
-  const { current, playing, preview, toggleFav, isFav, requestOpen, next, prev } = useStore();
+  const { current, playing, preview, requestOpen, next, prev } = useStore('current', 'playing', 'preview', 'requestOpen', 'next', 'prev');
+  const turn = useTurn();
   const { width, height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const [lyrics, setLyrics] = useState(false);
@@ -136,10 +118,18 @@ function NowPlaying({ settled, onClose }: { /** it has finished sliding in */ se
     return () => setVideoRect(null);
   }, [settled, width, vw, vh, art, top]);
   useEffect(() => { videoScroll.setValue(0); return () => videoScroll.setValue(0); }, []);
+  // The cover is full size while the music plays and steps back when it is paused.
+  const up = playing || video;
+  const [size] = useState(() => new Animated.Value(up ? 1 : 0.88));
+  useEffect(() => {
+    const a = Animated.spring(size, { toValue: up ? 1 : 0.88, friction: 7, tension: 55, useNativeDriver: Platform.OS !== 'web' });
+    a.start();
+    return () => a.stop();
+  }, [up, size]);
   if (!current) return null;
   const openArtist = (c: Credit) => { onClose(); requestOpen('artist', current, c); };
   return (
-    <LinearGradient colors={softPair(current.title, 0.5)} style={{ flex: 1 }}>
+    <Melt colors={softPair(current.title, 0.5)} style={{ flex: 1 }}>
       <LinearGradient pointerEvents="none" colors={['rgba(21,16,30,0)', C.bg]} locations={[0.1, 0.8]} style={StyleSheet.absoluteFill} />
       <View {...dismiss.handlers} style={{ marginTop: insets.top, height: header, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center' }}>
         <IconBtn name="chevron-down" size={28} color={C.text} onPress={onClose} />
@@ -152,19 +142,19 @@ function NowPlaying({ settled, onClose }: { /** it has finished sliding in */ se
       <Animated.ScrollView onScroll={Animated.event([{ nativeEvent: { contentOffset: { y: videoScroll } } }], { useNativeDriver: Platform.OS !== 'web' })} scrollEventThrottle={16}
         showsVerticalScrollIndicator={false} contentContainerStyle={{ alignItems: 'center', paddingBottom: insets.bottom + 24 }}>
         <View style={{ width: inner, minHeight: first, justifyContent: 'space-between' }}>
-          <Animated.View {...cover.handlers} style={[video && ready ? null : s.artShadow, { alignSelf: 'center', marginTop: 8, borderRadius: 24, transform: [{ translateX: cover.x }], touchAction: 'pan-y' } as object]}>
-            <View style={{ opacity: video && ready ? 0 : 1 }}><Art uri={current.art} seed={current.title} by={current.artist} size={art} radius={24} /></View>
+          <Animated.View {...cover.handlers} style={[video && ready ? null : s.artShadow, { alignSelf: 'center', marginTop: 8, borderRadius: 24, transform: [{ translateX: cover.x }, { scale: size }], touchAction: 'pan-y' } as object]}>
+            <View style={{ opacity: video && ready ? 0 : 1 }}><Enter key={current.id} off={!turn} x={turn * 90} y={0} scale={0.9} ms={460}><Art uri={current.art} seed={current.title} by={current.artist} size={art} radius={24} /></Enter></View>
             {video && !ready && playing && <View style={[StyleSheet.absoluteFill, { alignItems: 'center', justifyContent: 'center', borderRadius: 24, backgroundColor: 'rgba(21,16,30,0.45)' }]}><Loader size={40} /></View>}
           </Animated.View>
           <LiveLines key={current.id} onOpen={() => setLyrics(true)} />
           <View>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-              <View style={{ flex: 1, minWidth: 0 }}>
+              <Enter key={current.id} off={!turn} x={turn * 40} y={0} delay={60} style={{ flex: 1, minWidth: 0 }}>
                 <Text numberOfLines={1} style={{ color: C.text, fontSize: 26, fontFamily: F.display, letterSpacing: -0.6 }}>{current.title}</Text>
                 <View style={{ marginTop: 2 }}><ArtistLinks t={current} style={{ color: C.dim, fontSize: 16 }} onOpen={openArtist} /></View>
-              </View>
+              </Enter>
               {preview && <Text style={s.tag}>PREVIEW</Text>}
-              <IconBtn name={isFav(current) ? 'heart' : 'heart-outline'} size={28} color={isFav(current) ? C.green : C.text} onPress={() => toggleFav(current)} />
+              <Heart key={'h' + current.id} t={current} size={28} color={C.text} />
             </View>
             <View style={{ marginTop: 14 }}><PlayerControls /></View>
             <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 10, marginBottom: 14, marginHorizontal: -8 }}>
@@ -185,7 +175,7 @@ function NowPlaying({ settled, onClose }: { /** it has finished sliding in */ se
       <Toast bottom={insets.bottom + 16} />
       <LyricsModal visible={lyrics} onClose={() => setLyrics(false)} />
       <Sheet visible={queue} onClose={() => setQueue(false)}><MobileQueue onClose={() => setQueue(false)} /></Sheet>
-    </LinearGradient>
+    </Melt>
   );
 }
 
@@ -219,7 +209,7 @@ function LiveLines({ onOpen }: { onOpen: () => void }) {
 
 /** The lines around the one being sung. Left out when the song has no lyrics. */
 function LyricsCard({ onOpen }: { onOpen: () => void }) {
-  const { current } = useStore();
+  const current = usePick((s) => s.current);
   const { data, lines, active } = useLyrics();
   if (!current || !data) return null;
   const from = Math.max(0, Math.min(active - 1, lines.length - 5));
@@ -241,7 +231,7 @@ function LyricsCard({ onOpen }: { onOpen: () => void }) {
 
 /** The next few songs. */
 function UpNextCard() {
-  const { queue, index, playList } = useStore();
+  const { queue, index, playList } = useStore('queue', 'index', 'playList');
   const coming = queue.slice(index + 1, index + 4);
   return (
     <View style={{ borderRadius: 24, paddingVertical: 16, backgroundColor: C.card }}>
@@ -300,7 +290,7 @@ function DragHandle({ onMove, onDrop }: { onMove: (dy: number) => void; onDrop: 
 }
 
 function MobileQueue({ onClose }: { onClose: () => void }) {
-  const { queue, index, current, playing, playList, removeFromQueue, moveQueue } = useStore();
+  const { queue, index, current, playing, playList, removeFromQueue, moveQueue } = useStore('queue', 'index', 'current', 'playing', 'playList', 'removeFromQueue', 'moveQueue');
   const insets = useSafeAreaInsets();
   const dismiss = useSwipe({ down: onClose });
   const [drag, setDrag] = useState<{ qi: number; dy: number } | null>(null);
@@ -334,9 +324,12 @@ function MobileQueue({ onClose }: { onClose: () => void }) {
   return (
     <View style={{ flex: 1, backgroundColor: C.bg, paddingTop: insets.top }}>
       <View {...dismiss.handlers} style={{ height: 56, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center' }}>
-        <IconBtn name="chevron-down" size={28} color={C.text} onPress={onClose} />
+        <View style={{ width: 88, alignItems: 'flex-start' }}><IconBtn name="chevron-down" label="Close" size={28} color={C.text} onPress={onClose} /></View>
         <Text style={{ flex: 1, textAlign: 'center', color: C.text, fontSize: 17, fontFamily: F.displayB }}>Queue</Text>
-        <IconBtn name={adding ? 'checkmark' : 'add'} size={24} color={adding ? C.green : C.text} onPress={() => { setAdding((v) => !v); setSearching(false); }} />
+        <View style={{ width: 88, flexDirection: 'row', justifyContent: 'flex-end' }}>
+          {!!current && <RefreshQueue size={22} color={C.text} />}
+          <IconBtn name={adding ? 'checkmark' : 'add'} label={adding ? 'Done' : 'Add songs'} size={24} color={adding ? C.green : C.text} onPress={() => { setAdding((v) => !v); setSearching(false); }} />
+        </View>
       </View>
       {adding && <QueueSearch onSearching={setSearching} />}
       {!(adding && searching) && (

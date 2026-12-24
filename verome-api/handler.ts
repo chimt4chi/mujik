@@ -75,7 +75,7 @@ export async function handler(req: Request): Promise<Response> {
     // ─── Search ─────────────────────────────────────────────
     if (pathname === "/api/search") return await handleSearch(req, searchParams, ytmusic, youtubeSearch);
     if (pathname === "/api/search/suggestions") return await handleSearchSuggestions(searchParams, ytmusic, youtubeSearch);
-    if (pathname === "/api/yt_search") return await handleYTSearch(searchParams, youtubeSearch);
+    if (pathname === "/api/yt_search") return await handleYTSearch(req, searchParams, youtubeSearch);
 
     // ─── Content (entities) ─────────────────────────────────
     const contentResponse = await handleContentRoutes(pathname, searchParams, ytmusic);

@@ -9,6 +9,7 @@ module.exports = ({ config }) => {
     version,
     // grows with every CI build, so the installed app can tell that a newer APK has been released
     android: { ...config.android, versionCode: Number(process.env.MUJIK_BUILD) || 1 },
+    ios: { ...config.ios, buildNumber: process.env.MUJIK_BUILD || '1' },
     updates: { ...config.updates, ...(api ? { url: `${api}/api/ota/manifest` } : {}) },
   };
 };

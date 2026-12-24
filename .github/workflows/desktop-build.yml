@@ -1,6 +1,7 @@
-# Builds the Windows installer and publishes it in Releases. The app shows the deployed web app, so it only needs rebuilding
-# when desktop/ changes.
-name: Build desktop app
+# Builds the desktop apps (Windows installer, Linux AppImage and .deb) and puts them in the "desktop" release, which always holds the
+# newest files: that is where installed desktop apps look for a newer version (desktop/main.js). The app shows the deployed web app, so
+# it only needs rebuilding when desktop/ changes.
+name: Build desktop apps
 
 on:
   workflow_dispatch:
@@ -10,15 +11,25 @@ on:
       - desktop/**
       - .github/workflows/desktop-build.yml
 
+concurrency:
+  group: desktop-build
+  cancel-in-progress: true
+
 permissions:
   contents: write
 
 jobs:
-  windows:
-    runs-on: windows-latest
+  build:
+    strategy:
+      matrix:
+        include:
+          - { os: windows-latest, target: win }
+          - { os: ubuntu-latest, target: linux }
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     defaults:
       run:
+        shell: bash
         working-directory: desktop
     steps:
       - uses: actions/checkout@v4
@@ -26,13 +37,57 @@ jobs:
         with:
           node-version: 22
       - run: npm ci
-      # the version it is built at (version.json), in the file name and in Windows' list of apps
-      - run: npm run dist -- -c.extraMetadata.version=$(node -p "require('../version.json').version")
-        shell: bash
+      # with the version it is built at (version.json): installed apps compare it with their own
+      - run: npm run dist -- --${{ matrix.target }} -c.extraMetadata.version=$(node -p "require('../version.json').version")
+
+      - name: Install it and see that it keeps running
+        if: matrix.target == 'linux'
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq xvfb ./dist/Mujik.deb
+          code=0; xvfb-run -a timeout 25 mujik || code=$?
+          [ "$code" = 124 ] || { echo "::error::The installed app stopped by itself (exit code $code)"; exit 1; }
+          chmod +x dist/Mujik.AppImage
+          code=0; xvfb-run -a timeout 25 ./dist/Mujik.AppImage --appimage-extract-and-run || code=$?
+          [ "$code" = 124 ] || { echo "::error::The AppImage stopped by itself (exit code $code)"; exit 1; }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ matrix.target }}
+          if-no-files-found: error
+          path: |
+            desktop/dist/Mujik-Setup.exe
+            desktop/dist/Mujik-Setup.exe.blockmap
+            desktop/dist/Mujik.AppImage
+            desktop/dist/Mujik.deb
+            desktop/dist/latest*.yml
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: files
+          merge-multiple: true
       - uses: softprops/action-gh-release@v2
         with:
-          tag_name: desktop-${{ github.run_number }}
+          tag_name: desktop
           target_commitish: ${{ github.sha }}
-          name: Mujik for Windows (build ${{ github.run_number }})
-          files: desktop/dist/Mujik-Setup-*.exe
+          name: Mujik for Windows and Linux
+          body: |
+            Always the newest version.
+            - **Windows**: `Mujik-Setup.exe`
+            - **Ubuntu, Debian, Mint**: `Mujik.deb`
+            - **Any other Linux**: `Mujik.AppImage` (allow it to run as a program, then open it)
+
+            The Windows app and the AppImage keep themselves up to date. The other files here are what they need for that.
+          files: files/*
           make_latest: 'false'   # the Android app looks for its updates in the "latest" release
+      # the newest app release carries these too, so everything is found in one place
+      - name: Add to the newest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          TAG=$(gh release view --json tagName -q .tagName) || exit 0
+          case "$TAG" in v*) gh release upload "$TAG" files/Mujik-Setup.exe files/Mujik.AppImage files/Mujik.deb --clobber ;; esac

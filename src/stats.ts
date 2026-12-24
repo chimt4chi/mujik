@@ -8,7 +8,7 @@
  */
 import { useEffect, useState } from 'react';
 import { onUserChange } from './auth';
-import { loadDoc, saveDoc } from './persist';
+import { clearDoc, loadDoc, onMerged, saveDoc } from './persist';
 import { Track, artistCredits } from './api';
 
 export type Listen = {
@@ -39,11 +39,14 @@ const subs = new Set<() => void>();
 
 const emit = () => subs.forEach((f) => f());
 const save = () => saveDoc('history', history);
+/** Newest first. Entries without a time were never played: apps before 1.1.65 wrote one when they were opened in the middle of a song. */
+const read = (v: Listen[]) => v.filter((l) => l.at > 0).sort((a, b) => b.at - a.at);
+onMerged('history', (v) => { if (Array.isArray(v)) { history = read(v); emit(); } });
 
 export function loadHistory(): Promise<void> {
   if (loaded) return Promise.resolve();
   loading ??= loadDoc<Listen[]>('history')
-    .then((v) => { if (Array.isArray(v)) history = v; })
+    .then((v) => { if (Array.isArray(v)) history = read(v); })
     .catch(() => {})
     .then(() => { loaded = true; emit(); });
   return loading;
@@ -101,13 +104,15 @@ export function extendListen(id: string, played: number): void {
 export function clearHistory(): void {
   history = [];
   loaded = true;
-  save();
+  clearDoc('history', history);
   emit();
 }
 
 /** A listen turned back into something playable (audio is looked up again by name). */
 export const trackOf = (l: Listen): Track => ({
   id: l.id,
+  // songs from YouTube Music go by the name of their recording: without it, every play would search for it again
+  ...(/^[\w-]{11}$/.test(l.id) ? { yt: l.id } : {}),
   title: l.title,
   artist: l.artist,
   artists: l.artists.length ? l.artists.map((name) => ({ name, join: ', ' })) : undefined,

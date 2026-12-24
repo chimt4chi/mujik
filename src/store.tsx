@@ -1,14 +1,18 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import React, { createContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { hideVideo, revealVideo, setVideoOpen, useVideoOpen, videoJumped, videoStarted } from './video';
 import { AppState, DeviceEventEmitter, PermissionsAndroid, Platform } from 'react-native';
 import { API_BASE } from './config';
 import { createAudioPlayer, setAudioModeAsync, useAudioPlayerStatus } from 'expo-audio';
-import { Credit, Track, findAudio, findMusicVideos, suggestSongs, youtubeFind } from './api';
+import { Credit, Track, YTVideo, audioNow, findAudio, findMusicVideos, foundInstead, getReady, youtubeFind } from './api';
 import { yt, YTEvent } from './yt';
 import { isTV } from './tv';
 import { after, runDue } from './timers';
+import { follow } from './position';
+import { note } from './log';
+import * as Q from './queue';
 import { track as ping } from './analytics';
 import { extendListen, getHistory, loadHistory, recordListen } from './stats';
+import { loadTaste, recordSkip, setLiked, suggestSongs } from './taste';
 import { loadDoc, saveDoc, flushDocs } from './persist';
 import { loadPlaylists } from './playlists';
 
@@ -19,14 +23,17 @@ type Store = {
   current: Track | null;
   /** looking up the song that was just picked */
   resolving: boolean;
+  /** What the listener asked for. True from the press on, before the player has got there: a button never waits for it. */
   playing: boolean;
-  position: number;
+  /** asked to play, but nothing can be heard yet */
+  busy: boolean;
   duration: number;
   message: string;
   /** true while the current track is only a 30-second preview */
   preview: boolean;
   favs: Track[];
-  playList: (list: Track[], i: number) => void;
+  /** `made`: a row the app put together (see queue.ts) */
+  playList: (list: Track[], i: number, made?: boolean) => void;
   enqueue: (t: Track) => void;
   /** Queue a song to play right after the current one. */
   playNext: (t: Track) => void;
@@ -34,6 +41,8 @@ type Store = {
   moveQueue: (from: number, to: number) => void;
   /** Remove an upcoming song (by its index in the queue). */
   removeFromQueue: (i: number) => void;
+  /** Puts other suggestions in place of those still to come; the songs the listener picked stay. Settles when that is done or has failed. */
+  refreshQueue: () => Promise<unknown>;
   /** Play one song and let the queue fill itself with songs like it (used for search results). */
   playRadio: (t: Track) => void;
   /** Show a short message in the player bar. */
@@ -56,11 +65,11 @@ type Store = {
   volume: number;
   setVolume: (v: number) => void;
   toggleFav: (t: Track) => void;
-  isFav: (t: Track) => boolean;
   shuffle: boolean;
   repeat: 'off' | 'all' | 'one';
   toggleShuffle: () => void;
   cycleRepeat: () => void;
+  setOrder: (shuffle: boolean, repeat: 'off' | 'all' | 'one') => void;
   /** A request from anywhere (e.g. the player bar) to open an artist/album page or the queue; the app consumes it. */
   /** credit: which of the track's artists to open (defaults to the first) */
   navReq: { kind: 'artist' | 'album' | 'queue'; track?: Track; credit?: Credit; n: number } | null;
@@ -74,11 +83,47 @@ type Store = {
   setQueueOpen: (v: boolean) => void;
 };
 
-const Ctx = createContext<Store>(null as unknown as Store);
-/** Lets the device sync show another device's song in this one's player (see connect.tsx). */
-export const StoreContext = Ctx;
+/** This device's own player, for the device sync only (connect.tsx). Everything else reads what is on screen, below. */
+export const StoreContext = createContext<Store>(null as unknown as Store);
 export type { Store };
-export const useStore = () => useContext(Ctx);
+
+/* ---------- Reading the player ----------
+ * What is on screen, this device's player or another's, is kept outside React: a page names the values it shows and is only drawn
+ * again when one of those changes. Otherwise every press would draw every list and cover on the page again before it showed.
+ */
+let snap: Store, owner: object | null = null;
+const readers = new Set<() => void>();
+const onChange = (f: () => void) => { readers.add(f); return () => { readers.delete(f); }; };
+/** Makes `view` what is on screen. False until it is: only then may anything be drawn that reads it. */
+export function usePublished(view: Store): boolean {
+  const [me] = useState(() => ({}));
+  useLayoutEffect(() => { snap = view; owner = me; readers.forEach((f) => f()); }, [view, me]);
+  return useSyncExternalStore(onChange, () => owner === me, () => false);
+}
+/** The player as it is now, for something that is about to act on it. */
+export const peek = () => snap;
+/** One value. `pick` must return a plain value or something the store already holds, never a new object. */
+export const usePick = <T,>(pick: (s: Store) => T): T => useSyncExternalStore(onChange, () => pick(snap), () => pick(snap));
+const steady: Partial<Record<keyof Store, unknown>> = {};
+/** What the store does, as functions that never change. */
+const named = (k: keyof Store) => (typeof snap[k] !== 'function' ? snap[k]
+  : (steady[k] ??= (...a: unknown[]) => (snap[k] as (...a: unknown[]) => unknown)(...a)));
+const reader = <K extends keyof Store>(keys: K[]) => {
+  let last: Pick<Store, K> | undefined;
+  return () => (last && keys.every((k) => Object.is(last![k], named(k))) ? last : (last = Object.fromEntries(keys.map((k) => [k, named(k)])) as Pick<Store, K>));
+};
+/** The values named. Naming a function costs nothing. */
+export function useStore<K extends keyof Store>(first: K, ...more: K[]): Pick<Store, K> {
+  const [read] = useState(() => reader([first, ...more]));
+  return useSyncExternalStore(onChange, read, read);
+}
+/** Whether this song is the one in the player, and whether it plays. */
+export const useIsOn = (id: string) => usePick((s) => (s.current?.id !== id ? 0 : s.playing ? 2 : 1));
+let likedIds = { of: null as Track[] | null, ids: new Set<string>() };
+export const useLiked = (t: Track) => usePick((s) => {
+  if (likedIds.of !== s.favs) likedIds = { of: s.favs, ids: new Set(s.favs.map((f) => f.id)) };
+  return likedIds.ids.has(t.id);
+});
 
 const player = createAudioPlayer(null);
 /**
@@ -105,6 +150,8 @@ const lockMeta = (t: Track | undefined, favs: Track[]) => ({
   ...(t ? { liked: favs.some((f) => f.id === t.id) } : {}),
 });
 const SESSION = 'mujik.session';
+/** Where to go on in the song's music video: at the same spot, unless that cut is over by then (the next song would start). */
+const spotIn = (v: YTVideo, pos: number) => (v.secs && pos > v.secs - 15 ? 0 : pos);
 const MAX_FAILS = 3;
 const STOPPED = 'Several songs wouldn’t play, so playback stopped. Pick a song to try again.';
 
@@ -132,18 +179,24 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const onVideo = useRef(false); // the music video, not the audio upload, is loaded
   const videoWanted = useRef(false);
   const switching = useRef(0); // when the other cut of the song was asked for; until it starts, the player looks stopped but isn't
-  const videoAlts = useRef<string[]>([]); // other videos of the song, for when YouTube refuses to play one here
+  const videoAlts = useRef<YTVideo[]>([]); // other videos of the song, for when YouTube refuses to play one here
   const videoShown = useRef(false); // what is loaded is worth looking at: the music video, or a song that has only that
   const ytAltRef = useRef<string[]>([]); // fallback video ids for the current track
   const volRef = useRef(1);
   const userPaused = useRef(false); // the listener (not the system) paused the song
+  // What the listener asked for: every button shows it from the press on, and the player catches up with it.
+  const [want, setWantState] = useState(false);
+  const wantRef = useRef(false), pressedAt = useRef(0);
+  const setWant = useCallback((v: boolean) => { wantRef.current = v; setWantState(v); }, []);
   const resumes = useRef<number[]>([]); // times of recent automatic restarts
   const failsRef = useRef(0); // songs in a row that would not play; stops a broken player from racing through the queue
   const searchedRef = useRef<Track | null>(null); // the song already searched for another upload
   const [lyricsOpen, setLyricsOpen] = useState(false);
   const [queueOpen, setQueueOpen] = useState(false);
   /** true from the moment a song is picked until its audio has been found; the bar then shows the song's own length, not the previous audio's */
-  const [resolving, setResolving] = useState(false);
+  const [resolving, setResolvingState] = useState(false);
+  const resolvingRef = useRef(false);
+  const setResolving = useCallback((v: boolean) => { resolvingRef.current = v; setResolvingState(v); }, []);
   /** After a refresh the last song is shown paused at its saved spot; this holds that spot until the user presses play. */
   const [resume, setResumeState] = useState<{ pos: number } | null>(null);
   const resumeRef = useRef<{ pos: number } | null>(null);
@@ -155,6 +208,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const ytPos = useRef(0);
   const posRef = useRef(0); // seconds played of the current track, for the listening history
   const curRef = useRef<Track | null>(null); // the track playing now, even while the queue is being replaced
+  const moved = useRef(0), lengthRef = useRef(0); // when it last got further, and how long it is (seconds)
   const startedAt = useRef(0); // Unix seconds when the current track began playing (ListenBrainz listened_at)
 
   useEffect(() => {
@@ -162,6 +216,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     setAudioModeAsync({ playsInSilentMode: true, shouldPlayInBackground: true, interruptionMode: 'mixWithOthers' }).catch(() => {});
     if (Platform.OS === 'android' && !isTV && Number(Platform.Version) >= 33) PermissionsAndroid.request('android.permission.POST_NOTIFICATIONS' as never).catch(() => {}); // lets the player notification show
     loadHistory();
+    void loadTaste();
     void loadPlaylists();
     loadDoc<Track[]>('favs').then((v) => Array.isArray(v) && setFavs(v));
     loadDoc<any>('session').then((v) => {
@@ -192,8 +247,11 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     unwatch.current();
     started.current = false;
     yt.send(cmd);
-    if (Platform.OS === 'web') return; // a browser may be waiting for a click, which is not a fault
     const song = curRef.current;
+    if (Platform.OS === 'web') { // a browser may be waiting for a click, which is not a fault: offer the play button again
+      unwatch.current = after(8000, () => { if (!started.current && curRef.current === song) setWant(false); });
+      return;
+    }
     const watch = (ms: number, then: () => void) => {
       unwatch.current = after(ms, () => { if (!started.current && !userPaused.current && ytModeRef.current && curRef.current === song) then(); });
     };
@@ -205,46 +263,64 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         watch(15_000, () => yt.onEvent({ error: -1, playing: false }));
       });
     });
-  }, []);
+  }, [setWant]);
 
   const playAt = useCallback(async function run(i: number, startAt = 0): Promise<void> {
     const q = queueRef.current;
     if (i < 0 || i >= q.length) return;
     const t = q[i];
-    if (scrobbled.current && curRef.current) extendListen(curRef.current.id, posRef.current * 1000); // final play time of the track we're leaving
-    setResume(null);
-    setResolving(true);
-    curRef.current = t;
-    indexRef.current = i; setIndex(i);
-    scrobbled.current = false;
+    const left = curRef.current, sec = posRef.current;
+    if (left && scrobbled.current) extendListen(left.id, sec * 1000); // final play time of the track we're leaving
+    // moved on to another song while this one was playing: the suggestions learn from it
+    else if (left && left.id !== t.id && sec >= 3 && !resumeRef.current && Date.now() - moved.current < 60_000) void recordSkip(left, sec * 1000, lengthRef.current * 1000);
+    // A song whose recording is known starts to load now, before anything is drawn.
+    const known = audioNow(t);
+    note(`play “${t.title}”, ${t.artist} (${t.id})${known ? '' : ', to be looked up'}`, true);
     userPaused.current = false;
+    pressedAt.current = Date.now();
+    curRef.current = t;
+    player.pause();
+    if (known?.yt) { ytModeRef.current = true; yt.send({ t: 'vol', v: volRef.current }); loadYt(known.yt, startAt); }
+    else { ytModeRef.current = false; unwatch.current(); yt.send({ t: 'stop' }); }
+    ytPos.current = startAt;
+    setResume(null);
+    setWant(true);
+    setResolving(!known);
+    indexRef.current = i; setIndex(i);
+    scrobbled.current = startAt >= Math.min((t.ms || Infinity) / 2000, 240); // goes on past its middle: counted when it got there
     searchedRef.current = null;
     posRef.current = 0;
-    player.pause();
-    yt.send({ t: 'stop' });
-    ytModeRef.current = false; setYtMode(false); setYtS({ playing: false, pos: 0, dur: 0 });
+    setYtMode(ytModeRef.current); setYtS({ playing: false, pos: startAt, dur: 0 });
     switching.current = 0;
     videoFor.current = ''; onVideo.current = videoShown.current = false; hideVideo();
     setPreview(false);
-    setMessage('Loading…');
+    if (!failsRef.current) setMessage(''); // otherwise it says which song was skipped
     try {
-      const audio = await findAudio(t);
-      if (indexRef.current !== i) return;
-      if (!audio) {
-        ping('play_failed', { title: t.title, artist: t.artist });
+      const audio = known ?? await findAudio(t);
+      if (indexRef.current !== i || curRef.current !== t) return;
+      if (audio && userPaused.current) { // paused while it was being looked up: it waits at its start
         setResolving(false);
-        if (++failsRef.current >= MAX_FAILS) { setMessage(STOPPED); return; }
+        setResume({ pos: startAt });
+        return;
+      }
+      if (!audio) {
+        ping('play_failed', { title: t.title, artist: t.artist }); note(`nothing to play for “${t.title}”, ${t.artist}`, true); note('no recording found');
+        setResolving(false);
+        if (++failsRef.current >= MAX_FAILS) { setWant(false); setMessage(STOPPED); return; }
         setMessage(`Couldn’t play “${t.title}” — skipping.`);
+        posRef.current = 0; // not a song the listener skipped
         return void run(i + 1);
       }
       setPreview(!audio.full);
       startedAt.current = Math.floor(Date.now() / 1000);
       if (audio.yt) {
-        ytModeRef.current = true; setYtMode(true);
-        yt.send({ t: 'vol', v: volRef.current });
         ytAltRef.current = audio.ytAlt?.slice() || [];
-        loadYt(audio.yt, startAt);
         ytIdRef.current = audio.yt;
+        if (!known) {
+          ytModeRef.current = true; setYtMode(true);
+          yt.send({ t: 'vol', v: volRef.current });
+          loadYt(audio.yt, startAt);
+        }
         setResolving(false);
         setMessage('');
         ping('play', { title: t.title, artist: t.artist, source: 'youtube', full: true });
@@ -253,19 +329,22 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       player.replace(audio.url);
       setResolving(false);
       player.play();
+      started.current = true;
+      note(`playing ${/^(blob|file):/.test(audio.url) ? 'a file on this device' : audio.full ? 'a stream' : 'a preview'}`);
+      unwatch.current = after(15_000, () => { if (!player.playing && curRef.current === t) setWant(false); }); // it never came: offer the play button again
       if (startAt > 1) void player.seekTo(startAt);
       setMessage(audio.warn || '');
       ping('play', { title: t.title, artist: t.artist, source: 'stream', full: audio.full });
       try { player.setActiveForLockScreen(true, lockMeta(t, favsRef.current), LOCK_BUTTONS); } catch {}
     } catch (e: any) {
       if (__DEV__) console.warn('playAt', e);
-      setResolving(false);
+      setResolving(false); setWant(false);
       setMessage(`Couldn’t play “${t.title}”.`);
     }
-  }, [loadYt]);
+  }, [loadYt, setWant]);
 
   const favsRef = useRef<Track[]>([]);
-  useEffect(() => { favsRef.current = favs; }, [favs]);
+  useEffect(() => { favsRef.current = favs; setLiked(favs); }, [favs]);
   const toggleFav = useCallback((t: Track) => {
     const all = favsRef.current, liked = all.some((f) => f.id === t.id);
     const nf = liked ? all.filter((f) => f.id !== t.id) : [...all, t];
@@ -274,14 +353,13 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     ping(liked ? 'unlike' : 'like', { title: t.title, artist: t.artist });
   }, []);
   const refilling = useRef<Promise<number> | null>(null);
-  /** Append songs the listener is likely to want next (related to the current song + their most played artists). Returns how many were added. */
+  /** Append songs the listener is likely to want next (see taste.ts). Returns how many were added. */
   const refill = useCallback((): Promise<number> => {
     if (refilling.current) return refilling.current;
     const seed = queueRef.current[indexRef.current];
     if (!seed) return Promise.resolve(0);
-    const hist = getHistory(), now = Date.now() / 1000;
-    const exclude = new Set([...queueRef.current.map((t) => t.id), ...hist.slice(0, 30).map((l) => l.id)]);
-    const recent = new Set(hist.filter((l) => now - l.at < 86400).map((l) => l.id));    const p = suggestSongs(seed, { exclude, recent, history: hist.slice(0, 400), favs: favsRef.current })
+    const exclude = new Set([...queueRef.current.map((t) => t.id), ...getHistory().slice(0, 30).map((l) => l.id)]);
+    const p = suggestSongs(seed, exclude)
       .then((list) => {
         const have = new Set(queueRef.current.map((t) => t.id));
         const fresh = list.filter((t) => !have.has(t.id));
@@ -293,32 +371,64 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     refilling.current = p;
     return p;
   }, []);
-  const playList = useCallback((list: Track[], i: number) => {
+  const dropped = useRef(new Set<string>()); // suggestions that were replaced: they do not come straight back
+  const refreshQueue = useCallback(async () => {
+    await refilling.current;
+    const seed = queueRef.current[indexRef.current];
+    if (!seed) return;
+    const coming = (own: boolean) => queueRef.current.filter((t, i) => i > indexRef.current && !t.auto === own);
+    coming(false).forEach((t) => dropped.current.add(t.id));
+    const find = () => suggestSongs(seed, new Set([...queueRef.current.map((t) => t.id), ...getHistory().slice(0, 30).map((l) => l.id), ...dropped.current])).catch(() => [] as Track[]);
+    const p = find().then(async (list) => {
+      if (!list.length && dropped.current.size) { dropped.current = new Set(); list = await find(); } // all of them were shown once
+      const q = queueRef.current, at = indexRef.current;
+      if (!q.includes(seed)) return 0; // something else is playing by now
+      const keep = q.filter((t, i) => i <= at || !t.auto), have = new Set(keep.map((t) => t.id));
+      const fresh = list.filter((t) => !have.has(t.id));
+      if (!fresh.length) { setMessage('No other suggestions right now. Try again in a moment.'); return 0; }
+      if (coming(true).length) setMessage('New suggestions after your own songs');
+      queueRef.current = [...keep, ...fresh];
+      setQueue(queueRef.current);
+      return fresh.length;
+    }).finally(() => { refilling.current = null; });
+    refilling.current = p;
+    await p;
+  }, []);
+  const playList = useCallback((list: Track[], i: number, made?: boolean) => {
     failsRef.current = 0;
-    queueRef.current = list.slice(); setQueue(queueRef.current);
+    if (list !== queueRef.current) { queueRef.current = Q.start(list, i, made); setQueue(queueRef.current); } // else a song further on in the same queue
     playAt(i);
   }, [playAt]);
 
+  const drawn = useRef<{ after: number; i: number; t: Track } | null>(null); // the song shuffle has picked to come next
+  /** Which song comes after this one; -1 when the queue ends here. */
+  const upNext = useCallback((): number => {
+    const q = queueRef.current, i = indexRef.current;
+    if (shuffleRef.current && q.length > 1) {
+      if (drawn.current?.after !== i || q[drawn.current.i] !== drawn.current.t) {
+        let j = i;
+        while (j === i) j = Math.floor(Math.random() * q.length);
+        drawn.current = { after: i, i: j, t: q[j] };
+      }
+      return drawn.current.i;
+    }
+    return i + 1 < q.length ? i + 1 : repeatRef.current === 'all' && q.length ? 0 : -1;
+  }, []);
   const next = useCallback(() => {
-    const n = queueRef.current.length;
-    if (!n) return;
-    if (shuffleRef.current && n > 1) {
-      let j = indexRef.current;
-      while (j === indexRef.current) j = Math.floor(Math.random() * n);
-      return void playAt(j);
-    }
-    if (indexRef.current + 1 >= n) {
-      if (repeatRef.current === 'all') playAt(0);
-      else void refill().then((c) => { if (c) playAt(indexRef.current + 1); }); // autoplay: keep the music going
-      return;
-    }
-    playAt(indexRef.current + 1);
-  }, [playAt, refill]);
+    if (!queueRef.current.length) return;
+    const i = upNext();
+    if (i >= 0) return void playAt(i);
+    const last = indexRef.current;
+    void refill().then((c) => { if (indexRef.current !== last) return; if (c) playAt(last + 1); else if (!started.current) setWant(false); }); // autoplay: keep the music going
+  }, [playAt, refill, upNext, setWant]);
   /** When a track ends: repeat-one replays it, otherwise advance. */
   const onEnded = useCallback(() => {
     // credit the whole track to the history before anything moves on (the queue may stop here)
     if (scrobbled.current && curRef.current) extendListen(curRef.current.id, posRef.current * 1000);
-    if (repeatRef.current === 'one') playAt(indexRef.current); else next();
+    if (repeatRef.current === 'one') { playAt(indexRef.current); return; }
+    started.current = false; // over: it does not play on while the next one is looked for
+    setYtS((p) => ({ ...p, playing: false }));
+    next();
   }, [playAt, next]);
   const prev = useCallback(() => {
     if (ytModeRef.current) {
@@ -327,6 +437,15 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     } else if (player.currentTime > 3 || indexRef.current <= 0) player.seekTo(0);
     else playAt(indexRef.current - 1);
   }, [playAt]);
+
+  /** Play or pause: shown at once, and done as soon as the player can. */
+  const press = useCallback((on: boolean) => {
+    pressedAt.current = Date.now();
+    userPaused.current = !on;
+    setWant(on);
+    if (ytModeRef.current) yt.send({ t: on ? 'play' : 'pause' });
+    else if (!resolvingRef.current) { if (on) player.play(); else player.pause(); }
+  }, [setWant]);
 
   useEffect(() => {
     // at most 3 automatic restarts a minute
@@ -338,6 +457,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     yt.onEvent = (e: YTEvent) => {
       runDue(); // the silent player may be stuck; the song's own reports keep the timers going too
       if (!ytModeRef.current) return;
+      // the song before this one, which was still playing when this one was asked for
+      if (!started.current && !e.gone && e.error === undefined && (e.ended || e.playing === undefined)) return;
       if (e.gone) {
         const pos = ytPos.current;
         switching.current = 0;
@@ -346,11 +467,16 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         if (userPaused.current) { // carry on from here once play is pressed
           unwatch.current();
           setYtS((p) => ({ ...p, playing: false }));
+          setWant(false);
           setResume({ pos });
         } else loadYt(ytIdRef.current, pos);
         return;
       }
+      const first = !started.current;
       if (e.playing) started.current = true;
+      if (first && e.start) note(`sound after ${Date.now() - pressedAt.current} ms (YouTube)`);
+      if (e.error !== undefined) note(`player error ${e.error} for video ${ytIdRef.current}`, true);
+      if (e.playing === false && !e.ended && !userPaused.current) note('paused, but not by the listener');
       if (switching.current) {
         // show the song going on from where it was, not a pause at 0:00
         if (!e.start && !e.ended && e.error === undefined && !userPaused.current && Date.now() - switching.current < 8000) return;
@@ -366,10 +492,16 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         yt.send({ t: 'play' }); // straight away: Android holds back JS timers while the screen is locked
         return;
       }
+      if (e.playing !== undefined && !e.ended && e.error === undefined) {
+        // Right after a press, a report that says otherwise is older than the press.
+        const late = e.playing !== wantRef.current && (Date.now() - pressedAt.current < 1500 || (first && userPaused.current));
+        if (!late) setWant(e.playing);
+        else if (e.start) yt.send({ t: 'pause' }); // it was paused before it had begun
+      }
       if (e.error !== undefined) {
         if (onVideo.current) {
           const other = videoAlts.current.shift();
-          if (other) { switching.current = Date.now(); loadYt(other, ytPos.current); return; }
+          if (other) { switching.current = Date.now(); loadYt(other.id, spotIn(other, ytPos.current)); return; }
           onVideo.current = videoShown.current = false; setVideoOpen(false); // back to the audio upload
           setMessage('YouTube doesn’t allow this video to play here.'); setTimeout(() => setMessage(''), 4000);
         }
@@ -377,21 +509,24 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         if (alt) { loadYt(alt); return; } // e.g. embedding disabled: try the next match
         const i = indexRef.current, t = queueRef.current[i];
         const giveUp = () => {
-          if (++failsRef.current >= MAX_FAILS) { setMessage(STOPPED); return; }
+          if (++failsRef.current >= MAX_FAILS) { setWant(false); setMessage(STOPPED); return; }
           setMessage('Couldn’t play this song — skipping.');
+          posRef.current = 0; // not a song the listener skipped
           playAt(i + 1);
         };
-        // A picked song arrives with a single video id: before giving up on it, search once for other uploads of the same song.
-        if (!t?.yt || searchedRef.current === t) return giveUp();
+        // Most songs come with a single upload: before giving up on one, search once for others of the same song.
+        if (!t || searchedRef.current === t) return giveUp();
         searchedRef.current = t;
         setMessage('Trying another version…');
-        void youtubeFind(t).catch(() => [] as string[]).then((ids) => {
+        const tried = new Set([t.yt, ytIdRef.current, ...(audioNow(t)?.ytAlt ?? [])]);
+        void youtubeFind(t, true).catch(() => [] as string[]).then((ids) => {
           if (indexRef.current !== i || queueRef.current[i] !== t) return;
-          const [first, ...rest] = ids.filter((id) => id !== t.yt);
-          if (!first) return giveUp();
+          const [other, ...rest] = ids.filter((id) => !tried.has(id));
+          if (!other) return giveUp();
           ytAltRef.current = rest;
           setMessage('');
-          loadYt(first);
+          foundInstead(t, [other, ...rest]);
+          loadYt(other);
         });
         return;
       }
@@ -399,7 +534,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       setYtS((p) => ({ playing: e.playing ?? p.playing, pos: e.pos ?? p.pos, dur: e.dur ?? p.dur }));
     };
     return () => { yt.onEvent = () => {}; };
-  }, [playAt, onEnded, loadYt]);
+  }, [playAt, onEnded, loadYt, setWant]);
 
   const trackSecs = (queue[index]?.ms || 0) / 1000;
   const ownAt = useRef(0), lockOn = useRef(false);
@@ -427,7 +562,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const curId = queue[index]?.id;
   // A song is being looked up or has not started yet. Pausing the silent player now would let Android suspend the app, and the
   // next song would never start while the phone is locked.
-  const between = resolving || (ytMode && !ytS.playing && ytS.pos === 0 && !userPaused.current);
+  const between = resolving || (ytMode && !ytS.playing && ytS.pos === 0 && want);
   useEffect(() => {
     if (!keepAlive) return;
     ownAt.current = Date.now();
@@ -505,11 +640,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       heard.current = st.playing;
       if (!changed || st.playing === wanted.current || !ytModeRef.current || resumeRef.current || Date.now() - ownAt.current < 150) return;
       wanted.current = st.playing;
-      userPaused.current = !st.playing;
-      yt.send({ t: st.playing ? 'play' : 'pause' });
+      press(st.playing);
     });
     return () => sub.remove();
-  }, []);
+  }, [press]);
 
   // What is pressed on the lock screen, reported directly by the patched player. Older APKs never send this and rely on the
   // status listener above, which also covers headphones being unplugged.
@@ -534,8 +668,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       } else if (c.action === 'play' || c.action === 'pause') {
         const on = c.action === 'play';
         wanted.current = on;
-        userPaused.current = !on;
-        yt.send({ t: c.action });
+        press(on);
       }
     }));
     // After a restart there are no lock screen controls until something plays, so the Play key only reaches the open app.
@@ -543,7 +676,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       if (e.eventKeyAction === 0 && (e.eventType === 'play' || e.eventType === 'playPause') && resumeRef.current) void playAt(indexRef.current, resumeRef.current.pos);
     }));
     return () => subs.forEach((s) => s.remove());
-  }, [next, prev, toggleFav, playAt]);
+  }, [next, prev, toggleFav, playAt, press]);
   // Liked or unliked, here or on the lock screen: fill or empty the heart there.
   const curLiked = favs.some((f) => f.id === curId);
   useEffect(() => {
@@ -568,10 +701,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     const t = queueRef.current[indexRef.current];
     if (!ytMode || !ytS.playing || !t) return;
-    const load = (id: string) => {
+    const load = (id: string, from = ytPos.current) => {
       switching.current = Date.now();
       setYtS((p) => ({ ...p, dur: 0 })); // the other cut has its own length
-      loadYt(id, ytPos.current);
+      loadYt(id, from);
     };
     if (!videoOpen) {
       videoFor.current = '';
@@ -581,22 +714,33 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     }
     if (videoFor.current === t.id) return;
     videoFor.current = t.id;
-    void findMusicVideos(t).catch(() => [] as string[]).then(([id, ...others]) => {
+    void findMusicVideos(t).catch(() => null).then((found) => {
       if (queueRef.current[indexRef.current] !== t || !ytModeRef.current || !videoWanted.current) return;
-      if (!id) { setVideoOpen(false); setMessage('No music video found for this song.'); setTimeout(() => setMessage(''), 4000); return; }
+      const [video, ...others] = found || [];
+      if (!video) {
+        setVideoOpen(false);
+        setMessage(found ? 'No music video found for this song.' : 'Couldn’t reach YouTube for the video. Try again in a moment.');
+        setTimeout(() => setMessage(''), 4000);
+        return;
+      }
       videoAlts.current = others;
       videoShown.current = true;
-      if (id === ytIdRef.current) { revealVideo(); return; }
+      if (video.id === ytIdRef.current) { revealVideo(); return; }
       ytAltRef.current = [ytIdRef.current, ...ytAltRef.current]; // if the video refuses to embed, go back to the audio
       onVideo.current = true;
-      load(id);
+      load(video.id, spotIn(video, ytPos.current));
     });
   }, [videoOpen, ytMode, ytS.playing, curId, loadYt]);
 
   const position = resume ? resume.pos : resolving ? 0 : ytMode ? ytS.pos : status.currentTime;
   // until the player reports the real length, show the song's own: never the length of the previous audio (e.g. a 30 s preview)
   const duration = resume || resolving ? trackSecs : ytMode ? ytS.dur || trackSecs : status.duration;
-  const playing = resume ? false : ytMode ? ytS.playing : status.playing;
+  const sounding = resume || resolving ? false : ytMode ? ytS.playing : status.playing; // it can be heard
+  const playing = want && !resume;
+  // A stream or a preview: the system may pause it, and it stops at its end. Waiting for more of it is neither.
+  useEffect(() => { if (!ytModeRef.current && !resolvingRef.current && (status.playing || !status.isBuffering) && Date.now() - pressedAt.current > 1500) setWant(status.playing); }, [status.playing, status.isBuffering, setWant]);
+  useLayoutEffect(() => { follow(resolving ? ytS.pos : position, sounding); }, [resolving, ytS.pos, position, sounding]); // while it loads: where it will start
+  useEffect(() => () => follow(0, false), []);
 
   // auto-advance + scrobble at the halfway point (ListenBrainz rule: half the track or 4 minutes)
   useEffect(() => {
@@ -604,18 +748,28 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   }, [status.didJustFinish, onEnded]);
   useEffect(() => {
     const t = queueRef.current[indexRef.current];
-    if (position > posRef.current) posRef.current = position;
-    if (!scrobbled.current && t && duration > 0 && position >= Math.min(duration / 2, 240)) {
+    if (position > posRef.current) { posRef.current = position; moved.current = Date.now(); }
+    lengthRef.current = duration;
+    if (sounding && !scrobbled.current && t && duration > 0 && position >= Math.min(duration / 2, 240)) {
       scrobbled.current = true;
       recordListen(t, startedAt.current, position * 1000).catch(() => {}); // local stats
       ping('listen', { title: t.title, artist: t.artist, seconds: Math.round(position) });
     }
-  }, [position, duration]);
+  }, [position, duration, sounding]);
+
+  // Have the next song's recording, words and cover at hand by the time it is wanted.
+  useEffect(() => {
+    if (!sounding) return;
+    return after(1500, () => { const t = queueRef.current[upNext()]; if (t) getReady(t); });
+  }, [sounding, index, queue, shuffle, repeat, upNext]);
 
   // Keep a few suggestions queued after the current song.
   useEffect(() => {
     if (index >= 0 && queue.length - index - 1 < 3) void refill();
   }, [index, queue.length, refill]);
+
+  // A message has been read after a few seconds.
+  useEffect(() => (message ? after(message === STOPPED ? 12_000 : 5000, () => setMessage('')) : undefined), [message]);
 
   // Remember the queue and spot so a refresh or crash can pick up where it left off.
   const lastSave = useRef(0);
@@ -629,7 +783,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   /** Page closing: save the spot and send everything that is still waiting. */
   const saveNow = useCallback(() => { save(); void flushDocs(); }, [save]);
   useEffect(() => { save(); }, [queue, index, shuffle, repeat, volume, save]);
-  useEffect(() => { if (playing && Date.now() - lastSave.current > 3000) save(); }, [position, playing, save]);
+  useEffect(() => { if (sounding && Date.now() - lastSave.current > 3000) save(); }, [position, sounding, save]);
   useEffect(() => {
     if (typeof window === 'undefined' || !window.addEventListener) return;
     window.addEventListener('beforeunload', saveNow); window.addEventListener('pagehide', saveNow);
@@ -638,7 +792,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
   const value = useMemo<Store>(() => ({
     queue, index, resolving: between, current: queue[index] ?? null,
-    playing, position, duration,
+    playing, busy: playing && !sounding, duration,
     message, preview, favs,
     playList, next, prev,
     adopt: (ss) => {
@@ -647,42 +801,25 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       setShuffle(!!ss.shuffle); setRepeat(ss.repeat || 'off');
       void playAt(ss.index, ss.pos);
     },
-    pause: () => { userPaused.current = true; if (resumeRef.current) return; if (ytModeRef.current) yt.send({ t: 'pause' }); else player.pause(); },
+    pause: () => { if (!resumeRef.current) press(false); },
     reloadFavs: () => { void loadDoc<Track[]>('favs').then((v) => Array.isArray(v) && setFavs(v)); },
-    enqueue: (t) => { const q = queueRef.current; const at = q.findIndex((x, i) => i > indexRef.current && x.auto); queueRef.current = at < 0 ? [...q, t] : [...q.slice(0, at), t, ...q.slice(at)]; // before the automatic suggestions
+    enqueue: (t) => { queueRef.current = Q.add(queueRef.current, indexRef.current, t);
        setQueue(queueRef.current); setMessage(`Added “${t.title}” to queue`); ping('queue_add', { title: t.title, artist: t.artist }); },
     notify: (m) => setMessage(m),
-    removeFromQueue: (i) => {
-      const q = queueRef.current;
-      if (i <= indexRef.current || i >= q.length) return;
-      queueRef.current = q.filter((_, k) => k !== i);
-      setQueue(queueRef.current);
-    },
-    moveQueue: (from, to) => {
-      const old = queueRef.current, cur = indexRef.current;
-      if (from <= cur || from >= old.length) return;
-      to = Math.max(cur + 1, Math.min(old.length, to));
-      if (to === from || to === from + 1) return;
-      // a song dropped among the suggestions becomes a suggestion; dropped among your own songs, it becomes yours
-      const auto = to < old.length ? !!old[to].auto : !!old[old.length - 1].auto;
-      const q = old.slice();
-      const [it] = q.splice(from, 1);
-      q.splice(to > from ? to - 1 : to, 0, { ...it, auto: auto || undefined });
-      const head = q.slice(0, cur + 1), tail = q.slice(cur + 1);
-      queueRef.current = [...head, ...tail.filter((x) => !x.auto), ...tail.filter((x) => x.auto)];
-      setQueue(queueRef.current);
-    },
+    refreshQueue,
+    removeFromQueue: (i) => { queueRef.current = Q.remove(queueRef.current, indexRef.current, i); setQueue(queueRef.current); },
+    moveQueue: (from, to) => { queueRef.current = Q.move(queueRef.current, indexRef.current, from, to); setQueue(queueRef.current); },
     playRadio: (t) => { failsRef.current = 0; queueRef.current = [t]; setQueue(queueRef.current); void playAt(0); void refill(); },
-    playNext: (t) => { const q = queueRef.current, at = Math.min(q.length, indexRef.current + 1); queueRef.current = [...q.slice(0, at), t, ...q.slice(at)]; setQueue(queueRef.current); setMessage(`“${t.title}” will play next`); },
-    togglePlay: () => (failsRef.current = 0, userPaused.current = playing, resumeRef.current) ? void playAt(indexRef.current, resumeRef.current.pos) : (ytModeRef.current ? yt.send({ t: playing ? 'pause' : 'play' }) : playing ? player.pause() : player.play()),
+    playNext: (t) => { queueRef.current = Q.addNext(queueRef.current, indexRef.current, t); setQueue(queueRef.current); setMessage(`“${t.title}” will play next`); },
+    togglePlay: () => { failsRef.current = 0; if (resumeRef.current) void playAt(indexRef.current, resumeRef.current.pos); else if (curRef.current) press(!wantRef.current); },
     seek: (s) => { if (resumeRef.current) setResume({ pos: s }); else if (ytModeRef.current) { seekYt(s); setYtS((p) => ({ ...p, pos: s })); } else void player.seekTo(s); },
     volume,
     setVolume: (v) => { const x = Math.max(0, Math.min(1, v)); player.volume = x; volRef.current = x; yt.send({ t: 'vol', v: x }); setVolumeState(x); },
-    isFav: (t) => favs.some((f) => f.id === t.id),
     toggleFav,
     shuffle, repeat,
     toggleShuffle: () => setShuffle((v) => !v),
     cycleRepeat: () => setRepeat((r) => (r === 'off' ? 'all' : r === 'all' ? 'one' : 'off')),
+    setOrder: (sh, rep) => { setShuffle(sh); setRepeat(rep); },
     navReq,
     requestOpen: (kind, track, credit) => setNavReq({ kind, track, credit, n: Date.now() }),
     clearNav: () => setNavReq(null),
@@ -690,7 +827,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     // a song left from last time has one too, it only has to start first
     hasVideo: ytMode || (!!resume && !!queue[index]?.yt),
     showVideo: (on) => { if (on && resumeRef.current) void playAt(indexRef.current, resumeRef.current.pos); if (on) setLyricsOpen(false); setVideoOpen(on); },
-  }), [refill, lyricsOpen, queueOpen, queue, index, between, playing, position, duration, shuffle, repeat, navReq, message, preview, favs, volume, playList, playAt, next, prev]);
+  }), [refill, refreshQueue, lyricsOpen, queueOpen, queue, index, between, playing, sounding, duration, shuffle, repeat, navReq, message, preview, favs, volume, playList, playAt, next, prev, press, toggleFav, videoOpen, ytMode, resume]);
 
-  return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
+  return <StoreContext.Provider value={value}>{children}</StoreContext.Provider>;
 }

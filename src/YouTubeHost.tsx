@@ -30,6 +30,7 @@ function onYouTubeIframeAPIReady(){
   player=new YT.Player('p',{height:'200',width:'200',playerVars:{playsinline:1,controls:0,origin:'${ORIGIN}'},events:{
     onReady:function(){ready=true;pending.splice(0).forEach(run);},
     onStateChange:function(e){var s=e.data;
+      if(s===1)try{player.setOption('captions','track',{});}catch(x){}
       if(s===0)post({ended:true,playing:false});
       if(s===1||s===2)post({playing:s===1,start:s===1,dur:player.getDuration(),pos:player.getCurrentTime()});},
     onError:function(e){post({error:e.data,playing:false});}}});
