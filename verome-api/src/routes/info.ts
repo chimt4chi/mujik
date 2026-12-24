@@ -5,15 +5,16 @@
 
 import { json, error, keepFor } from "../helpers/response.ts";
 import { findLyrics } from "../services/lyrics.ts";
+import type { YTMusic } from "../services/ytmusic.ts";
 import { getArtistInfo, getTrackInfo } from "../services/lastfm.ts";
 
-export async function handleInfoRoutes(pathname: string, searchParams: URLSearchParams): Promise<Response | null> {
+export async function handleInfoRoutes(pathname: string, searchParams: URLSearchParams, ytmusic: YTMusic): Promise<Response | null> {
   if (pathname === "/api/lyrics") {
-    const title = searchParams.get("title"), artist = searchParams.get("artist");
-    if (!title || !artist) return error("Missing title and artist");
+    const title = searchParams.get("title"), artist = searchParams.get("artist") || "";
+    if (!title) return error("Missing title");
     const duration = Number(searchParams.get("duration")) || 0;
     try {
-      const found = await findLyrics(title, [artist, ...(searchParams.get("others") || "").split("|").filter(Boolean)], duration);
+      const found = await findLyrics(title, [artist, ...(searchParams.get("others") || "").split("|").filter(Boolean)], duration, (song, seconds) => ytmusic.usualName(song, seconds));
       if (!found.length) return json({ success: false, error: "Lyrics not found", results: [] }, 200, keepFor(3600));
       const off = (r: typeof found[number]) => duration ? Math.abs((r.duration || 0) - duration) : 0;
       // the same version comes back for more than one artist; synced ones first, then the closest in length

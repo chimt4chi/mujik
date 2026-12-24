@@ -3,7 +3,7 @@
  * Handles search, browse, and player requests to YouTube Music's internal API
  */
 
-import { parseSearchResults, parseSuggestions, parseMusicItem, parseTwoRowItem } from "./ytmusic-parser.ts";
+import { people, parseSearchResults, parseSuggestions, parseMusicItem, parseTwoRowItem } from "./ytmusic-parser.ts";
 
 export class YTMusic {
   private baseURL = "https://music.youtube.com/youtubei/v1";
@@ -37,6 +37,14 @@ export class YTMusic {
 
     const data = await this.makeRequestWithContext("search", params, context);
     return parseSearchResults(data);
+  }
+
+  /** What the catalogue calls this song, in Latin letters: the first result of the same length. */
+  async usualName(song: { title: string; artists: string[] }, seconds: number): Promise<{ title: string; artists: string[] } | null> {
+    const { results } = await this.search(`${song.title} ${song.artists[0] || ""}`.trim(), "songs", undefined, false, "IN", "en");
+    const length = (x: any) => String(x.duration || "").split(":").reduce((sum, n) => sum * 60 + Number(n), 0);
+    const hit = (results as any[]).slice(0, 5).find((x) => seconds > 0 && Math.abs(length(x) - seconds) <= 2);
+    return hit ? { title: hit.title.replace(/\s*[([](?:from|feat|ft)\b[^)\]]*[)\]]/gi, "").trim(), artists: (hit.artists || []).map((a: any) => a.name) } : null;
   }
 
   async getSearchSuggestions(query: string): Promise<string[]> {
@@ -314,7 +322,7 @@ export class YTMusic {
       return {
         videoId: v.videoId,
         title: v.title?.runs?.[0]?.text,
-        artists: artists.length ? artists : [{ name: runs[0]?.text || "" }],
+        artists: people(artists.length ? artists : [{ name: runs[0]?.text || "" }]),
         album: album ? { name: album.text, id: idOf(album) } : undefined,
         thumbnails: v.thumbnail?.thumbnails || [],
         duration: v.lengthText?.runs?.[0]?.text,
@@ -373,16 +381,20 @@ export class YTMusic {
 
   // ─── Private: HTTP ────────────────────────────────────────
 
-  private async makeRequest(endpoint: string, params: any) {
-    const url = `${this.baseURL}/${endpoint}?key=${this.apiKey}`;
-    const response = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ context: this.context, ...params }) });
-    return response.json();
-  }
+  private makeRequest(endpoint: string, params: any) { return this.makeRequestWithContext(endpoint, params, this.context); }
 
   private async makeRequestWithContext(endpoint: string, params: any, context: any) {
     const url = `${this.baseURL}/${endpoint}?key=${this.apiKey}`;
-    const response = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ context, ...params }) });
-    return response.json();
+    // Now and then it does not answer, or with an error page: asking once more usually helps.
+    for (let last = false; ; last = true) {
+      try {
+        const response = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ context, ...params }), signal: AbortSignal.timeout(6000) });
+        if (response.ok) return await response.json();
+        throw new Error(`YouTube Music ${response.status}`);
+      } catch (err) {
+        if (last) throw err;
+      }
+    }
   }
 
   // ─── Private: Filters ─────────────────────────────────────

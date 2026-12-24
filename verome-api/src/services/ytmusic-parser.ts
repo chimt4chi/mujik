@@ -3,6 +3,10 @@
  * Extracts structured data from YouTube Music's internal API responses
  */
 
+/** "Shankar Mahadevan | Alyssa Mendonca" is two people (some labels file them as one). */
+export const people = (artists: { name: string; id?: string }[]): { name: string; id?: string }[] =>
+  artists.flatMap((a) => (/\s[|｜]\s/.test(a.name) ? a.name.split(/\s+[|｜]\s+/).filter(Boolean).map((name) => ({ name })) : [a]));
+
 export function parseSearchResults(data: any) {
   const results: any[] = [];
   let continuationToken: string | null = null;
@@ -93,10 +97,10 @@ export function parseMusicItem(item: any) {
   const browseId = item.navigationEndpoint?.browseEndpoint?.browseId;
 
   const subtitle = item.flexColumns?.[1]?.musicResponsiveListItemFlexColumnRenderer?.text?.runs || [];
-  const artists = subtitle
+  const artists = people(subtitle
     .filter((r: any) => r.navigationEndpoint?.browseEndpoint?.browseEndpointContextSupportedConfigs
       ?.browseEndpointContextMusicConfig?.pageType === "MUSIC_PAGE_TYPE_ARTIST")
-    .map((r: any) => ({ name: r.text, id: r.navigationEndpoint?.browseEndpoint?.browseId }));
+    .map((r: any) => ({ name: r.text as string, id: r.navigationEndpoint?.browseEndpoint?.browseId as string | undefined })));
 
   const albumRun = subtitle.find((r: any) => r.navigationEndpoint?.browseEndpoint?.browseEndpointContextSupportedConfigs
     ?.browseEndpointContextMusicConfig?.pageType === "MUSIC_PAGE_TYPE_ALBUM");

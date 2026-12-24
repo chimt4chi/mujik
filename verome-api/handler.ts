@@ -91,7 +91,7 @@ export async function handler(req: Request): Promise<Response> {
     if (pathname === "/api/proxy") return await handleProxy(searchParams, req);
 
     // ─── Info (lyrics, artist/track info) ───────────────────
-    const infoResponse = await handleInfoRoutes(pathname, searchParams);
+    const infoResponse = await handleInfoRoutes(pathname, searchParams, ytmusic);
     if (infoResponse) return infoResponse;
 
     // ─── Feed ───────────────────────────────────────────────

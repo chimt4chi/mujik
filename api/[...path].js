@@ -41,6 +41,7 @@ __export(vercel_entry_exports, {
 module.exports = __toCommonJS(vercel_entry_exports);
 
 // verome-api/src/services/ytmusic-parser.ts
+var people = (artists) => artists.flatMap((a) => /\s[|｜]\s/.test(a.name) ? a.name.split(/\s+[|｜]\s+/).filter(Boolean).map((name) => ({ name })) : [a]);
 function parseSearchResults(data) {
   const results = [];
   let continuationToken = null;
@@ -116,7 +117,7 @@ function parseMusicItem(item) {
   const videoId = item.overlay?.musicItemThumbnailOverlayRenderer?.content?.musicPlayButtonRenderer?.playNavigationEndpoint?.watchEndpoint?.videoId;
   const browseId = item.navigationEndpoint?.browseEndpoint?.browseId;
   const subtitle = item.flexColumns?.[1]?.musicResponsiveListItemFlexColumnRenderer?.text?.runs || [];
-  const artists = subtitle.filter((r) => r.navigationEndpoint?.browseEndpoint?.browseEndpointContextSupportedConfigs?.browseEndpointContextMusicConfig?.pageType === "MUSIC_PAGE_TYPE_ARTIST").map((r) => ({ name: r.text, id: r.navigationEndpoint?.browseEndpoint?.browseId }));
+  const artists = people(subtitle.filter((r) => r.navigationEndpoint?.browseEndpoint?.browseEndpointContextSupportedConfigs?.browseEndpointContextMusicConfig?.pageType === "MUSIC_PAGE_TYPE_ARTIST").map((r) => ({ name: r.text, id: r.navigationEndpoint?.browseEndpoint?.browseId })));
   const albumRun = subtitle.find((r) => r.navigationEndpoint?.browseEndpoint?.browseEndpointContextSupportedConfigs?.browseEndpointContextMusicConfig?.pageType === "MUSIC_PAGE_TYPE_ALBUM");
   const album = albumRun ? { name: albumRun.text, id: albumRun.navigationEndpoint?.browseEndpoint?.browseId } : void 0;
   const duration = item.fixedColumns?.[0]?.musicResponsiveListItemFixedColumnRenderer?.text?.runs?.[0]?.text || subtitle.map((r) => r.text).reverse().find((x) => /^\d+:\d{2}(:\d{2})?$/.test(x));
@@ -165,6 +166,13 @@ var YTMusic = class {
     const context = region || language ? { client: { ...this.context.client, gl: region || this.context.client.gl, hl: language || this.context.client.hl } } : this.context;
     const data = await this.makeRequestWithContext("search", params, context);
     return parseSearchResults(data);
+  }
+  /** What the catalogue calls this song, in Latin letters: the first result of the same length. */
+  async usualName(song, seconds) {
+    const { results } = await this.search(`${song.title} ${song.artists[0] || ""}`.trim(), "songs", void 0, false, "IN", "en");
+    const length = (x) => String(x.duration || "").split(":").reduce((sum, n) => sum * 60 + Number(n), 0);
+    const hit = results.slice(0, 5).find((x) => seconds > 0 && Math.abs(length(x) - seconds) <= 2);
+    return hit ? { title: hit.title.replace(/\s*[([](?:from|feat|ft)\b[^)\]]*[)\]]/gi, "").trim(), artists: (hit.artists || []).map((a) => a.name) } : null;
   }
   async getSearchSuggestions(query) {
     const data = await this.makeRequest("music/get_search_suggestions", { input: query.normalize("NFC") });
@@ -394,7 +402,7 @@ var YTMusic = class {
       return {
         videoId: v.videoId,
         title: v.title?.runs?.[0]?.text,
-        artists: artists.length ? artists : [{ name: runs[0]?.text || "" }],
+        artists: people(artists.length ? artists : [{ name: runs[0]?.text || "" }]),
         album: album ? { name: album.text, id: idOf(album) } : void 0,
         thumbnails: v.thumbnail?.thumbnails || [],
         duration: v.lengthText?.runs?.[0]?.text
@@ -446,15 +454,20 @@ var YTMusic = class {
     return results.slice(0, 20);
   }
   // ─── Private: HTTP ────────────────────────────────────────
-  async makeRequest(endpoint, params) {
-    const url = `${this.baseURL}/${endpoint}?key=${this.apiKey}`;
-    const response = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ context: this.context, ...params }) });
-    return response.json();
+  makeRequest(endpoint, params) {
+    return this.makeRequestWithContext(endpoint, params, this.context);
   }
   async makeRequestWithContext(endpoint, params, context) {
     const url = `${this.baseURL}/${endpoint}?key=${this.apiKey}`;
-    const response = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ context, ...params }) });
-    return response.json();
+    for (let last = false; ; last = true) {
+      try {
+        const response = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ context, ...params }), signal: AbortSignal.timeout(6e3) });
+        if (response.ok) return await response.json();
+        throw new Error(`YouTube Music ${response.status}`);
+      } catch (err) {
+        if (last) throw err;
+      }
+    }
   }
   // ─── Private: Filters ─────────────────────────────────────
   getFilterParams(filter) {
@@ -1858,32 +1871,67 @@ async function ask(params, until) {
     await pause(wait);
   }
 }
-async function findLyrics(title, artists, duration = 0) {
+var namesIn = (credits) => [...new Set(credits.flatMap((x) => x.split(/\s*[|｜;,•·]\s*|\s+(?:&|\/|x|×|feat\.?|ft\.?|featuring)\s+/i)).map((x) => x.trim()))].filter((x) => x && !/^(undefined|unknown( artist)?|various( artists?)?|chorus)$/i.test(x));
+var bare = (title) => title.replace(/\s*[([|｜].*$|\s+[-–]\s.*$/, "").trim() || title;
+var loose = (x) => x.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^\p{L}\p{M}\p{N}]/gu, "").replace(/ee/g, "i").replace(/oo/g, "u").replace(/w/g, "v").replace(/(.)\1+/g, "$1");
+function nearly(a, b) {
+  if (Math.abs(a.length - b.length) > 1) return false;
+  let i = 0, j = 0;
+  while (i < a.length && a[i] === b[i]) i++;
+  while (j < Math.min(a.length, b.length) - i && a[a.length - 1 - j] === b[b.length - 1 - j]) j++;
+  return Math.max(a.length, b.length) - i - j <= 1;
+}
+var COMMON = new Set(["singh", "kumar", "khan", "sharma", "music", "band", "the", "and"].map(loose));
+var words = (names) => names.flatMap((n) => n.split(/[\s.\-_&,;/]+/)).map(loose).filter((w) => w.length > 3 && !COMMON.has(w));
+function samePeople(a, b) {
+  if (a.some((x) => b.some((y) => loose(x) === loose(y)))) return true;
+  const other = words(b);
+  return words(a).some((x) => other.some((y) => nearly(x, y)));
+}
+var foreign = (x) => /[\u0370-\u1fff\u3040-\ud7ff]/.test(x);
+async function findLyrics(title, credits, duration = 0, lookUp) {
   const until = Date.now() + 14e3;
-  const found = [];
-  const good = () => found.some((r) => r.syncedLyrics && (!duration || Math.abs((r.duration || 0) - duration) <= 2));
-  for (const artist of artists.slice(0, 3)) {
-    try {
-      found.push(...await ask({ track_name: title, artist_name: artist }, until));
-    } catch (err) {
-      if (found.length) return found;
-      throw err;
+  const fits = (r, by) => !!duration && Math.abs((r.duration || 0) - duration) <= by;
+  async function search(title2, names2) {
+    const found2 = [];
+    for (const name of names2.slice(0, 3)) {
+      try {
+        found2.push(...await ask({ track_name: title2, artist_name: name }, until));
+      } catch (err) {
+        if (found2.length) return found2;
+        throw err;
+      }
+      if (found2.some((r) => r.syncedLyrics && (!duration || fits(r, 2)))) return found2;
     }
-    if (good()) return found;
+    if (found2.length) return found2;
+    const short = bare(title2), key = loose(short);
+    const alike = (r) => loose(bare(r.trackName || "")) === key && (samePeople(names2, namesIn([r.artistName || ""])) || key.length >= 10 && fits(r, 2));
+    const same = (await ask({ track_name: short }, until)).filter(alike);
+    if (same.length || !names2.length) return same;
+    const word = names2[0].split(/\s+/).find((w) => words([w]).length) || names2[0];
+    return (await ask({ q: `${short} ${word}` }, until)).filter((r) => loose(r.trackName || "").includes(key) && samePeople(names2, namesIn([r.artistName || ""])));
   }
-  const bare = title.replace(/\s*[([].*$|\s+[-–]\s.*$/, "") || title;
-  if (!found.length) found.push(...await ask({ q: `${bare} ${artists[0]}` }, until));
-  return found;
+  const names = namesIn(credits);
+  const usual = () => lookUp?.({ title, artists: names }, duration).then((s) => s && (loose(s.title) !== loose(title) || !samePeople(s.artists, names)) ? s : null).catch(() => null);
+  if (foreign(title + names.join())) {
+    const song2 = await usual();
+    const found2 = song2 ? await search(song2.title, namesIn(song2.artists)) : [];
+    return found2.length ? found2 : search(title, names);
+  }
+  const found = await search(title, names);
+  if (found.length) return found;
+  const song = await usual();
+  return song ? search(song.title, namesIn(song.artists)) : [];
 }
 
 // verome-api/src/routes/info.ts
-async function handleInfoRoutes(pathname, searchParams) {
+async function handleInfoRoutes(pathname, searchParams, ytmusic2) {
   if (pathname === "/api/lyrics") {
-    const title = searchParams.get("title"), artist = searchParams.get("artist");
-    if (!title || !artist) return error("Missing title and artist");
+    const title = searchParams.get("title"), artist = searchParams.get("artist") || "";
+    if (!title) return error("Missing title");
     const duration = Number(searchParams.get("duration")) || 0;
     try {
-      const found = await findLyrics(title, [artist, ...(searchParams.get("others") || "").split("|").filter(Boolean)], duration);
+      const found = await findLyrics(title, [artist, ...(searchParams.get("others") || "").split("|").filter(Boolean)], duration, (song, seconds) => ytmusic2.usualName(song, seconds));
       if (!found.length) return json({ success: false, error: "Lyrics not found", results: [] }, 200, keepFor(3600));
       const off = (r) => duration ? Math.abs((r.duration || 0) - duration) : 0;
       const results = [...new Map(found.map((r) => [r.syncedLyrics || r.plainLyrics, r])).values()].sort((a, b) => Number(!!b.syncedLyrics) - Number(!!a.syncedLyrics) || off(a) - off(b)).map(({ trackName, artistName, albumName, duration: duration2, plainLyrics, syncedLyrics }) => ({ trackName, artistName, albumName, duration: duration2, plainLyrics: syncedLyrics ? void 0 : plainLyrics, syncedLyrics }));
@@ -2695,7 +2743,7 @@ async function handler(req) {
     if (pathname === "/api/music/find") return await handleMusicFind(searchParams, ytmusic);
     if (pathname === "/api/stream") return await handleStream(searchParams);
     if (pathname === "/api/proxy") return await handleProxy(searchParams, req);
-    const infoResponse = await handleInfoRoutes(pathname, searchParams);
+    const infoResponse = await handleInfoRoutes(pathname, searchParams, ytmusic);
     if (infoResponse) return infoResponse;
     const feedResponse = await handleFeedRoutes(pathname, searchParams);
     if (feedResponse) return feedResponse;
