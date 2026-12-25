@@ -32,7 +32,7 @@ const withBanner = (config) =>
 const withLandscape = (config) =>
   withMainActivity(config, (cfg) => {
     const src = cfg.modResults.contents;
-    if (src.includes('FEATURE_LEANBACK')) return cfg;
+    if (src.includes('SCREEN_ORIENTATION_LANDSCAPE')) return cfg; // not FEATURE_LEANBACK: other plugins write that here too
     const out = src.replace('super.onCreate(null)', `if (packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK)) {
       requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
     }

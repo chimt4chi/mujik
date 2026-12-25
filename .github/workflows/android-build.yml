@@ -67,6 +67,14 @@ jobs:
       - name: Generate the Android project
         run: npx expo prebuild --platform android --no-install
 
+      # The plugins all write into the same file; one of them silently doing nothing has already shipped a TV app in portrait
+      - name: Check what the plugins added
+        run: |
+          file=$(find android/app/src/main -name MainActivity.kt)
+          for part in SCREEN_ORIENTATION_LANDSCAPE mujikKey iconShortcuts; do
+            grep -q "$part" "$file" || { echo "::error::MainActivity.kt has no $part: look at the plugins folder"; exit 1; }
+          done
+
       - name: Prepare the release key
         id: key
         env:
