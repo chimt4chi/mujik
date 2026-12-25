@@ -96,6 +96,14 @@ jobs:
         # phones and TVs, 32-bit ones included (many TVs are); leaving out the emulator-only x86 parts makes the APK much smaller
         run: ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=armeabi-v7a,arm64-v8a
 
+      # Expo's template asks for these although Mujik never uses them. Next to "install apps" they make it look like malware to Android.
+      - name: Check what the APK asks for
+        run: |
+          ASKS=$("$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)aapt2" dump permissions android/app/build/outputs/apk/release/app-release.apk)
+          echo "$ASKS"
+          grep -q 'android.permission.INTERNET' <<< "$ASKS" || { echo "::error::The permissions could not be read"; exit 1; }
+          if grep -E 'SYSTEM_ALERT_WINDOW|EXTERNAL_STORAGE|SMS|ACCESSIBILITY|NOTIFICATION_LISTENER' <<< "$ASKS"; then echo "::error::The APK asks for permissions that get it blocked"; exit 1; fi
+
       - name: Name the APK
         id: apk
         run: |
@@ -122,6 +130,13 @@ jobs:
           gh release download desktop --pattern Mujik-Setup.exe --pattern Mujik.AppImage --pattern Mujik.deb || echo "::warning::No desktop apps found"
           gh release download ios --pattern '*.ipa' || echo "::warning::No iPhone app found"
 
+      # The app shows it before it installs the update: everything since the version somebody has, so more than the newest is needed.
+      - name: Collect what's new
+        run: |
+          awk '/^## [0-9]/ { n++ } n > 20 { exit } n' CHANGELOG.md > notes.md
+          head -8 notes.md
+          grep -qxF "## ${{ steps.apk.outputs.version }}" notes.md || echo "::warning::CHANGELOG.md says nothing about ${{ steps.apk.outputs.version }}"
+
       # Every build is published in the repository's Releases section. A pushed tag (v1.0.0) uses that tag; a manual run creates v<version>-<commit>.
       - name: Publish to Releases
         uses: softprops/action-gh-release@v2
@@ -132,4 +147,5 @@ jobs:
           files: |
             ${{ steps.apk.outputs.name }}
             others/*
+          body_path: notes.md
           generate_release_notes: true

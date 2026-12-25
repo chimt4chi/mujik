@@ -3,6 +3,9 @@
 Written for listeners: the update window in the app shows these lines (src/changelog.ts). New lines go under a heading `## Next`,
 which gets its version number when it is committed (scripts/bump-version.mjs). Short sentences, the most interesting one first.
 
+## 1.1.72
+- Mujik asks Android for fewer permissions.
+
 ## 1.1.71
 - This window now tells you what’s new.
 
