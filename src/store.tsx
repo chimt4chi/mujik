@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { hideVideo, revealVideo, setVideoOpen, useVideoOpen, videoJumped, videoStarted } from './video';
+import { hideVideo, revealVideo, setVideoOpen, useVideoOpen, useVideosOn, videoJumped, videoStarted } from './video';
 import { AppState, DeviceEventEmitter, PermissionsAndroid, Platform } from 'react-native';
 import { API_BASE } from './config';
 import { createAudioPlayer, setAudioModeAsync, useAudioPlayerStatus } from 'expo-audio';
@@ -56,7 +56,7 @@ type Store = {
   next: () => void;
   prev: () => void;
   seek: (sec: number) => void;
-  /** the current song is playing through YouTube, so it has a video to show */
+  /** the current song is playing through YouTube, so it has a video to show, and videos are switched on */
   hasVideo: boolean;
   /** the video is on, here or on the device being controlled */
   videoOn: boolean;
@@ -689,10 +689,11 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   }, [curLiked]);
 
   // Look the music video up as soon as a song plays, so that pressing the video button switches to it without a search.
+  const videosOn = useVideosOn();
   useEffect(() => {
     const t = queueRef.current[indexRef.current];
-    if (ytMode && ytS.playing && t) void findMusicVideos(t).catch(() => {});
-  }, [ytMode, ytS.playing, curId]);
+    if (videosOn && ytMode && ytS.playing && t) void findMusicVideos(t).catch(() => {});
+  }, [videosOn, ytMode, ytS.playing, curId]);
 
   // While the video is on screen, swap the audio upload (just the cover art) for the official music video.
   const videoOpen = useVideoOpen();
@@ -825,9 +826,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     clearNav: () => setNavReq(null),
     lyricsOpen, setLyricsOpen, queueOpen, setQueueOpen, videoOn: videoOpen,
     // a song left from last time has one too, it only has to start first
-    hasVideo: ytMode || (!!resume && !!queue[index]?.yt),
+    hasVideo: videosOn && (ytMode || (!!resume && !!queue[index]?.yt)),
     showVideo: (on) => { if (on && resumeRef.current) void playAt(indexRef.current, resumeRef.current.pos); if (on) setLyricsOpen(false); setVideoOpen(on); },
-  }), [refill, refreshQueue, lyricsOpen, queueOpen, queue, index, between, playing, sounding, duration, shuffle, repeat, navReq, message, preview, favs, volume, playList, playAt, next, prev, press, toggleFav, videoOpen, ytMode, resume]);
+  }), [refill, refreshQueue, lyricsOpen, queueOpen, queue, index, between, playing, sounding, duration, shuffle, repeat, navReq, message, preview, favs, volume, playList, playAt, next, prev, press, toggleFav, videoOpen, videosOn, ytMode, resume]);
 
   return <StoreContext.Provider value={value}>{children}</StoreContext.Provider>;
 }

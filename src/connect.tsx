@@ -22,6 +22,7 @@ import { press } from './shortcuts';
 import { after } from './timers';
 import { isTV } from './tv';
 import { Art, C, IconBtn } from './ui';
+import { useVideosOn } from './video';
 
 type Repeat = 'off' | 'all' | 'one';
 type Playing = {
@@ -323,6 +324,7 @@ export function ConnectProvider({ children }: { children: React.ReactNode }) {
   }, [remote]);
 
   // What the rest of the app sees: its own player, or a view of the other device's.
+  const videosOn = useVideosOn();
   const view = useMemo<Store>(() => {
     if (!remote?.state?.track) return store;
     const st = remote.state, id = remote.id, dur = st.dur || (st.track!.ms || 0) / 1000;
@@ -343,7 +345,7 @@ export function ConnectProvider({ children }: { children: React.ReactNode }) {
       ...store,
       current: st.track!, playing: st.playing || !!st.busy, busy: !!st.busy, duration: dur, resolving: false, preview: false, queue, index, shuffle, repeat,
       // the picture belongs to the device that plays the song
-      hasVideo: st.video !== undefined, videoOn: !!st.video,
+      hasVideo: videosOn && st.video !== undefined, videoOn: !!st.video,
       showVideo: (on) => { send(id, { type: 'video', on }); if (on && Platform.OS !== 'web') store.notify(`Showing the video on ${remote.name}`); },
       togglePlay: () => send(id, { type: 'toggle' }),
       pause: () => send(id, { type: 'pause' }),
@@ -368,7 +370,7 @@ export function ConnectProvider({ children }: { children: React.ReactNode }) {
       toggleShuffle: () => order(!shuffle, repeat),
       cycleRepeat: () => order(shuffle, repeat === 'off' ? 'all' : repeat === 'all' ? 'one' : 'off'),
     };
-  }, [store, remote, theirs, send, expect]);
+  }, [store, remote, theirs, videosOn, send, expect]);
   const ready = usePublished(view);
   const value = useMemo<Connect>(() => ({ devices, remote, send, playOn, playHere, setOpen }), [devices, remote, send, playOn, playHere]);
 

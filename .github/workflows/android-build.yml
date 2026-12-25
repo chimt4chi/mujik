@@ -1,7 +1,7 @@
 # Builds the installable Android app (.apk) on a GitHub runner; no Expo account involved. It runs by itself whenever something native
 # changes on main (a package, the app version, the Expo config, a config plugin or the icons), and can also be run from the Actions tab
-# or by pushing a version tag. Every build is published in the repository's Releases section.
-# (A push that touches this file also builds, which is a way to get a fresh APK.) Ordinary code changes need no new build: they ship through the OTA update workflow to apps with the same version.
+# or by pushing a version tag. Every build is published in the repository's Releases section, and installed apps then ask their listener
+# to install it. So ordinary code changes must not build: they reach installed apps silently, through the OTA update workflow.
 # Signing: with the MUJIK_KEYSTORE_BASE64 / MUJIK_KEYSTORE_PASSWORD / MUJIK_KEY_ALIAS / MUJIK_KEY_PASSWORD repository secrets the APK is
 # signed with your real release key (needed to update an installed app and for the Play Store); without them it falls back to the
 # debug key and the run says so. Setup: docs/MOBILE.md
@@ -13,9 +13,6 @@ on:
     tags: ['v*']
     branches: [main]
     paths:
-      - App.tsx
-      - index.ts
-      - src/**
       - package.json
       - package-lock.json
       - app.json
@@ -23,7 +20,6 @@ on:
       - plugins/**
       - patches/**
       - assets/**
-      - .github/workflows/android-build.yml
 
 concurrency:
   group: android-build

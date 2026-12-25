@@ -22,7 +22,7 @@ import { MenuItem, SideMenu } from './src/SideMenu';
 import { touched } from './src/attention';
 import { after } from './src/timers';
 import { VideoScreen } from './src/VideoScreen';
-import { setPlayerOpen, setVideoOpen, useVideoOpen } from './src/video';
+import { setPlayerOpen, setVideoOpen, setVideosOn, useVideoOpen, useVideosOn } from './src/video';
 import { greeting, useBecause, useForYou, useOften, useTasteShelves } from './src/home';
 import { isTV } from './src/tv';
 import { TVLogin, TVShell } from './src/TVApp';
@@ -30,7 +30,7 @@ import { Track, UserError, albumTracks, artistCredits, resolveArtistId, artistPa
 import { StoreProvider, peek, usePick, useStore } from './src/store';
 import { ConnectProvider, RemoteBar } from './src/connect';
 import { YouTubeHost } from './src/YouTubeHost';
-import { Art, Browser, DownloadsHead, IconBtn, LyricsModal, LyricsView, NewPlaylistBox, QueuePanel, C, F, duskPair, softPair, Card, EmptyState, GreenPlay, IconName, Page, PlayBar, Pill, QuickPick, Shelf, tint, useWide, AppMark, Signature } from './src/ui';
+import { Art, Browser, DownloadsHead, IconBtn, LyricsModal, LyricsView, NewPlaylistBox, QueuePanel, C, F, duskPair, softPair, Card, EmptyState, GreenPlay, IconName, Page, PlayBar, Pill, QuickPick, Shelf, tint, Toggle, useWide, AppMark, Signature } from './src/ui';
 import { MiniPlayer, PlayerSheet } from './src/player';
 import { useSaved } from './src/saved';
 import { ReportBug, Safe } from './src/ReportBug';
@@ -412,10 +412,11 @@ function TopBar({ nav, go, onEditTastes, onShortcuts, onBug }: { nav: Nav; go: (
   const { auth } = useAuth();
   const { notify, favs } = useStore('notify', 'favs');
   const saved = useSaved();
+  const videos = useVideosOn();
   const [open, setOpen] = useState(false);
   const [checking, setChecking] = useState(false);
   const page = (label: string, icon: IconName, lib: Lib, note?: string): MenuItem => ({ label, icon, note, on: nav.tab === 'library' && nav.lib === lib, press: () => go({ tab: 'library', lib }) });
-  const check = async () => { setChecking(true); const m = await checkNow(notify); setChecking(false); setOpen(false); notify(m); };
+  const check = async () => { setChecking(true); const m = await checkNow(); setChecking(false); setOpen(false); notify(m); };
   return (
     <View style={st.topBar}>
       <IconBtn name="menu-outline" label="Menu" size={26} color={C.text} onPress={() => setOpen(true)} />
@@ -428,6 +429,7 @@ function TopBar({ nav, go, onEditTastes, onShortcuts, onBug }: { nav: Nav; go: (
           page('Queue', 'list', 'queue'),
           page('Your stats', 'stats-chart-outline', 'stats'),
           { label: 'Edit tastes', icon: 'options-outline', press: onEditTastes },
+          { label: 'Music videos', icon: 'videocam-outline', toggle: videos, stay: true, press: () => setVideosOn(!videos) },
           { label: 'Shortcuts', icon: 'flash-outline', press: onShortcuts },
           { label: 'Report a bug', icon: 'flag-outline', press: onBug },
         ]}
@@ -446,6 +448,7 @@ function AccountButton({ onShortcuts, onBug }: { onShortcuts: () => void; onBug:
   const [open, setOpen] = useState(false);
   const who = userLabel(auth?.user);
   const { notify } = useStore('notify');
+  const videos = useVideosOn();
   const [checking, setChecking] = useState(false);
   return (
     <View style={{ alignItems: 'center', paddingBottom: 12 }}>
@@ -463,11 +466,16 @@ function AccountButton({ onShortcuts, onBug }: { onShortcuts: () => void; onBug:
               <Text style={{ color: C.dim, fontSize: 11, marginTop: 6 }}>Mujik {appVersion} · {updateLabel()}</Text>
             </View>
             {Platform.OS !== 'web' && (
-              <Pressable disabled={checking} onPress={async () => { setChecking(true); const m = await checkNow(notify); setChecking(false); setOpen(false); notify(m); }} style={({ hovered }: any) => [{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 16 }, hovered && { backgroundColor: 'rgba(255,255,255,0.08)' }]}>
+              <Pressable disabled={checking} onPress={async () => { setChecking(true); const m = await checkNow(); setChecking(false); setOpen(false); notify(m); }} style={({ hovered }: any) => [{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 16 }, hovered && { backgroundColor: 'rgba(255,255,255,0.08)' }]}>
                 <Icon name="cloud-download-outline" size={20} color={C.dim} />
                 <Text style={{ color: C.text, fontSize: 15, fontWeight: '600' }}>{checking ? 'Checking…' : 'Check for updates'}</Text>
               </Pressable>
             )}
+            <Pressable accessibilityRole="switch" aria-checked={videos} accessibilityLabel="Music videos" onPress={() => setVideosOn(!videos)} style={({ hovered }: any) => [{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingVertical: 12 }, hovered && { backgroundColor: 'rgba(255,255,255,0.08)' }]}>
+              <Icon name="videocam-outline" size={20} color={C.dim} />
+              <Text style={{ flex: 1, color: C.text, fontSize: 15, fontWeight: '600' }}>Music videos</Text>
+              <Toggle on={videos} />
+            </Pressable>
             <Pressable onPress={() => { setOpen(false); onShortcuts(); }} style={({ hovered }: any) => [{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 16 }, hovered && { backgroundColor: 'rgba(255,255,255,0.08)' }]}>
               <Icon name="keypad-outline" size={20} color={C.dim} />
               <Text style={{ color: C.text, fontSize: 15, fontWeight: '600' }}>Keyboard shortcuts</Text>

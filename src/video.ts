@@ -1,6 +1,7 @@
 /** Whether the video is on screen. Songs already play through YouTube's own player; this only shows or hides it. */
 import { useSyncExternalStore } from 'react';
-import { Animated } from 'react-native';
+import { Animated, Platform } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 
 const listeners = new Set<() => void>();
 const subscribe = (l: () => void) => { listeners.add(l); return () => { listeners.delete(l); }; };
@@ -9,6 +10,21 @@ const tell = () => listeners.forEach((l) => l());
 let open = false;
 export const setVideoOpen = (v: boolean) => { if (v !== open) { open = v; tell(); } };
 export const useVideoOpen = () => useSyncExternalStore(subscribe, () => open, () => open);
+
+/** Whether this device offers videos at all: a switch in the menu, off until the listener turns it on. */
+const OFFERED = 'mujik.videos';
+let offered = false;
+export const setVideosOn = (v: boolean) => {
+  if (v === offered) return;
+  offered = v;
+  if (!v) setVideoOpen(false);
+  tell();
+  void AsyncStorage.setItem(OFFERED, v ? '1' : '0').catch(() => {});
+};
+export const useVideosOn = () => useSyncExternalStore(subscribe, () => offered, () => false);
+if (Platform.OS !== 'web' || typeof window !== 'undefined') { // not while the site is being built
+  void AsyncStorage.getItem(OFFERED).then((v) => { if (v === '1' && !offered) { offered = true; tell(); } }).catch(() => {});
+}
 
 /** The video itself is running, rather than still loading or paused. Until then the cover stays in its place. */
 let ready = false;

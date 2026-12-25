@@ -27,7 +27,7 @@ import { AppMark, C, F, IconName, Signature, Wave, fmt, setLetters, softPair, us
 import { checkNow, updateLabel } from './updates';
 import { sendReport, startBugs } from './bugs';
 import { AREAS } from './ReportBug';
-import { setVideoOpen, setVideoRect, useVideoOpen, useVideoReady } from './video';
+import { setVideoOpen, setVideoRect, setVideosOn, useVideoOpen, useVideoReady, useVideosOn } from './video';
 
 const appVersion = require('../version.json').version as string;
 const LOADING = 'Loading…';
@@ -317,6 +317,7 @@ function Account({ go }: { go: Go }) {
   const { auth } = useAuth();
   const { devices } = useConnect();
   const [msg, setMsg] = useState(''), [bug, setBug] = useState(false);
+  const videos = useVideosOn();
   return (
     <View style={{ flex: 1, gap: d(10) }}>
       <Text style={st.title}>Account</Text>
@@ -327,7 +328,8 @@ function Account({ go }: { go: Go }) {
       </Text>
       <View style={{ flexDirection: 'row', gap: d(10), marginTop: d(8) }}>
         <Button grab label="Edit tastes" icon="options-outline" onPress={go.tastes} />
-        <Button label="Check for updates" icon="cloud-download-outline" onPress={() => { setMsg('Checking…'); void checkNow(setMsg).then(setMsg); }} />
+        <Button label={`Videos: ${videos ? 'on' : 'off'}`} icon="videocam-outline" onPress={() => setVideosOn(!videos)} />
+        <Button label="Check for updates" icon="cloud-download-outline" onPress={() => { setMsg('Checking…'); void checkNow().then(setMsg); }} />
         <Button label="Report a bug" icon="flag-outline" onPress={() => setBug(!bug)} />
         <Button label="Sign out" icon="log-out-outline" onPress={() => { void signOut(); }} />
       </View>
@@ -341,8 +343,8 @@ function Account({ go }: { go: Go }) {
       )}
       {!!msg && <Text style={{ color: C.amber, fontSize: d(14) }}>{msg}</Text>}
       <Text style={{ color: C.dim, fontSize: d(13), lineHeight: d(20), marginTop: d(8) }}>
-        On the remote: red likes the song, green opens the lyrics, yellow the video, blue search. Channel up and down change the song.{'\n'}
-        On a keyboard: Space plays, Ctrl ◀ ▶ changes the song, Shift ◀ ▶ skips 10 seconds, F likes, L lyrics, V video, Q queue, / search.
+        On the remote: red likes the song, green opens the lyrics, {videos ? 'yellow the video, ' : ''}blue search. Channel up and down change the song.{'\n'}
+        On a keyboard: Space plays, Ctrl ◀ ▶ changes the song, Shift ◀ ▶ skips 10 seconds, F likes, L lyrics, {videos ? 'V video, ' : ''}Q queue, / search.
       </Text>
       <View style={{ flex: 1 }} />
       <Signature style={{ alignSelf: 'flex-start' }} />

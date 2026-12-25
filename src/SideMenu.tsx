@@ -4,17 +4,18 @@ import { Animated, Easing, Modal, Platform, Pressable, ScrollView, StyleSheet, T
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Icon } from './icon';
 import { Enter } from './motion';
-import { C, F, IconName, Signature } from './ui';
+import { C, F, IconName, Signature, Toggle } from './ui';
 
-export type MenuItem = { label: string; note?: string; icon: IconName; on?: boolean; /** keep the menu open, e.g. while checking for updates */ stay?: boolean; press: () => void };
+export type MenuItem = { label: string; note?: string; icon: IconName; on?: boolean; /** keep the menu open, e.g. while checking for updates */ stay?: boolean; /** a switch, and how it stands */ toggle?: boolean; press: () => void };
 
 function Row({ item, close }: { item: MenuItem; close: () => void }) {
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={item.label} onPress={() => { if (!item.stay) close(); item.press(); }}
+    <Pressable accessibilityRole={item.toggle === undefined ? 'button' : 'switch'} aria-checked={item.toggle} accessibilityLabel={item.label} onPress={() => { if (!item.stay) close(); item.press(); }}
       style={({ pressed, hovered }: any) => ({ flexDirection: 'row', alignItems: 'center', gap: 16, minHeight: 52, paddingHorizontal: 16, borderRadius: 20, backgroundColor: item.on ? 'rgba(255,181,71,0.14)' : pressed || hovered ? 'rgba(247,241,255,0.07)' : 'transparent' })}>
       <Icon name={item.icon} size={22} color={item.on ? C.amber : C.dim} />
       <Text numberOfLines={1} style={{ flex: 1, color: item.on ? C.amber : C.text, fontSize: 16, fontWeight: '700' }}>{item.label}</Text>
       {!!item.note && <Text style={{ color: C.dim, fontSize: 13, fontWeight: '700' }}>{item.note}</Text>}
+      {item.toggle !== undefined && <Toggle on={item.toggle} />}
     </Pressable>
   );
 }

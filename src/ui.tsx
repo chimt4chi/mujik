@@ -1374,7 +1374,17 @@ export function QueuePanel() {
     </View>
   );
 }
-/** Shows or hides the video of the song playing; absent when the song has none. */
+/** The switch at the end of a menu row. The row is what gets pressed. */
+export function Toggle({ on }: { on: boolean }) {
+  const [x] = useState(() => new Animated.Value(on ? 1 : 0));
+  useEffect(() => { const move = Animated.timing(x, { toValue: on ? 1 : 0, duration: 160, useNativeDriver: Platform.OS !== 'web' }); move.start(); return () => move.stop(); }, [on, x]);
+  return (
+    <View style={{ width: 46, height: 28, borderRadius: 14, justifyContent: 'center', paddingHorizontal: 3, backgroundColor: on ? C.green : '#4A3D6B' }}>
+      <Animated.View style={{ width: 22, height: 22, borderRadius: 11, backgroundColor: '#fff', transform: [{ translateX: x.interpolate({ inputRange: [0, 1], outputRange: [0, 18] }) }] }} />
+    </View>
+  );
+}
+/** Shows or hides the video of the song playing; absent when the song has none, or videos are switched off. */
 export function VideoButton({ size }: { size?: number }) {
   const { hasVideo, videoOn, showVideo } = useStore('hasVideo', 'videoOn', 'showVideo');
   if (!hasVideo) return null;
