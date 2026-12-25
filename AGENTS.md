@@ -40,6 +40,10 @@ Docs: https://docs.expo.dev/eas/index.md
 - Expo Go only includes its bundled native modules. After adding a library with native code, the app needs a development build: `npx expo run:ios|android` locally, or `eas build --profile development`.
 - Prefer recommended Expo modules over third-party libraries, and check your available skills before adding dependencies. Docs: https://docs.expo.dev/versions/latest/index.md
 
+## Changelog
+
+A change that listeners notice gets a line under `## Next` at the top of `CHANGELOG.md`, in their words. The commit hook puts the version number there, and the app shows the lines before it installs a new APK.
+
 ## Bugs reported in the app
 
 Listeners send reports ("Report a bug"), and the app sends the log of crashes by itself. `npm run bugs` lists the open ones, `npm run bugs -- show <id>` prints one with its log. To work through them:

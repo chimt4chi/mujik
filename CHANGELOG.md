@@ -1,0 +1,27 @@
+# What's new in Mujik
+
+Written for listeners: the update window in the app shows these lines (src/changelog.ts). New lines go under a heading `## Next`,
+which gets its version number when it is committed (scripts/bump-version.mjs). Short sentences, the most interesting one first.
+
+## 1.1.71
+- This window now tells you what’s new.
+
+## 1.1.70
+- Music videos are off. Turn them on in the menu.
+- Small updates now arrive by themselves.
+
+## 1.1.69
+- On TVs, Mujik fills the whole screen again.
+
+## 1.1.68
+- Lyrics are found for more songs.
+
+## 1.1.67
+- Search works again, with song titles in English.
+
+## 1.1.65
+- Songs start faster, and the seek bar follows the sound.
+- Free songs and your own music files play without internet.
+- Tell us when something is broken with "Report a bug".
+- The queue is shared between your devices.
+- Swipe on songs and the player, and hold the app icon for shortcuts.

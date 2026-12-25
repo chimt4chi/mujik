@@ -3,6 +3,7 @@ import React, { useEffect, useRef, useSyncExternalStore } from 'react';
 import { AppState, Linking, Platform } from 'react-native';
 import { requireOptionalNativeModule } from 'expo';
 import * as Updates from 'expo-updates';
+import { newsSince } from './changelog';
 import { useStore } from './store';
 import { UpdateModal } from './UpdateModal';
 
@@ -12,12 +13,10 @@ const RELEASES = 'https://api.github.com/repos/chimt4chi/mujik/releases/latest';
  * A newer APK in the repository's releases, or null. Release tags end in -b<build number>, which is also the APK's version code.
  * `browser`: this app is too old to install it by itself, so the download has to go through the browser.
  */
-type Apk = { build: number; version: string; mb: number; url: string; browser: boolean };
-/** The build number of the installed APK, or 0 for one from before they were numbered. */
-function installedBuild(): number {
-  if (!requireOptionalNativeModule('ExpoApplication')) return 0;
-  return Number((require('expo-application') as typeof import('expo-application')).nativeBuildVersion || 0);
-}
+type Apk = { build: number; version: string; mb: number; /** what changed since the installed one */ news: string[]; url: string; browser: boolean };
+/** The installed APK, or null for one from before they were numbered. */
+const installed = () => (requireOptionalNativeModule('ExpoApplication') ? (require('expo-application') as typeof import('expo-application')) : null);
+const installedBuild = () => Number(installed()?.nativeBuildVersion || 0);
 async function newerApk(): Promise<Apk | null> {
   if (Platform.OS !== 'android') return null;
   const r = await fetch(RELEASES, { headers: { Accept: 'application/vnd.github+json' } });
@@ -25,7 +24,7 @@ async function newerApk(): Promise<Apk | null> {
   const release = await r.json();
   const build = Number(/-b(\d+)$/.exec(release.tag_name || '')?.[1] || 0);
   const file = (release.assets as any[] | undefined)?.find((a) => a.name.endsWith('.apk'));
-  return file && build > installedBuild() ? { build, version: /^v([\d.]+)-b/.exec(release.tag_name)?.[1] ?? '', mb: Math.round((file.size || 0) / 1048576), url: file.browser_download_url, browser: !requireOptionalNativeModule('ExpoIntentLauncher') } : null;
+  return file && build > installedBuild() ? { build, version: /^v([\d.]+)-b/.exec(release.tag_name)?.[1] ?? '', mb: Math.round((file.size || 0) / 1048576), news: newsSince(release.body || '', installed()?.nativeApplicationVersion || ''), url: file.browser_download_url, browser: !requireOptionalNativeModule('ExpoIntentLauncher') } : null;
 }
 
 /** Downloads the APK and hands it to Android's installer, which asks the listener to confirm. */
@@ -126,5 +125,5 @@ export function AutoUpdate() {
     });
     return () => sub.remove();
   }, []);
-  return asked && <UpdateModal version={asked.apk.version} mb={asked.apk.mb} progress={asked.progress} onLater={() => show(null)} onUpdate={() => { void update(asked.apk, notify); }} />;
+  return asked && <UpdateModal version={asked.apk.version} mb={asked.apk.mb} news={asked.apk.news} progress={asked.progress} onLater={() => show(null)} onUpdate={() => { void update(asked.apk, notify); }} />;
 }

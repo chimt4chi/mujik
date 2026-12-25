@@ -1,6 +1,7 @@
 // Run by the pre-commit hook: raises the last number of version.json and adds it to the commit. The app, the website, the APK and the
 // Windows installer all take their version from that file. (Which updates an installed app may receive is decided by "runtimeVersion"
 // in app.json instead, so a new version number never cuts off phones that already have the app.)
+// The heading "## Next" of a committed CHANGELOG.md becomes that number.
 import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 
@@ -13,4 +14,11 @@ if (staged.length && !staged.includes('version.json')) {
   writeFileSync('version.json', JSON.stringify({ version }, null, 2) + '\n');
   git('add', 'version.json');
   console.log(`version ${version}`);
+}
+if (staged.includes('CHANGELOG.md')) {
+  const text = readFileSync('CHANGELOG.md', 'utf8'), { version } = JSON.parse(readFileSync('version.json', 'utf8'));
+  if (/^## Next\r?$/m.test(text)) {
+    writeFileSync('CHANGELOG.md', text.replace(/^## Next(\r?)$/m, `## ${version}$1`));
+    git('add', 'CHANGELOG.md');
+  }
 }
