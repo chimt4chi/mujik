@@ -59,12 +59,13 @@ export function YouTubeHost() {
   const renew = useCallback(() => { loaded.current = false; waiting.current = []; setPage((n) => n + 1); }, []);
   useEffect(() => {
     yt.reset = renew;
-    yt.send = (c) => {
-      if (!loaded.current) { waiting.current.push(c); return; }
-      const js = `run(${JSON.stringify(c)});true;`;
+    yt.run = (js) => {
+      if (!loaded.current) return false;
       if (typeof direct?.runScript === 'function') direct.runScript(js); else ref.current?.injectJavaScript(js);
+      return true;
     };
-    return () => { yt.send = () => {}; yt.reset = () => {}; };
+    yt.send = (c) => { if (!yt.run(`run(${JSON.stringify(c)});true;`)) waiting.current.push(c); };
+    return () => { yt.send = () => {}; yt.reset = () => {}; yt.run = () => false; };
   }, [renew]);
   // Shown in the player when the video is asked for; otherwise see-through. Only styles change, so the song carries on.
   const open = useVideoOpen();
@@ -93,6 +94,7 @@ export function YouTubeHost() {
         onMessage={(e: any) => {
           try {
             const m = JSON.parse(e.nativeEvent.data);
+            if (m.card) { yt.onCard(m); return; }
             if (!m.page) { yt.onEvent(m); return; }
             loaded.current = true;
             waiting.current.splice(0).forEach((c) => yt.send(c));

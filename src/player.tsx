@@ -9,6 +9,7 @@ import { DevicesButton } from './connect';
 import { Icon } from './icon';
 import { Loader } from './loading';
 import { Enter, Melt, justSwiped, useSwipe } from './motion';
+import { ShareButton } from './ShareSheet';
 import { usePick, useStore } from './store';
 import { setPlayerOpen, setVideoRect, usePlayerOpen, useVideoOpen, useVideoReady, videoScroll } from './video';
 import {
@@ -161,6 +162,7 @@ function NowPlaying({ settled, onClose }: { /** it has finished sliding in */ se
               <DevicesButton size={22} />
               <View style={{ flexDirection: 'row', gap: 12 }}>
                 <VideoButton size={22} />
+                <ShareButton t={current} size={21} />
                 <IconBtn name="list" size={22} onPress={() => setQueue(true)} />
               </View>
             </View>

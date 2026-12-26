@@ -320,12 +320,20 @@ export class YTMusic {
 
   /** The endless mix YouTube Music plays after a song: real songs that suit it, with credits, album and length. */
   async getSongRadio(videoId: string) {
-    const data = await this.makeRequest("next", { videoId, playlistId: `RDAMVM${videoId}`, params: "wAEB", isAudioOnly: true });
+    return this.queueRows(await this.makeRequest("next", { videoId, playlistId: `RDAMVM${videoId}`, params: "wAEB", isAudioOnly: true })).filter((x) => x.videoId !== videoId);
+  }
+
+  /** One recording, as the player shows it: with credits, album, cover and length. */
+  async getOne(videoId: string) {
+    return this.queueRows(await this.makeRequest("next", { videoId, isAudioOnly: true })).find((x) => x.videoId === videoId && x.title) ?? null;
+  }
+
+  private queueRows(data: any): any[] {
     const rows = data?.contents?.singleColumnMusicWatchNextResultsRenderer?.tabbedRenderer?.watchNextTabbedResultsRenderer
       ?.tabs?.[0]?.tabRenderer?.content?.musicQueueRenderer?.content?.playlistPanelRenderer?.contents || [];
     return rows.map((row: any) => {
       const v = row.playlistPanelVideoRenderer || row.playlistPanelVideoWrapperRenderer?.primaryRenderer?.playlistPanelVideoRenderer;
-      if (!v?.videoId || v.videoId === videoId) return null;
+      if (!v?.videoId) return null;
       const runs: any[] = v.longBylineText?.runs || [];
       const idOf = (r: any) => r.navigationEndpoint?.browseEndpoint?.browseId as string | undefined;
       const artists = runs.filter((r) => idOf(r)?.startsWith("UC")).map((r) => ({ name: r.text, id: idOf(r) }));

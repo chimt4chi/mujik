@@ -5,7 +5,8 @@ import { Loader } from './loading';
 import { signIn } from './auth';
 import { askedForApp } from './GetApp';
 import { Enter, Press } from './motion';
-import { AppMark, C, F, Field, Signature } from './ui';
+import { useSent } from './sent';
+import { AppMark, Art, C, F, Field, Signature } from './ui';
 
 /** Email or phone number + password. Nothing is verified, and an account is created the first time a number/address signs in. */
 export function Login() {
@@ -13,6 +14,7 @@ export function Login() {
   const [pw, setPw] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
+  const sent = useSent(), song = !askedForApp() && sent?.title ? sent : null; // came for a song that somebody shared
   const submit = async () => {
     if (busy) return;
     setBusy(true); setErr('');
@@ -26,7 +28,16 @@ export function Login() {
           <AppMark size={48} />
           <Text style={{ color: C.text, fontSize: 28, fontFamily: F.display, letterSpacing: -0.8 }}>Mujik</Text>
         </View>
-        <Text style={{ color: C.text, fontSize: 30, fontFamily: F.display, letterSpacing: -0.8 }}>{askedForApp() ? 'Sign in to get the app' : 'Sign in'}</Text>
+        {song && (
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14, padding: 12, marginBottom: 10, borderRadius: 22, backgroundColor: C.cardHover }}>
+            <Art seed={song.title} by={song.artist || song.title} size={60} radius={14} />
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text numberOfLines={1} style={{ color: C.text, fontSize: 16, fontWeight: '800' }}>{song.title}</Text>
+              <Text numberOfLines={1} style={{ color: C.dim, fontSize: 13, marginTop: 2 }}>{song.artist || 'Shared with you'}</Text>
+            </View>
+          </View>
+        )}
+        <Text style={{ color: C.text, fontSize: 30, fontFamily: F.display, letterSpacing: -0.8 }}>{askedForApp() ? 'Sign in to get the app' : song ? 'Sign in to listen' : 'Sign in'}</Text>
         <Text style={{ color: C.dim, fontSize: 14, lineHeight: 20, marginBottom: 12 }}>{askedForApp() ? 'Then pick your phone, computer or TV.' : 'Your playlists, liked songs and history are saved to your account.'} New here? Just sign in and your account is created.</Text>
         <Text style={{ color: C.dim, fontSize: 11, fontWeight: '800', letterSpacing: 1.4, marginTop: 4 }}>EMAIL OR PHONE NUMBER</Text>
         <Field value={id} onChangeText={setId} placeholder="you@example.com or +91 98765 43210"

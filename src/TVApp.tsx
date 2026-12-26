@@ -26,6 +26,8 @@ import { Focusable, listenToRemote, useRemote } from './tvfocus';
 import { AppMark, C, F, IconName, Signature, Wave, fmt, setLetters, softPair, useLong, useLyrics, useRefresh } from './ui';
 import { checkNow, updateLabel } from './updates';
 import { sendReport, startBugs } from './bugs';
+import { songLink } from './sent';
+import { rowsOf } from './qr';
 import { AREAS } from './ReportBug';
 import { artAt } from './art';
 import { setVideoOpen, setVideoRect, setVideosOn, useVideoOpen, useVideoReady, useVideosOn } from './video';
@@ -525,15 +527,41 @@ function PlayHere() {
     </View>
   );
 }
+/** A remote cannot send anything to anyone, but a phone can: it opens the song from this code. */
+function ShareCode({ t, onClose }: { t: Track; onClose: () => void }) {
+  const rows = useMemo(() => rowsOf(songLink(t, true)), [t]);
+  const close = useRef(onClose);
+  useEffect(() => { close.current = onClose; });
+  useEffect(() => pushBack(() => close.current()), []);
+  const cell = Math.floor(d(250) / rows.size), side = cell * rows.size;
+  return (
+    <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: d(44) }}>
+      <View accessibilityLabel="Code to scan with a phone" style={{ padding: cell * 4, borderRadius: d(20), backgroundColor: '#fff' }}>
+        <View style={{ width: side, height: side }}>
+          {rows.bars.map(([x, y, w]) => <View key={x + '-' + y} style={{ position: 'absolute', left: x * cell, top: y * cell, width: w * cell, height: cell, backgroundColor: '#15101E' }} />)}
+        </View>
+      </View>
+      <View style={{ width: d(330) }}>
+        <Text style={{ color: C.amber, fontSize: d(14), fontWeight: '800' }}>Share this song</Text>
+        <Text numberOfLines={2} style={{ color: C.text, fontSize: d(28), lineHeight: d(34), fontFamily: F.display, marginTop: d(6) }}>{t.title}</Text>
+        <Text numberOfLines={1} style={{ color: C.dim, fontSize: d(16), marginTop: d(2) }}>{t.artist}</Text>
+        <Text style={{ color: C.text, fontSize: d(15), lineHeight: d(22), marginTop: d(18), marginBottom: d(22) }}>Point your phone’s camera at the code. The song opens on your phone, and you can send it on from there.</Text>
+        <View style={{ flexDirection: 'row' }}><Button grab label="Done" icon="checkmark" onPress={onClose} /></View>
+      </View>
+    </View>
+  );
+}
 /** The song's colours behind the page, out to the edges of the screen. */
 const Backdrop = ({ title }: { title: string }) => <LinearGradient pointerEvents="none" colors={[softPair(title, 0.38)[0], C.bg]} locations={[0, 0.85]} style={{ position: 'absolute', top: -d(27), bottom: -d(27), left: -d(40), right: -d(40) }} />;
 function Player({ go, active, lyrics, setLyrics }: { go: Go; active: boolean; lyrics: boolean; setLyrics: (on: boolean) => void }) {
   const t = usePick((s) => s.current), hasVideo = usePick((s) => s.hasVideo);
   const liked = useLiked(t ?? NOTHING), shuffle = usePick((s) => s.shuffle), repeat = usePick((s) => s.repeat);
   const video = useVideoOpen();
+  const [code, setCode] = useState<Track | null>(null); // the song whose code is shown
   if (!t) return <Note>Nothing is playing. Press Back and pick a song.</Note>;
   if (video) return <Video />;
   if (lyrics) return <><Backdrop title={t.title} /><LyricsPage key={t.id} onClose={() => setLyrics(false)} /></>;
+  if (code) return <><Backdrop title={code.title} /><ShareCode t={code} onClose={() => setCode(null)} /></>;
   return (
     <View style={{ flex: 1, justifyContent: 'space-between' }}>
       <Backdrop title={t.title} />
@@ -560,6 +588,7 @@ function Player({ go, active, lyrics, setLyrics }: { go: Go; active: boolean; ly
         <RoundBtn quiet icon="repeat" label={repeat === 'one' ? 'Repeat one song' : 'Repeat'} on={repeat !== 'off'} one={repeat === 'one'} onPress={() => peek().cycleRepeat()} />
         <View style={[st.side, { justifyContent: 'flex-end' }]}>
           {hasVideo && <RoundBtn quiet icon="videocam-outline" label="Video" onPress={() => peek().showVideo(!peek().videoOn)} />}
+          <RoundBtn quiet icon="share-outline" label="Share" onPress={() => setCode(t)} />
           <RoundBtn quiet icon="list" label="Queue" onPress={() => go.open(UP_NEXT)} />
         </View>
       </View>

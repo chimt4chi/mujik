@@ -22,6 +22,7 @@ import { handleFeedRoutes } from "./src/routes/feed.ts";
 import { handleAccountRoutes } from "./src/routes/account.ts";
 import { handleOtaRoutes } from "./src/routes/ota.ts";
 import { handleSilence } from "./src/routes/silence.ts";
+import { handleShareRoutes } from "./src/routes/share.ts";
 
 // ─── Service Instances ──────────────────────────────────────
 
@@ -52,6 +53,10 @@ export async function handler(req: Request): Promise<Response> {
     // Accounts (sign-in, per-user data)
     const accountResponse = await handleAccountRoutes(req, pathname);
     if (accountResponse) return accountResponse;
+
+    // Links to a song
+    const shareResponse = await handleShareRoutes(pathname, searchParams, ytmusic);
+    if (shareResponse) return shareResponse;
 
     // Root - UI
     if (pathname === "/") {

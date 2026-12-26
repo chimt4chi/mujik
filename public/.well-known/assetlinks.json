@@ -1,0 +1,10 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.chimt4chi.mujik",
+      "sha256_cert_fingerprints": ["B9:A7:E4:6C:BF:8D:51:3C:07:5B:25:03:B2:6B:09:D4:F4:2F:F0:04:62:A2:91:A1:F8:CE:70:8D:8B:BE:80:4E"]
+    }
+  }
+]

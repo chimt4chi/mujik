@@ -5,6 +5,10 @@ export type YTEvent = { playing?: boolean; pos?: number; dur?: number; ended?: b
 export const yt = {
   /** assigned by the mounted host */
   send: (_c: YTCommand) => {},
+  /** assigned by the native host: runs a script in the player's page; false while there is none yet */
+  run: (_js: string): boolean => false,
+  /** assigned by draw.ts: a picture that the page has drawn */
+  onCard: (_c: { card: number; data?: string }) => {},
   /** assigned by the native host: throws the player's page away and starts a new one */
   reset: () => {},
   /** assigned by the store */

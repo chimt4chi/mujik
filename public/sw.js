@@ -27,7 +27,7 @@ async function keepFile(request) {
 
 self.addEventListener('fetch', (e) => {
   const { request } = e, url = new URL(request.url);
-  if (request.method !== 'GET' || url.origin !== self.location.origin || url.pathname.startsWith('/api/')) return;
+  if (request.method !== 'GET' || url.origin !== self.location.origin || /^\/(api|song)\//.test(url.pathname)) return;
   if (request.mode === 'navigate') {
     const online = fetch(request);
     e.waitUntil(online.then((r) => (r.ok && isPage(r) ? keepPage(r.clone()) : null)).catch(() => {}));

@@ -22,6 +22,10 @@
       "destination": "/api/[...path]"
     },
     {
+      "source": "/song/:id",
+      "destination": "/api/[...path]"
+    },
+    {
       "source": "/((?!api/).*)",
       "destination": "/index.html"
     }

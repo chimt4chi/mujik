@@ -21,6 +21,10 @@ import { artAt } from './art';
 import { Download, UserError, Credit, artistCredits, resolveArtistId, ArtistPage, Group, Playlist, SearchAll, Track, albumTracks, artistPage, artistPhoto, releaseTracks, findArtistId, playlistTracks, findCover, getLyrics, lyricScripts, lyricsIn, Lyrics, lyricsNow, findAudio, artistInfo, ArtistInfo, tasteSongs , SongStats, songStats, downloadLink, freeSongs } from './api';
 import { peek, useIsOn, useLiked, useStore } from './store';
 import { DevicesButton, deviceName, useConnect } from './connect';
+import { ShareBody, ShareButton, ShareSheet, shareBack } from './ShareSheet';
+import { canDraw } from './draw';
+import { handLink } from './hand';
+import { songLink } from './sent';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { notForMe } from './taste';
 import { addToPlaylist, createPlaylist, deletePlaylist, getPlaylists, removeFromPlaylist, usePlaylists } from './playlists';
@@ -422,11 +426,12 @@ function SongMenu({ t, nowPlaying, onRemove, open, onClose }: MenuFor & { open: 
   const fav = useLiked(t);
   const inList = React.useContext(PlaylistCtx);
   const lists = usePlaylists();
-  const [view, setView] = useState<'main' | 'playlists'>('main');
+  const [view, setView] = useState<'main' | 'playlists' | 'share'>('main');
   const close = () => { onClose(); setView('main'); };
   const done = (msg: string) => { close(); notify(msg); };
   return (
-      <Modal visible={open} transparent animationType="fade" onRequestClose={close}>
+      <Modal visible={open} transparent animationType="fade" onRequestClose={() => { if (view !== 'share' || !shareBack()) close(); }}>
+        {view === 'share' ? <ShareBody t={t} onClose={close} /> : (
         <Pressable onPress={close} style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.55)', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
           <Enter y={24} scale={0.94} ms={300} style={{ width: '100%', maxWidth: 340, maxHeight: '80%' }}>
           <Pressable onPress={() => {}} style={{ flexShrink: 1, backgroundColor: '#2B2142', borderRadius: 28, overflow: 'hidden', paddingVertical: 8, borderWidth: 1, borderColor: 'rgba(247,241,255,0.1)' }}>
@@ -444,6 +449,7 @@ function SongMenu({ t, nowPlaying, onRemove, open, onClose }: MenuFor & { open: 
                 {!nowPlaying && <MenuItem icon="play-skip-forward" label="Play next" onPress={() => { playNext(t); close(); }} />}
                 <MenuItem icon="add-circle-outline" label="Add to playlist" onPress={() => setView('playlists')} />
                 {!nowPlaying && <MenuItem icon={fav ? 'heart' : 'heart-outline'} label={fav ? 'Remove from Liked Songs' : 'Add to Liked Songs'} onPress={() => { toggleFav(t); close(); }} color={fav ? C.green : C.text} />}
+                <MenuItem icon="share-outline" label="Share" onPress={() => { if (canDraw) setView('share'); else void handLink(t.title, t.artist, songLink(t)).then(close, close); }} />
                 <DownloadItem t={t} done={done} />
                 <MenuItem icon="thumbs-down-outline" label="Not for me" onPress={() => {
                   void notForMe(t);
@@ -468,6 +474,7 @@ function SongMenu({ t, nowPlaying, onRemove, open, onClose }: MenuFor & { open: 
           </Pressable>
           </Enter>
         </Pressable>
+        )}
       </Modal>
   );
 }
@@ -1081,6 +1088,7 @@ export const setLetters = (x: Script | null, save = true) => {
   lettersSubs.forEach((f) => f());
 };
 AsyncStorage.getItem(LETTERS_KEY).then((v) => { if (v === 'latin' || v === 'deva') setLetters(v, false); }).catch(() => {});
+export const useLetters = (): Script | null => useSyncExternalStore((f) => { lettersSubs.add(f); return () => { lettersSubs.delete(f); }; }, () => letters, () => null);
 /** The current song's lyrics and which line is being sung. */
 export function useLyrics() {
   const { current, duration } = useStore('current', 'duration');
@@ -1090,7 +1098,7 @@ export function useLyrics() {
   // the version is picked again once the real length of the audio is known, or the video plays. undefined = still loading
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const own = useMemo(() => (current ? lyricsNow(current, duration) : undefined), [id, secs, got]);
-  const wanted = useSyncExternalStore((f) => { lettersSubs.add(f); return () => { lettersSubs.delete(f); }; }, () => letters, () => null);
+  const wanted = useLetters();
   const data = useMemo(() => (own && wanted ? lyricsIn(own, wanted) : own), [own, wanted]);
   const scripts = useMemo(() => (own ? lyricScripts(own) : []), [own]);
   const script = wanted && scripts.includes(wanted) ? wanted : scripts[0];
@@ -1173,6 +1181,7 @@ export function LyricsView({ onClose, withControls, fullscreen, onToggleFull }: 
   const { current, seek } = useStore('current', 'seek');
   const { data, failed, lines, offset, nudgeKey, active, refresh, scripts, script } = useLyrics();
   const { scroll, follow, hands } = useFollow();
+  const [share, setShare] = useState<number | null>(null); // the line a picture is made from
   const ys = useRef<number[]>([]);
   const opened = useRef(false);
   // on desktop the lyrics take the place of the video; on the phone they open over it and it plays on
@@ -1208,8 +1217,9 @@ export function LyricsView({ onClose, withControls, fullscreen, onToggleFull }: 
             <IconBtn name="add" size={18} color={C.text} onPress={() => nudge(0.5)} />
           </View>
         )}
+        {!!data && <IconBtn name="share-outline" label="Share the lyrics" size={20} color={C.text} onPress={() => { if (canDraw) setShare(active); else void handLink(current.title, current.artist, songLink(current)).catch(() => {}); }} />}
         {onToggleFull && <IconBtn name={fullscreen ? 'contract-outline' : 'expand-outline'} size={22} color={C.text} onPress={onToggleFull} />}
-        <IconBtn name="close" size={24} color={C.text} onPress={onClose} />
+        <IconBtn name="close" label="Close" size={24} color={C.text} onPress={onClose} />
       </View>
       <View style={{ flex: 1, minHeight: 0 }}>
         {failed ? <EmptyState icon="reader-outline" title="Couldn’t load the lyrics" text="Check your connection. Trying again…" /> : data === undefined ? <LinesGhost />
@@ -1221,7 +1231,7 @@ export function LyricsView({ onClose, withControls, fullscreen, onToggleFull }: 
                 // the further a line is from the one being sung, the fainter it gets
                 const fade = on ? 1 : Math.max(0.2, 0.62 - Math.abs(i - Math.max(active, 0)) * 0.08) * (i < active ? 0.75 : 1);
                 return (
-                  <Pressable key={i} onPress={() => seek(Math.max(0, l.t - offset))} onLayout={(e) => {
+                  <Pressable key={i} onPress={() => seek(Math.max(0, l.t - offset))} delayLongPress={380} onLongPress={canDraw && withControls ? () => setShare(i) : undefined} onLayout={(e) => {
                     ys.current[i] = e.nativeEvent.layout.y;
                     if (on && !opened.current) { opened.current = true; follow(ys.current[i], true); } // open at the line being sung
                   }}
@@ -1242,6 +1252,7 @@ export function LyricsView({ onClose, withControls, fullscreen, onToggleFull }: 
       {withControls && (
         <View style={{ paddingHorizontal: 24, paddingBottom: 16 }}><PlayerControls /></View>
       )}
+      {share !== null && <ShareSheet t={current} line={share} onClose={() => setShare(null)} />}
     </View>
   );
 }
@@ -1421,7 +1432,7 @@ export function PlayBar() {
           </Pressable>
           {current && <ArtistLinks t={current} style={s.sub} onOpen={(c) => requestOpen('artist', current, c)} />}
         </Enter>
-        {current && <Heart key={'h' + current.id} t={current} />}
+        {current && <View style={{ flexDirection: 'row' }}><Heart key={'h' + current.id} t={current} /><ShareButton t={current} size={18} /></View>}
       </View>
       <View style={{ flex: 1.4, alignItems: 'center', gap: 6, maxWidth: 640 }}>
         <Transport />

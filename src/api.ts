@@ -1046,6 +1046,23 @@ export async function audiusTrending(limit = 20): Promise<Track[]> {
   return (d.data || []).filter((a: any) => !a.is_delete && !a.is_unlisted && a.access?.stream !== false).map(trackFromAudius);
 }
 
+/** The song of a link that somebody sent (sent.ts). When it cannot be looked up, the names in the link have to do. */
+export async function sentSong(s: { id: string; title: string; artist: string }): Promise<Track> {
+  const named = { title: s.title, artist: s.artist, album: '', ms: 0 };
+  if (s.id.startsWith('audius-')) {
+    const r = await fetch(`${AUDIUS}/tracks/${s.id.slice(7)}?${AUDIUS_APP}`), a = r.ok ? (await r.json()).data : null;
+    if (a) return trackFromAudius(a);
+  } else if (s.id !== 'find') {
+    const d = await verome(`/api/song/${s.id}`).catch(() => null);
+    if (d?.song) return veromeTrack(d.song);
+    if (s.title) return { ...named, id: s.id, yt: s.id, art: `https://i.ytimg.com/vi/${s.id}/hqdefault.jpg` };
+  }
+  if (!s.title) throw new Error('no such song');
+  const want = norm(s.title), by = norm(firstArtist(s.artist));
+  const hits = await tasteSongs(`${s.title} ${firstArtist(s.artist)}`, 8).catch(() => [] as Track[]);
+  return hits.find((x) => norm(x.title) === want && norm(x.artist).includes(by)) ?? { ...named, id: `sent:${want}|${by}`, art: '' };
+}
+
 /** Popular songs that anyone may save, some of each kind; at most two by the same artist. */
 export function freeSongs(): Promise<Track[]> {
   if (!giveaways) {

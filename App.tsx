@@ -17,6 +17,7 @@ import { Enter, Glide, Melt, Pane, Press, Show } from './src/motion';
 import { pushBack } from './src/back';
 import { actFor, playerAct, press, useKeys } from './src/shortcuts';
 import { Door, useDoor } from './src/door';
+import { SentSong } from './src/SentSong';
 import { ShortcutsHelp } from './src/ShortcutsHelp';
 import { MenuItem, SideMenu } from './src/SideMenu';
 import { touched } from './src/attention';
@@ -694,6 +695,7 @@ function Shell() {
       )}
       {!wide && <PlayerSheet />}
       {!wide && <LyricsModal visible={lyricsOpen} onClose={() => setLyricsOpen(false)} />}
+      <SentSong />
       {help && <ShortcutsHelp touch={!wide} onClose={() => setHelp(false)} />}
       {bug && <ReportBug onClose={() => setBug(false)} notify={(m) => peek().notify(m)} />}
       {get && <GetApp onClose={() => setGet(false)} />}

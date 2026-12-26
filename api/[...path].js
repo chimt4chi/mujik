@@ -439,11 +439,17 @@ var YTMusic = class {
   }
   /** The endless mix YouTube Music plays after a song: real songs that suit it, with credits, album and length. */
   async getSongRadio(videoId) {
-    const data = await this.makeRequest("next", { videoId, playlistId: `RDAMVM${videoId}`, params: "wAEB", isAudioOnly: true });
+    return this.queueRows(await this.makeRequest("next", { videoId, playlistId: `RDAMVM${videoId}`, params: "wAEB", isAudioOnly: true })).filter((x) => x.videoId !== videoId);
+  }
+  /** One recording, as the player shows it: with credits, album, cover and length. */
+  async getOne(videoId) {
+    return this.queueRows(await this.makeRequest("next", { videoId, isAudioOnly: true })).find((x) => x.videoId === videoId && x.title) ?? null;
+  }
+  queueRows(data) {
     const rows = data?.contents?.singleColumnMusicWatchNextResultsRenderer?.tabbedRenderer?.watchNextTabbedResultsRenderer?.tabs?.[0]?.tabRenderer?.content?.musicQueueRenderer?.content?.playlistPanelRenderer?.contents || [];
     return rows.map((row) => {
       const v = row.playlistPanelVideoRenderer || row.playlistPanelVideoWrapperRenderer?.primaryRenderer?.playlistPanelVideoRenderer;
-      if (!v?.videoId || v.videoId === videoId) return null;
+      if (!v?.videoId) return null;
       const runs = v.longBylineText?.runs || [];
       const idOf = (r) => r.navigationEndpoint?.browseEndpoint?.browseId;
       const artists = runs.filter((r) => idOf(r)?.startsWith("UC")).map((r) => ({ name: r.text, id: idOf(r) }));
@@ -2835,6 +2841,50 @@ function handleSilence(req, searchParams) {
   });
 }
 
+// verome-api/src/routes/share.ts
+var RECORDING = /^[\w-]{11}$/;
+var known = (id) => RECORDING.test(id) && !id.startsWith("audius-");
+var escape = (s) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+var large = (url) => /googleusercontent|ggpht/.test(url) ? url.replace(/=w\d+-h\d+.*$/, "=w544-h544-l90-rj") : url;
+async function page(id, searchParams, ytmusic2) {
+  const said = (k) => (searchParams.get(k) || "").trim().slice(0, 120);
+  const wait = new Promise((done) => setTimeout(() => done(null), 3e3));
+  const song = known(id) ? await Promise.race([ytmusic2.getOne(id).catch(() => null), wait]) : null;
+  const title = said("t") || song?.title || "A song on Mujik", artist = said("a") || (song?.artists || []).map((a) => a.name).join(", ");
+  const cover = large(song?.thumbnails?.slice(-1)[0]?.url || (known(id) ? `https://i.ytimg.com/vi/${id}/hqdefault.jpg` : ""));
+  const to = "/?song=" + encodeURIComponent(id) + ["t", "a"].map((k) => said(k) && `&${k}=${encodeURIComponent(said(k))}`).join("");
+  const about = artist ? `${artist} \xB7 Listen on Mujik` : "Listen on Mujik";
+  const meta = Object.entries({
+    "og:site_name": "Mujik",
+    "og:type": "music.song",
+    "og:title": title,
+    "og:description": about,
+    "og:image": cover || "https://mujik-tau.vercel.app/icon-512.png",
+    "twitter:card": "summary",
+    "twitter:title": title,
+    "twitter:description": about
+  }).map(([k, v]) => `<meta ${k.startsWith("og:") ? "property" : "name"}="${k}" content="${escape(v)}">`).join("\n");
+  const html2 = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#15101E">
+<title>${escape(artist ? `${title} \xB7 ${artist}` : title)}</title>
+<meta name="description" content="${escape(about)}">
+${meta}
+<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#15101E;font:700 17px system-ui,sans-serif}a{color:#F7F1FF}</style>
+<script>location.replace(${JSON.stringify(to).replace(/</g, "\\u003c")})</script>
+</head><body><noscript><a href="${escape(to)}">Listen to ${escape(title)}</a></noscript></body></html>`;
+  return new Response(html2, { headers: { "Content-Type": "text/html; charset=utf-8", ...corsHeaders, ...song || !known(id) ? keepFor(7 * 86400) : {} } });
+}
+async function handleShareRoutes(pathname, searchParams, ytmusic2) {
+  const one = matchRoute(pathname, "/api/song/:id");
+  if (one) {
+    if (!known(one.id)) return json({ error: "Not a recording" }, 404);
+    const song = await ytmusic2.getOne(one.id);
+    return song ? shared({ success: true, song }, 30 * 86400) : json({ error: "Song not found" }, 404);
+  }
+  const id = matchRoute(pathname, "/song/:id")?.id ?? (pathname.startsWith("/api/[") ? searchParams.get("id") : null);
+  return id && /^[\w-]{4,60}$/.test(id) ? page(id, searchParams, ytmusic2) : null;
+}
+
 // verome-api/handler.ts
 var readLogo = null;
 var ytmusic = new YTMusic();
@@ -2851,6 +2901,8 @@ async function handler(req) {
     if (otaResponse) return otaResponse;
     const accountResponse = await handleAccountRoutes(req, pathname);
     if (accountResponse) return accountResponse;
+    const shareResponse = await handleShareRoutes(pathname, searchParams, ytmusic);
+    if (shareResponse) return shareResponse;
     if (pathname === "/") {
       return new Response(html, { headers: { "Content-Type": "text/html", ...corsHeaders } });
     }
