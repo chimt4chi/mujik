@@ -5,7 +5,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Modal, Pressable, ScrollView, Text, useWindowDimensions, View } from 'react-native';
 import { track } from './analytics';
-import { authFetch, useAuth, userLabel } from './auth';
+import { authFetch } from './auth';
 import { pushBack } from './back';
 import { platformText } from './bugs';
 import { API_BASE } from './config';
@@ -146,7 +146,6 @@ function Scan() {
 
 export function GetApp({ onClose }: { onClose: () => void }) {
   const { width } = useWindowDimensions(), roomy = width >= 680;
-  const { auth } = useAuth();
   const [pick, setPick] = useState<System>(inDesktopApp ? 'android' : here);
   const [files, setFiles] = useState<Files | null>(null);
   const close = useRef(onClose);
@@ -206,7 +205,6 @@ export function GetApp({ onClose }: { onClose: () => void }) {
                 </View>
                 {scan && <Scan />}
               </Enter>
-              <Text style={{ color: C.dim, fontSize: 13, lineHeight: 19 }}>Downloads are noted with your account{auth ? ` (${userLabel(auth.user)})` : ''}.</Text>
             </ScrollView>
           </Pressable>
         </Enter>
