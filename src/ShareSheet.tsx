@@ -7,7 +7,7 @@ import { Lyrics, Track, findCover, getLyrics, lyricsIn, lyricsNow } from './api'
 import { artAt } from './art';
 import { CARD_W, CardOf, LOOKS, cardH } from './card';
 import { Picture, canDraw, drawCard } from './draw';
-import { LINK_LABEL, WAYS, Way, handLink, handPicture } from './hand';
+import { LINK_LABEL, PAIRS, WAYS, Way, handLink, handPicture } from './hand';
 import { Icon } from './icon';
 import { Loader } from './loading';
 import { note } from './log';
@@ -20,7 +20,7 @@ import { Art, C, F, IconBtn, IconName, softPair, useLetters, useWide } from './u
 
 const MOST = 5; // lines on one picture
 const SITE = 'mujik-tau.vercel.app';
-const LABELS: Record<Way, [IconName, string]> = { picture: ['share-outline', 'Share picture'], copy: ['copy-outline', 'Copy picture'], save: ['download-outline', 'Save picture'], link: ['link-outline', LINK_LABEL] };
+const LABELS: Record<Way, [IconName, string]> = { both: ['share-outline', PAIRS ? 'Share song' : 'Share poster'], copy: ['copy-outline', 'Copy poster'], save: ['download-outline', 'Save poster'], link: ['link-outline', LINK_LABEL] };
 /** What was chosen last time is offered again. */
 const last = { look: 0, tall: false };
 
@@ -104,7 +104,7 @@ export function ShareBody({ t: song, line, onClose }: { t: Track; line?: number;
   const hand = (way: Way) => {
     note(`share ${way}`);
     const name = 'mujik-' + (t.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'song');
-    (way === 'link' ? handLink(t.title, t.artist, songLink(t)) : handPicture(way, made!.pic, name))
+    (way === 'link' ? handLink(t.title, t.artist, songLink(t)) : handPicture(way, made!.pic, name, t.title, t.artist, songLink(t)))
       .then((text) => { if (text) setSaid({ way, text, ok: true }); }, (e) => { note(`share failed: ${e?.message ?? e}`); setSaid({ way, text: 'Try again', ok: false }); });
   };
 
@@ -114,11 +114,11 @@ export function ShareBody({ t: song, line, onClose }: { t: Track; line?: number;
   const w = Math.round(Math.max(120, Math.min(room.w, room.h * ratio))), h = Math.round(w / ratio);
   const preview = (
     <View style={{ width: w, height: h, borderRadius: 22, overflow: 'hidden', backgroundColor: C.cardHover, ...(Platform.OS === 'web' ? ({ boxShadow: '0 18px 50px rgba(0,0,0,0.45)' } as object) : { elevation: 12 }) }}>
-      {!!made && made.of.tall === tall && <Image accessibilityLabel={card.lines.length ? 'The picture, with the lines you picked' : 'The picture'} source={{ uri: made.pic.uri }} fadeDuration={0} style={{ width: w, height: h }} />}
+      {!!made && made.of.tall === tall && <Image accessibilityLabel={card.lines.length ? 'The poster, with the lines you picked' : 'The poster of the song'} source={{ uri: made.pic.uri }} fadeDuration={0} style={{ width: w, height: h }} />}
       {!ready && !bad && (!made || made.of.tall !== tall) && <View style={{ position: 'absolute', top: 0, bottom: 0, left: 0, right: 0, alignItems: 'center', justifyContent: 'center' }}><Loader size={30} /></View>}
       {bad && (
         <Pressable accessibilityRole="button" onPress={() => { setFailed(null); setTries((n) => n + 1); }} style={{ position: 'absolute', top: 0, bottom: 0, left: 0, right: 0, alignItems: 'center', justifyContent: 'center', padding: 24, backgroundColor: C.cardHover }}>
-          <Text style={{ color: C.text, textAlign: 'center', fontSize: 15, lineHeight: 22 }}>The picture could not be drawn.{'\n'}<Text style={{ color: C.green, fontWeight: '800' }}>Try again</Text></Text>
+          <Text style={{ color: C.text, textAlign: 'center', fontSize: 15, lineHeight: 22 }}>The poster could not be drawn.{'\n'}<Text style={{ color: C.green, fontWeight: '800' }}>Try again</Text></Text>
         </Pressable>
       )}
     </View>
@@ -147,7 +147,7 @@ export function ShareBody({ t: song, line, onClose }: { t: Track; line?: number;
   const actions = (
     <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
       {WAYS.map((way, i) => {
-        const [icon, label] = LABELS[way], done = said?.way === way ? said : null, off = way !== 'link' && !ready, main = i === 0, color = main ? '#1A0F14' : C.text;
+        const [icon, usual] = LABELS[way], label = way === 'both' && PAIRS && card.lines.length ? 'Share lyrics' : usual, done = said?.way === way ? said : null, off = way !== 'link' && !ready, main = i === 0, color = main ? '#1A0F14' : C.text;
         return (
           <Press key={way} accessibilityRole="button" accessibilityLabel={label} disabled={off} onPress={() => hand(way)}
             style={{ flexGrow: 1, flexBasis: main && WAYS.length > 2 ? '100%' : '40%', height: 50, borderRadius: 25, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 9, backgroundColor: main ? C.green : C.cardHover, opacity: off ? 0.5 : 1 }}>
@@ -223,7 +223,7 @@ function LineList({ lines, picked, setPicked }: { lines: Line[] | undefined; pic
   const count = (lines ?? []).filter((x) => picked.includes(x.i)).length;
   const start = lines?.find((x) => x.i >= (picked[0] ?? Infinity))?.i;
   if (!lines) return <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}><Loader size={28} /></View>;
-  if (!lines.length) return <View style={{ flex: 1, justifyContent: 'center' }}><Text style={{ color: C.dim, fontSize: 15, lineHeight: 22, textAlign: 'center' }}>There are no lyrics for this song.{'\n'}You can still share its picture.</Text></View>;
+  if (!lines.length) return <View style={{ flex: 1, justifyContent: 'center' }}><Text style={{ color: C.dim, fontSize: 15, lineHeight: 22, textAlign: 'center' }}>There are no lyrics for this song.{'\n'}You can still share its poster.</Text></View>;
   const tap = (i: number) => {
     if (picked.includes(i)) { setPicked(picked.filter((x) => x !== i)); setFull(false); } else if (count >= MOST) setFull(true);
     else setPicked([...picked, i]);
@@ -231,7 +231,7 @@ function LineList({ lines, picked, setPicked }: { lines: Line[] | undefined; pic
   return (
     <View style={{ flex: 1, minHeight: 0 }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', height: 30, paddingHorizontal: 4, marginBottom: 6 }}>
-        <Text style={{ flex: 1, color: full ? C.amber : C.dim, fontSize: 13.5, fontWeight: '700' }}>{full ? `That’s all: ${MOST} lines fit on a picture` : count ? `${count} of ${MOST} lines` : `Pick up to ${MOST} lines`}</Text>
+        <Text style={{ flex: 1, color: full ? C.amber : C.dim, fontSize: 13.5, fontWeight: '700' }}>{full ? `That’s all: ${MOST} lines fit on a poster` : count ? `${count} of ${MOST} lines` : `Pick up to ${MOST} lines`}</Text>
         {count > 0 && <Pressable accessibilityRole="button" hitSlop={8} onPress={() => { setPicked([]); setFull(false); }}><Text style={{ color: C.text, fontSize: 13.5, fontWeight: '700' }}>Clear</Text></Pressable>}
       </View>
       <ScrollView ref={scroll} showsVerticalScrollIndicator={false} contentContainerStyle={{ gap: 4, paddingBottom: 24 }}>

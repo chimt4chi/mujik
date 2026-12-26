@@ -24,12 +24,16 @@ async function page(id: string, searchParams: URLSearchParams, ytmusic: YTMusic)
   const wait = new Promise<null>((done) => setTimeout(() => done(null), 3000));
   const song = known(id) ? await Promise.race([ytmusic.getOne(id).catch(() => null), wait]) : null;
   const title = said("t") || song?.title || "A song on Mujik", artist = said("a") || (song?.artists || []).map((a: any) => a.name).join(", ");
-  const cover = large(song?.thumbnails?.slice(-1)[0]?.url || (known(id) ? `https://i.ytimg.com/vi/${id}/hqdefault.jpg` : ""));
+  const own = song?.thumbnails?.slice(-1)[0] || (known(id) ? { url: `https://i.ytimg.com/vi/${id}/hqdefault.jpg`, width: 480, height: 360 } : { url: "" });
+  const cover = large(own.url);
   const to = "/?song=" + encodeURIComponent(id) + ["t", "a"].map((k) => said(k) && `&${k}=${encodeURIComponent(said(k))}`).join("");
+  // with its size, chat apps show the poster large the very first time a link is sent
+  const size = cover !== own.url ? [544, 544] : own.width && own.height ? [own.width, own.height] : null;
   const about = artist ? `${artist} · Listen on Mujik` : "Listen on Mujik";
   const meta = Object.entries({
     "og:site_name": "Mujik", "og:type": "music.song", "og:title": title, "og:description": about, "og:image": cover || "https://mujik-tau.vercel.app/icon-512.png",
-    "twitter:card": "summary", "twitter:title": title, "twitter:description": about,
+    ...(size && { "og:image:width": String(size[0]), "og:image:height": String(size[1]) }), "og:image:alt": `${title} – cover`,
+    "twitter:card": cover ? "summary_large_image" : "summary", ...(cover && { "twitter:image": cover }), "twitter:title": title, "twitter:description": about,
   }).map(([k, v]) => `<meta ${k.startsWith("og:") ? "property" : "name"}="${k}" content="${escape(v)}">`).join("\n");
   const html = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#15101E">

@@ -3,6 +3,10 @@
 Written for listeners: the update window in the app shows these lines (src/changelog.ts). New lines go under a heading `## Next`,
 which gets its version number when it is committed (scripts/bump-version.mjs). Short sentences, the most interesting one first.
 
+## 1.1.82
+- Sharing a song now sends its poster and the link together.
+- Song links show the cover large in your chats.
+
 ## 1.1.81
 - Share any song with a link. Whoever opens it can play the song right away.
 - Turn your favorite lyrics into a picture: pick up to five lines, choose a background, and post it.

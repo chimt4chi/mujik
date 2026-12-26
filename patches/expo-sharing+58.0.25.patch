@@ -1,0 +1,48 @@
+diff --git a/node_modules/expo-sharing/android/src/main/java/expo/modules/sharing/SharingModule.kt b/node_modules/expo-sharing/android/src/main/java/expo/modules/sharing/SharingModule.kt
+index 471b340..8fe9bc3 100644
+--- a/node_modules/expo-sharing/android/src/main/java/expo/modules/sharing/SharingModule.kt
++++ b/node_modules/expo-sharing/android/src/main/java/expo/modules/sharing/SharingModule.kt
+@@ -37,7 +37,7 @@ class SharingModule : Module() {
+           ?: URLConnection.guessContentTypeFromName(fileToShare.name)
+           ?: "*/*"
+         val intent = Intent.createChooser(
+-          createSharingIntent(contentUri, mimeType),
++          createSharingIntent(contentUri, mimeType, params.text),
+           params.dialogTitle
+         )
+         val resInfoList = context.packageManager.queryIntentActivities(
+@@ -57,6 +57,9 @@ class SharingModule : Module() {
+       }
+     }
+ 
++    // Mujik: tells the app that shareAsync takes `text`
++    Function("takesText") { true }
++
+     Function("getSharedPayloads") {
+       val intent = SharingSingleton.intent
+       if (intent == null) {
+@@ -114,9 +117,10 @@ class SharingModule : Module() {
+       .contains(FilePermissionService.Permission.READ)
+   }
+ 
+-  private fun createSharingIntent(uri: Uri, mimeType: String?) =
++  private fun createSharingIntent(uri: Uri, mimeType: String?, text: String?) =
+     Intent(Intent.ACTION_SEND).apply {
+       putExtra(Intent.EXTRA_STREAM, uri)
++      text?.let { putExtra(Intent.EXTRA_TEXT, it) }
+       setTypeAndNormalize(mimeType)
+       addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+     }
+diff --git a/node_modules/expo-sharing/android/src/main/java/expo/modules/sharing/SharingOptions.kt b/node_modules/expo-sharing/android/src/main/java/expo/modules/sharing/SharingOptions.kt
+index 99926bf..2d42255 100644
+--- a/node_modules/expo-sharing/android/src/main/java/expo/modules/sharing/SharingOptions.kt
++++ b/node_modules/expo-sharing/android/src/main/java/expo/modules/sharing/SharingOptions.kt
+@@ -8,5 +8,7 @@ import expo.modules.kotlin.types.OptimizedRecord
+ data class SharingOptions(
+   @Field val mimeType: String?,
+   @Field val UTI: String?,
+-  @Field val dialogTitle: String?
++  @Field val dialogTitle: String?,
++  // Mujik: words sent along with the file, such as a link
++  @Field val text: String? = null
+ ) : Record
