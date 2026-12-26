@@ -3,6 +3,9 @@
 Written for listeners: the update window in the app shows these lines (src/changelog.ts). New lines go under a heading `## Next`,
 which gets its version number when it is committed (scripts/bump-version.mjs). Short sentences, the most interesting one first.
 
+## 1.1.75
+- Fresh apps for Android, iPhone, Windows and Linux, with all the latest fixes built in.
+
 ## 1.1.74
 - Songs no longer jump back on their own.
 - Skipping songs with the phone locked no longer stops the music.

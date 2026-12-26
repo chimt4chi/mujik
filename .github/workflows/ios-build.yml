@@ -16,6 +16,7 @@ on:
       - patches/**
       - assets/**
       - .github/workflows/ios-build.yml
+      - .github/build-all
 
 concurrency:
   group: ios-build

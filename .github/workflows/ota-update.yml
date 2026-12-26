@@ -18,6 +18,8 @@ on:
       - 'api/**'
       - 'version.json'     # changes with every commit
       - '.github/workflows/android-build.yml'
+      - '.github/workflows/ios-build.yml'
+      - '.github/workflows/desktop-build.yml'
   workflow_dispatch:
 
 permissions:

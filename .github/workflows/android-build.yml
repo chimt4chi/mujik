@@ -2,6 +2,7 @@
 # changes on main (a package, the app version, the Expo config, a config plugin or the icons), and can also be run from the Actions tab
 # or by pushing a version tag. Every build is published in the repository's Releases section, and installed apps then ask their listener
 # to install it. So ordinary code changes must not build: they reach installed apps silently, through the OTA update workflow.
+# Changing .github/build-all builds the apps for every system at once.
 # Signing: with the MUJIK_KEYSTORE_BASE64 / MUJIK_KEYSTORE_PASSWORD / MUJIK_KEY_ALIAS / MUJIK_KEY_PASSWORD repository secrets the APK is
 # signed with your real release key (needed to update an installed app and for the Play Store); without them it falls back to the
 # debug key and the run says so. Setup: docs/MOBILE.md
@@ -20,6 +21,7 @@ on:
       - plugins/**
       - patches/**
       - assets/**
+      - .github/build-all
 
 concurrency:
   group: android-build

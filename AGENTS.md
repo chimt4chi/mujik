@@ -44,6 +44,8 @@ Docs: https://docs.expo.dev/eas/index.md
 
 A change that listeners notice gets a line under `## Next` at the top of `CHANGELOG.md`, in their words. The commit hook puts the version number there, and the app shows the lines before it installs a new APK.
 
+To build the apps for every system at once, add a line to `.github/build-all`. Android phones and TVs then ask to install the new version, so only do it when the owner wants that.
+
 ## Bugs reported in the app
 
 Listeners send reports ("Report a bug"), and the app sends the log of crashes by itself. `npm run bugs` lists the open ones, `npm run bugs -- show <id>` prints one with its log. To work through them:

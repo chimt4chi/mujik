@@ -1,0 +1,3 @@
+# Push a change to this file to build the apps for Android, iPhone, Windows and Linux at once (see the workflows next to it).
+# Android phones and TVs then ask their listener to install the new version, so do it only when that is wanted.
+2026-12-26: 1.1.75, the playback fixes built in
