@@ -1,0 +1,286 @@
+{
+  "id": "a3510846-2e61-d1c4-b25a-c68b7db2f609",
+  "createdAt": "2026-12-26T13:07:04.739Z",
+  "runtimeVersion": "1.1.0",
+  "launchAsset": {
+    "hash": "o1EIRi5h0cSyWsaLfbL2CWQTx4pEf4i4EkrhVuq5q9I",
+    "key": "c724856d05cdb42d42b52a94fdbcaae0",
+    "contentType": "application/javascript",
+    "url": "https://raw.githubusercontent.com/chimt4chi/mujik/ota/1.1.0/_expo/static/js/android/index-eb8003cfca3a423909a9bcd484b07db5.hbc"
+  },
+  "assets": [
+    {
+      "hash": "ef6GbC6dpTUzCAHZsWUyrduozF873rsYbZRh8y4HZNc",
+      "key": "97b4f399cad1e645c039deac29594794",
+      "fileExtension": ".wav",
+      "contentType": "application/octet-stream",
+      "url": "https://raw.githubusercontent.com/chimt4chi/mujik/ota/1.1.0/assets/97b4f399cad1e645c039deac29594794"
+    },
+    {
+      "hash": "CKnVtRPPlH4i7egemoQ72Nd2OmNETNIUhL_edmLMZUM",
+      "key": "3f78af31cca60105799838a1a7a59fbd",
+      "fileExtension": ".ttf",
+      "contentType": "font/ttf",
+      "url": "https://raw.githubusercontent.com/chimt4chi/mujik/ota/1.1.0/assets/3f78af31cca60105799838a1a7a59fbd"
+    },
+    {
+      "hash": "FvkimFh7qytGm8E8DfxtXRcbyhC60MkFOtFrwCO_cX0",
+      "key": "31b5ffea3daddc69dd01a1f3d6cf63c5",
+      "fileExtension": ".ttf",
+      "contentType": "font/ttf",
+      "url": "https://raw.githubusercontent.com/chimt4chi/mujik/ota/1.1.0/assets/31b5ffea3daddc69dd01a1f3d6cf63c5"
+    },
+    {
+      "hash": "pcrrTTlcXjLx1aMKyzgq68Zk8brf0UkxmQfyIV5OPiY",
+      "key": "140c53a7643ea949007aa9a282153849",
+      "fileExtension": ".ttf",
+      "contentType": "font/ttf",
+      "url": "https://raw.githubusercontent.com/chimt4chi/mujik/ota/1.1.0/assets/140c53a7643ea949007aa9a282153849"
+    },
+    {
+      "hash": "AriOrZGt5XENfKGO20Omllpx2TcywG8pDMB6bdJJ6Yc",
+      "key": "ca4b48e04dc1ce10bfbddb262c8b835f",
+      "fileExtension": ".ttf",
+      "contentType": "font/ttf",
+      "url": "https://raw.githubusercontent.com/chimt4chi/mujik/ota/1.1.0/assets/ca4b48e04dc1ce10bfbddb262c8b835f"
+    },
+    {
+      "hash": "lNq58dWxPqB2nRJKLaDQJDPzuZ1t6loHwERqdxWBAMA",
+      "key": "b49ae8ab2dbccb02c4d11caaacf09eab",
+      "fileExtension": ".ttf",
+      "contentType": "font/ttf",
+      "url": "https://raw.githubusercontent.com/chimt4chi/mujik/ota/1.1.0/assets/b49ae8ab2dbccb02c4d11caaacf09eab"
+    },
+    {
+      "hash": "qljzPyOaD7AvXHpsRcBD16msmgkzNYBmlOzW1O3A1qg",
+      "key": "b06871f281fee6b241d60582ae9369b9",
+      "fileExtension": ".ttf",
+      "contentType": "font/ttf",
+      "url": "https://raw.githubusercontent.com/chimt4chi/mujik/ota/1.1.0/assets/b06871f281fee6b241d60582ae9369b9"
+    },
+    {
+      "hash": "xlG4pn0xkyBvYiw8Ow-8pKLycnEIxCErUsHiouhMmzE",
+      "key": "1f77739ca9ff2188b539c36f30ffa2be",
+      "fileExtension": ".ttf",
+      "contentType": "font/ttf",
+      "url": "https://raw.githubusercontent.com/chimt4chi/mujik/ota/1.1.0/assets/1f77739ca9ff2188b539c36f30ffa2be"
+    },
+    {
+      "hash": "PQavHzHNg6znomWgFLj7Xe4Vdw7KyPelVVUZDmJ-A8I",
+      "key": "605ed7926cf39a2ad5ec2d1f9d391d3d",
+      "fileExtension": ".ttf",
+      "contentType": "font/ttf",
+      "url": "https://raw.githubusercontent.com/chimt4chi/mujik/ota/1.1.0/assets/605ed7926cf39a2ad5ec2d1f9d391d3d"
+    },
+    {
+      "hash": "BvTQCSPqJGl99d8LkphBdZkdi9JXdqAtUxu0AeOT7EI",
+      "key": "3b89dd103490708d19a95adcae52210e",
+      "fileExtension": ".ttf",
+      "contentType": "font/ttf",
+      "url": "https://raw.githubusercontent.com/chimt4chi/mujik/ota/1.1.0/assets/3b89dd103490708d19a95adcae52210e"
+    },
+    {
+      "hash": "ZPn7YjaB8RImHpovl4JngkOfOSXeqPRKV9Hk25W6bP0",
+      "key": "370dd5af19f8364907b6e2c41f45dbbf",
+      "fileExtension": ".ttf",
+      "contentType": "font/ttf",
+      "url": "https://raw.githubusercontent.com/chimt4chi/mujik/ota/1.1.0/assets/370dd5af19f8364907b6e2c41f45dbbf"
+    },
+    {
+      "hash": "MfCZwT9uS6BfG0cb8XDLVJMklHQiKRc3LePKXPKeaho",
+      "key": "adec7d6f310bc577f05e8fe06a5daccf",
+      "fileExtension": ".ttf",
+      "contentType": "font/ttf",
+      "url": "https://raw.githubusercontent.com/chimt4chi/mujik/ota/1.1.0/assets/adec7d6f310bc577f05e8fe06a5daccf"
+    },
+    {
+      "hash": "vIRLWwLT862rtRTeTgwCCCUtMSNBO9A_Yof6RGrO6Fk",
+      "key": "56c8d80832e37783f12c05db7c8849e2",
+      "fileExtension": ".ttf",
+      "contentType": "font/ttf",
+      "url": "https://raw.githubusercontent.com/chimt4chi/mujik/ota/1.1.0/assets/56c8d80832e37783f12c05db7c8849e2"
+    },
+    {
+      "hash": "fh3QPdTOkLZYBSVUzXRZ3xZxZxc4mlUvpMbVal-JM-Y",
+      "key": "e20945d7c929279ef7a6f1db184a4470",
+      "fileExtension": ".ttf",
+      "contentType": "font/ttf",
+      "url": "https://raw.githubusercontent.com/chimt4chi/mujik/ota/1.1.0/assets/e20945d7c929279ef7a6f1db184a4470"
+    },
+    {
+      "hash": "-iq30lV4GbK_5QCeRoRO-nFwzxd753NdQ6oqwSlfHVQ",
+      "key": "b4eb097d35f44ed943676fd56f6bdc51",
+      "fileExtension": ".ttf",
+      "contentType": "font/ttf",
+      "url": "https://raw.githubusercontent.com/chimt4chi/mujik/ota/1.1.0/assets/b4eb097d35f44ed943676fd56f6bdc51"
+    },
+    {
+      "hash": "YeirpaTpgf4iz3yOi82-oAR251xiw38Bv37jM2HWhCg",
+      "key": "6e435534bd35da5fef04168860a9b8fa",
+      "fileExtension": ".ttf",
+      "contentType": "font/ttf",
+      "url": "https://raw.githubusercontent.com/chimt4chi/mujik/ota/1.1.0/assets/6e435534bd35da5fef04168860a9b8fa"
+    },
+    {
+      "hash": "7xSfCL3S_wmk4shXNHa3sPP7sVtiOVSt5ZiZ5xdb7do",
+      "key": "4e85bc9ebe07e0340c9c4fc2f6c38908",
+      "fileExtension": ".ttf",
+      "contentType": "font/ttf",
+      "url": "https://raw.githubusercontent.com/chimt4chi/mujik/ota/1.1.0/assets/4e85bc9ebe07e0340c9c4fc2f6c38908"
+    },
+    {
+      "hash": "m8TZ9emU53S9w--amofadJr19QuGFHPvfRzD1vgikmc",
+      "key": "871378c6eab492a3e689a9385dc45a12",
+      "fileExtension": ".ttf",
+      "contentType": "font/ttf",
+      "url": "https://raw.githubusercontent.com/chimt4chi/mujik/ota/1.1.0/assets/871378c6eab492a3e689a9385dc45a12"
+    },
+    {
+      "hash": "P1Ad2wXHCCm7tRz-nKn_9X854GBFfCV7PM8l33Z_CHA",
+      "key": "d2285965fe34b05465047401b8595dd0",
+      "fileExtension": ".ttf",
+      "contentType": "font/ttf",
+      "url": "https://raw.githubusercontent.com/chimt4chi/mujik/ota/1.1.0/assets/d2285965fe34b05465047401b8595dd0"
+    },
+    {
+      "hash": "3Y7kA7vL9eWLd9ykrAPrr6E6KEo9h9jqnKSQQ1qG-kg",
+      "key": "1681f34aaca71b8dfb70756bca331eb2",
+      "fileExtension": ".ttf",
+      "contentType": "font/ttf",
+      "url": "https://raw.githubusercontent.com/chimt4chi/mujik/ota/1.1.0/assets/1681f34aaca71b8dfb70756bca331eb2"
+    },
+    {
+      "hash": "ZJZt2Dn4nG-sf8lZlzFLq6KOH31Si8JBJNi-tTDb9Xk",
+      "key": "528efcd7c7e59bf2b89823bb3fc11887",
+      "fileExtension": ".png",
+      "contentType": "image/png",
+      "url": "https://raw.githubusercontent.com/chimt4chi/mujik/ota/1.1.0/assets/528efcd7c7e59bf2b89823bb3fc11887"
+    },
+    {
+      "hash": "CVr36c2FQ76MqQqF8PqKXXkd8d9e7aUj09_k4WbpiTU",
+      "key": "b87d27f1b7ac6d9f4349864214738654",
+      "fileExtension": ".png",
+      "contentType": "image/png",
+      "url": "https://raw.githubusercontent.com/chimt4chi/mujik/ota/1.1.0/assets/b87d27f1b7ac6d9f4349864214738654"
+    },
+    {
+      "hash": "SYxRQBGmRqx2J6J3hQfiqlOFEOSdipXytUYPq4RnFYk",
+      "key": "0e66297d36d7f24484f3ec8a2232d6fc",
+      "fileExtension": ".ttf",
+      "contentType": "font/ttf",
+      "url": "https://raw.githubusercontent.com/chimt4chi/mujik/ota/1.1.0/assets/0e66297d36d7f24484f3ec8a2232d6fc"
+    },
+    {
+      "hash": "1cPptlO_wohuuSCp1Geqz53wjb3KPujft6x89WACB1A",
+      "key": "a1f1439e622b6998c9b639bbf0a23f01",
+      "fileExtension": ".ttf",
+      "contentType": "font/ttf",
+      "url": "https://raw.githubusercontent.com/chimt4chi/mujik/ota/1.1.0/assets/a1f1439e622b6998c9b639bbf0a23f01"
+    },
+    {
+      "hash": "lyptCYyYZ64THQ6pniIeY5drEaGdS5McLHrOUlZ05PY",
+      "key": "6586800789b30b19bbaeb349ca5d240a",
+      "fileExtension": ".ttf",
+      "contentType": "font/ttf",
+      "url": "https://raw.githubusercontent.com/chimt4chi/mujik/ota/1.1.0/assets/6586800789b30b19bbaeb349ca5d240a"
+    },
+    {
+      "hash": "7grNjSa-TbQaIm0T3zhJjS_Dz0H19u8mgO5lvAHa6_8",
+      "key": "1363130c7bdf956d164cb7e605619849",
+      "fileExtension": ".ttf",
+      "contentType": "font/ttf",
+      "url": "https://raw.githubusercontent.com/chimt4chi/mujik/ota/1.1.0/assets/1363130c7bdf956d164cb7e605619849"
+    },
+    {
+      "hash": "mLTLQoLEEGFu7r1Rcr8BBAJK_rvP6Qof4s1F9Hc8ov4",
+      "key": "e5b5fc505484ff3ca24da73cba67c660",
+      "fileExtension": ".ttf",
+      "contentType": "font/ttf",
+      "url": "https://raw.githubusercontent.com/chimt4chi/mujik/ota/1.1.0/assets/e5b5fc505484ff3ca24da73cba67c660"
+    },
+    {
+      "hash": "pzexRv4Nd__oqG480WcA3UMdOx5CDU_YDhQs1ooctQ0",
+      "key": "2f7de7a336f650f9cee5ed919cc3b003",
+      "fileExtension": ".ttf",
+      "contentType": "font/ttf",
+      "url": "https://raw.githubusercontent.com/chimt4chi/mujik/ota/1.1.0/assets/2f7de7a336f650f9cee5ed919cc3b003"
+    },
+    {
+      "hash": "GziHlKaQAgQE2zCPwJBynEzBraCAiHcVl9w_c2DqHbU",
+      "key": "5bfb4fa1f8907c768231d97bc27e8df9",
+      "fileExtension": ".ttf",
+      "contentType": "font/ttf",
+      "url": "https://raw.githubusercontent.com/chimt4chi/mujik/ota/1.1.0/assets/5bfb4fa1f8907c768231d97bc27e8df9"
+    }
+  ],
+  "metadata": {},
+  "extra": {
+    "expoClient": {
+      "name": "Mujik",
+      "slug": "mujik-app",
+      "orientation": "portrait",
+      "icon": "./assets/icon.png",
+      "userInterfaceStyle": "dark",
+      "backgroundColor": "#0a0712",
+      "ios": {
+        "supportsTablet": true,
+        "bundleIdentifier": "com.chimt4chi.mujik",
+        "buildNumber": "1"
+      },
+      "android": {
+        "adaptiveIcon": {
+          "backgroundColor": "#2A1B45",
+          "foregroundImage": "./assets/android-icon-foreground.png",
+          "backgroundImage": "./assets/android-icon-background.png",
+          "monochromeImage": "./assets/android-icon-monochrome.png"
+        },
+        "predictiveBackGestureEnabled": false,
+        "package": "com.chimt4chi.mujik",
+        "permissions": [
+          "android.permission.POST_NOTIFICATIONS",
+          "android.permission.REQUEST_INSTALL_PACKAGES",
+          "android.permission.MODIFY_AUDIO_SETTINGS",
+          "android.permission.FOREGROUND_SERVICE",
+          "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"
+        ],
+        "blockedPermissions": [
+          "android.permission.SYSTEM_ALERT_WINDOW",
+          "android.permission.READ_EXTERNAL_STORAGE",
+          "android.permission.WRITE_EXTERNAL_STORAGE"
+        ],
+        "versionCode": 1
+      },
+      "web": {
+        "favicon": "./assets/favicon.png",
+        "bundler": "metro"
+      },
+      "plugins": [
+        [
+          "expo-audio",
+          {
+            "recordAudioAndroid": false
+          }
+        ],
+        "expo-font",
+        "expo-asset",
+        "./plugins/withReleaseSigning",
+        "./plugins/withTV",
+        "./plugins/withKeys",
+        "./plugins/withIconShortcuts"
+      ],
+      "runtimeVersion": "1.1.0",
+      "updates": {
+        "checkAutomatically": "ON_LOAD",
+        "fallbackToCacheTimeout": 0,
+        "url": "https://mujik-tau.vercel.app/api/ota/manifest"
+      },
+      "version": "1.1.79",
+      "sdkVersion": "58.0.0",
+      "platforms": [
+        "ios",
+        "android",
+        "web"
+      ]
+    }
+  }
+}
