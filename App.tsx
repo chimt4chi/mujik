@@ -26,7 +26,7 @@ import { setPlayerOpen, setVideoOpen, setVideosOn, useVideoOpen, useVideosOn } f
 import { greeting, useBecause, useForYou, useOften, useTasteShelves } from './src/home';
 import { isTV } from './src/tv';
 import { TVLogin, TVShell } from './src/TVApp';
-import { Track, UserError, albumTracks, artistCredits, resolveArtistId, artistPage, audiusTrending, categorySongs, freeSongs, findArtistId, releaseTracks, search, searchAll, suggest, trending } from './src/api';
+import { Track, UserError, albumTracks, artistCredits, resolveArtistId, artistPage, audiusTrending, categorySongs, expectSearch, freeSongs, findArtistId, releaseTracks, search, searchAll, suggest, trending } from './src/api';
 import { StoreProvider, peek, usePick, useStore } from './src/store';
 import { ConnectProvider, RemoteBar } from './src/connect';
 import { YouTubeHost } from './src/YouTubeHost';
@@ -273,7 +273,7 @@ const SearchTab = memo(function SearchTab({ free }: { free?: number }) {
         <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingTop: 10, paddingBottom: 24, paddingHorizontal: 8 }}>
           {keywords(text, hints, history).map(({ q, past }, i) => (
             <Enter key={q} i={i / 2} y={6} ms={200}>
-            <Pressable accessibilityRole="button" accessibilityLabel={`Search ${q}`} onPress={() => pick(q)}
+            <Pressable accessibilityRole="button" accessibilityLabel={`Search ${q}`} onPress={() => pick(q)} onPressIn={() => expectSearch(q)}
               style={({ hovered, pressed }: any) => ({ flexDirection: 'row', alignItems: 'center', gap: 16, paddingHorizontal: 16, minHeight: 50, borderRadius: 14, backgroundColor: hovered || pressed ? 'rgba(247,241,255,0.08)' : 'transparent' })}>
               <Icon name={past ? 'time-outline' : 'search'} size={20} color={C.dim} />
               <Keyword q={q} typed={text} />
@@ -292,7 +292,7 @@ const SearchTab = memo(function SearchTab({ free }: { free?: number }) {
               <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingHorizontal: 16 }}>
                 {history.map((q) => (
                   <View key={q} style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingLeft: 16, paddingRight: 8, paddingVertical: 8, borderRadius: 999, backgroundColor: C.cardHover }}>
-                    <Pressable onPress={() => pick(q)}><Text style={{ color: C.text, fontWeight: '700', fontSize: 14 }}>{q}</Text></Pressable>
+                    <Pressable onPressIn={() => expectSearch(q)} onPress={() => pick(q)}><Text style={{ color: C.text, fontWeight: '700', fontSize: 14 }}>{q}</Text></Pressable>
                     <Pressable accessibilityLabel={`Remove ${q}`} hitSlop={8} onPress={() => saveHistory((h) => h.filter((x) => x !== q))}><Icon name="close" size={16} color={C.dim} /></Pressable>
                   </View>
                 ))}

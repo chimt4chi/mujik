@@ -40,6 +40,31 @@ __export(vercel_entry_exports, {
 });
 module.exports = __toCommonJS(vercel_entry_exports);
 
+// verome-api/src/helpers/patience.ts
+var WAIT = 2500;
+var PAUSE = 3e4;
+var Patience = class {
+  silences = 0;
+  until = 0;
+  /** The answer (JSON). Throws when there is none, at once during a pause. */
+  async ask(url, body2) {
+    for (let last = false; ; last = true) {
+      if (Date.now() < this.until) throw new Error("YouTube does not answer searches at the moment");
+      try {
+        const response = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body2), signal: AbortSignal.timeout(WAIT) });
+        if (!response.ok) throw new Error(`YouTube ${response.status}`);
+        const data = await response.json();
+        this.silences = 0;
+        return data;
+      } catch (err) {
+        const silent = err.name === "TimeoutError";
+        if (silent && ++this.silences >= 2) this.until = Date.now() + PAUSE;
+        if (silent || last) throw err;
+      }
+    }
+  }
+};
+
 // verome-api/src/services/ytmusic-parser.ts
 var people = (artists) => artists.flatMap((a) => /\s[|｜]\s/.test(a.name) ? a.name.split(/\s+[|｜]\s+/).filter(Boolean).map((name) => ({ name })) : [a]);
 function parseSearchResults(data) {
@@ -100,10 +125,22 @@ function parseTopResultCard(card) {
   const artists = artistRun ? [{ name: artistRun.text, id: artistRun.navigationEndpoint?.browseEndpoint?.browseId }] : [];
   return { title, thumbnails: [{ url: thumbnail }], videoId, browseId, artists, resultType, isTopResult: true, subtitle: subtitleText };
 }
+var suggested = (data) => (data?.contents || []).flatMap((c) => {
+  const list = Object.values(c).find((v) => Array.isArray(v?.contents));
+  return list ? suggested(list) : [c];
+});
+function parseSuggested(data, filter) {
+  const found = suggested(data).map((c) => c.musicResponsiveListItemRenderer).filter(Boolean).map((item) => {
+    const kind = item.flexColumns?.[1]?.musicResponsiveListItemFlexColumnRenderer?.text?.runs?.[0]?.text;
+    const row = parseMusicItem(item);
+    return { row, is: row.videoId ? `${kind}s`.toLowerCase() : row.browseId?.startsWith("UC") ? "artists" : row.browseId?.startsWith("MPRE") ? "albums" : "" };
+  });
+  if (filter) return found.filter((x) => x.is === filter).map((x) => x.row);
+  return found.slice(0, 1).map((x) => ({ ...x.row, isTopResult: true }));
+}
 function parseSuggestions(data) {
   const suggestions = [];
-  const contents = data?.contents?.[0]?.searchSuggestionsSectionRenderer?.contents || data?.contents || [];
-  for (const content of contents) {
+  for (const content of suggested(data)) {
     const runs = content?.searchSuggestionRenderer?.suggestion?.runs || [];
     const text2 = runs.map((r) => r.text).join("");
     if (text2) suggestions.push(text2);
@@ -118,9 +155,11 @@ function parseMusicItem(item) {
   const browseId = item.navigationEndpoint?.browseEndpoint?.browseId;
   const subtitle = item.flexColumns?.[1]?.musicResponsiveListItemFlexColumnRenderer?.text?.runs || [];
   const artists = people(subtitle.filter((r) => r.navigationEndpoint?.browseEndpoint?.browseEndpointContextSupportedConfigs?.browseEndpointContextMusicConfig?.pageType === "MUSIC_PAGE_TYPE_ARTIST").map((r) => ({ name: r.text, id: r.navigationEndpoint?.browseEndpoint?.browseId })));
-  const albumRun = subtitle.find((r) => r.navigationEndpoint?.browseEndpoint?.browseEndpointContextSupportedConfigs?.browseEndpointContextMusicConfig?.pageType === "MUSIC_PAGE_TYPE_ALBUM");
+  const others = (item.flexColumns || []).slice(1).map((c) => c.musicResponsiveListItemFlexColumnRenderer?.text?.runs || []);
+  const albumRun = others.flat().find((r) => r.navigationEndpoint?.browseEndpoint?.browseEndpointContextSupportedConfigs?.browseEndpointContextMusicConfig?.pageType === "MUSIC_PAGE_TYPE_ALBUM");
   const album = albumRun ? { name: albumRun.text, id: albumRun.navigationEndpoint?.browseEndpoint?.browseId } : void 0;
   const duration = item.fixedColumns?.[0]?.musicResponsiveListItemFixedColumnRenderer?.text?.runs?.[0]?.text || subtitle.map((r) => r.text).reverse().find((x) => /^\d+:\d{2}(:\d{2})?$/.test(x));
+  const plays = others.map((runs) => runs.map((r) => r.text).join("").match(/(?:^|• )([\d.,]+[KMB]?) plays$/)?.[1]).find(Boolean);
   return {
     title,
     thumbnails: [{ url: thumbnail }],
@@ -129,6 +168,7 @@ function parseMusicItem(item) {
     artists,
     album,
     duration,
+    plays,
     resultType: videoId ? "song" : browseId?.startsWith("UC") ? "artist" : "album"
   };
 }
@@ -148,6 +188,7 @@ function parseTwoRowItem(item) {
 var YTMusic = class {
   baseURL = "https://music.youtube.com/youtubei/v1";
   apiKey = "AIzaSyC9XL3ZjWjXClIX1FmUxJq--EohcD4_oSs";
+  searches = new Patience();
   context = {
     client: {
       hl: "en",
@@ -164,8 +205,13 @@ var YTMusic = class {
     const filterParams = this.getFilterParams(filter);
     const params = continuationToken ? { continuation: continuationToken } : filterParams ? { query: normalizedQuery, params: filterParams } : { query: normalizedQuery };
     const context = region || language ? { client: { ...this.context.client, gl: region || this.context.client.gl, hl: language || this.context.client.hl } } : this.context;
-    const data = await this.makeRequestWithContext("search", params, context);
-    return parseSearchResults(data);
+    try {
+      return parseSearchResults(await this.searches.ask(`${this.baseURL}/search?key=${this.apiKey}`, { context, ...params }));
+    } catch (err) {
+      const results = continuationToken ? [] : await this.makeRequestWithContext("music/get_search_suggestions", { input: normalizedQuery }, context).then((d) => parseSuggested(d, filter), () => []);
+      if (!results.length) throw err;
+      return { results, continuationToken: null, few: true };
+    }
   }
   /** What the catalogue calls this song, in Latin letters: the first result of the same length. */
   async usualName(song, seconds) {
@@ -196,12 +242,14 @@ var YTMusic = class {
     const singleColumn = data?.contents?.singleColumnBrowseResultsRenderer?.tabs?.[0]?.tabRenderer?.content?.sectionListRenderer?.contents;
     const twoColumnPrimary = data?.contents?.twoColumnBrowseResultsRenderer?.tabs?.[0]?.tabRenderer?.content?.sectionListRenderer?.contents;
     const twoColumnSecondary = data?.contents?.twoColumnBrowseResultsRenderer?.secondaryContents?.sectionListRenderer?.contents;
-    let title = "", artist = "", thumbnail = "", year = "";
+    let title = "", artist = "", artistId = null, thumbnail = "", year = "";
+    const idOf = (runs) => runs.find((r) => r.navigationEndpoint)?.navigationEndpoint.browseEndpoint?.browseId || null;
     const oldHeader = data?.header?.musicDetailHeaderRenderer || data?.header?.musicImmersiveHeaderRenderer || data?.header?.musicVisualHeaderRenderer;
     if (oldHeader) {
       title = oldHeader.title?.runs?.[0]?.text;
       const subtitleRuns = oldHeader.subtitle?.runs || oldHeader.straplineTextOne?.runs || [];
       artist = subtitleRuns.find((r) => r.navigationEndpoint)?.text || subtitleRuns[0]?.text;
+      artistId = idOf(subtitleRuns);
       thumbnail = oldHeader.thumbnail?.musicThumbnailRenderer?.thumbnail?.thumbnails?.slice(-1)[0]?.url || oldHeader.thumbnail?.croppedSquareThumbnailRenderer?.thumbnail?.thumbnails?.slice(-1)[0]?.url;
     }
     const primaryContents = twoColumnPrimary || singleColumn || [];
@@ -211,6 +259,7 @@ var YTMusic = class {
         title = h.title?.runs?.[0]?.text || title;
         const subtitleRuns = h.straplineTextOne?.runs || h.subtitle?.runs || [];
         artist = subtitleRuns.find((r) => r.navigationEndpoint)?.text || subtitleRuns[0]?.text || artist;
+        artistId = idOf(subtitleRuns) || artistId;
         thumbnail = h.thumbnail?.musicThumbnailRenderer?.thumbnail?.thumbnails?.slice(-1)[0]?.url || thumbnail;
         for (const run of h.subtitle?.runs || []) {
           const yearMatch = run.text?.match(/\d{4}/);
@@ -231,7 +280,7 @@ var YTMusic = class {
         if (parsed) tracks.push(parsed);
       }
     }
-    return { browseId, title, artist, thumbnail, year, trackCount: tracks.length, tracks };
+    return { browseId, title, artist, artistId, thumbnail, year, trackCount: tracks.length, tracks };
   }
   // ─── Browse: Artist ───────────────────────────────────────
   async getArtist(browseId) {
@@ -461,7 +510,7 @@ var YTMusic = class {
     const url = `${this.baseURL}/${endpoint}?key=${this.apiKey}`;
     for (let last = false; ; last = true) {
       try {
-        const response = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ context, ...params }), signal: AbortSignal.timeout(6e3) });
+        const response = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ context, ...params }), signal: AbortSignal.timeout(4e3) });
         if (response.ok) return await response.json();
         throw new Error(`YouTube Music ${response.status}`);
       } catch (err) {
@@ -530,20 +579,14 @@ var YTMusic = class {
 // verome-api/src/services/youtube-search.ts
 var ONLY = { video: "EgIQAQ%3D%3D", channel: "EgIQAg%3D%3D", playlist: "EgIQAw%3D%3D" };
 var YouTubeSearch = class {
+  searches = new Patience();
   suggestionsURL = "https://suggestqueries-clients6.youtube.com/complete/search";
   /** Throws when YouTube cannot be reached or sends something else, so that "no results" always means just that. */
   async search(kind, query, continuationToken, region) {
     if (!query && !continuationToken) throw new Error("Query is required for initial search");
     const what = continuationToken ? { continuation: continuationToken } : { query: query.normalize("NFC"), params: ONLY[kind] };
     const context = { client: { clientName: "WEB", clientVersion: "2.20251013.01.00", hl: "en", ...region ? { gl: region } : {} } };
-    const response = await fetch("https://www.youtube.com/youtubei/v1/search?prettyPrint=false", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ...what, context }),
-      signal: AbortSignal.timeout(6e3)
-    });
-    if (!response.ok) throw new Error(`YouTube ${response.status}`);
-    const data = await response.json();
+    const data = await this.searches.ask("https://www.youtube.com/youtubei/v1/search?prettyPrint=false", { ...what, context });
     const rows = data?.contents?.twoColumnSearchResultsRenderer?.primaryContents?.sectionListRenderer?.contents || data?.onResponseReceivedCommands?.flatMap((c) => c.appendContinuationItemsAction?.continuationItems || []);
     if (!rows) throw new Error("YouTube sent no results page");
     return this.read(rows, kind);
@@ -634,7 +677,7 @@ function json(data, status = 200, headers2 = {}) {
     headers: { "Content-Type": "application/json", ...corsHeaders, ...headers2 }
   });
 }
-var shared = (data, seconds, headers2 = {}) => json(data, 200, data && data.success !== false && !data.error && (data.results ?? data.data ?? data.tracks ?? [1]).length ? { ...keepFor(seconds), ...headers2 } : {});
+var shared = (data, seconds, headers2 = {}) => json(data, 200, data && data.success !== false && !data.error && !data.few && (data.results ?? data.data ?? data.tracks ?? [1]).length ? { ...keepFor(seconds), ...headers2 } : {});
 function error(message, status = 400) {
   return json({ error: message }, status);
 }
@@ -1253,7 +1296,7 @@ async function handleSearchSuggestions(searchParams, ytmusic2, youtubeSearch2) {
   if (!query) return error("Missing 'q'");
   const music = searchParams.get("music");
   const suggestions = music === "1" ? await ytmusic2.getSearchSuggestions(query) : await youtubeSearch2.getSuggestions(query);
-  return json({ suggestions, source: music === "1" ? "youtube_music" : "youtube" });
+  return json({ suggestions, source: music === "1" ? "youtube_music" : "youtube" }, 200, suggestions.length ? keepFor(86400) : {});
 }
 var KINDS = { videos: ["video"], channels: ["channel"], playlists: ["playlist"], all: ["video", "channel", "playlist"] };
 async function handleYTSearch(req, searchParams, youtubeSearch2) {
@@ -1300,19 +1343,15 @@ async function getSongComplete(videoId, ytmusic2) {
 async function getAlbumComplete(browseId, ytmusic2) {
   const album = await ytmusic2.getAlbum(browseId);
   if (!album?.title) return { success: false, error: "Album not found" };
-  let artistBrowseId = null;
-  if (album.artist) {
-    const artistSearch = await ytmusic2.search(album.artist, "artists");
-    artistBrowseId = artistSearch.results?.[0]?.browseId || null;
-  }
   return {
     success: true,
     album: { browseId: album.browseId, title: album.title, year: album.year, thumbnail: album.thumbnail, trackCount: album.trackCount },
-    artist: { name: album.artist, browseId: artistBrowseId },
+    artist: { name: album.artist, browseId: album.artistId },
     tracks: album.tracks.map((t, i) => ({
       videoId: t.videoId,
       title: t.title,
       duration: t.duration,
+      plays: t.plays,
       trackNumber: i + 1
     }))
   };
@@ -1323,7 +1362,7 @@ async function getArtistComplete(browseId, ytmusic2) {
   return {
     success: true,
     artist: { browseId: artist.browseId, name: artist.name, description: artist.description, thumbnail: artist.thumbnail, subscribers: artist.subscribers },
-    topSongs: artist.topSongs.map((s) => ({ videoId: s.videoId, title: s.title, thumbnail: s.thumbnails?.[0]?.url })),
+    topSongs: artist.topSongs.map((s) => ({ videoId: s.videoId, title: s.title, plays: s.plays, thumbnail: s.thumbnails?.[0]?.url })),
     albums: artist.albums.map((a) => ({ browseId: a.browseId, title: a.title, year: a.subtitle?.match(/\d{4}/)?.[0] || null, thumbnail: a.thumbnails?.[0]?.url })),
     singles: artist.singles.map((s) => ({ browseId: s.browseId, title: s.title, year: s.subtitle?.match(/\d{4}/)?.[0] || null, thumbnail: s.thumbnails?.[0]?.url }))
   };

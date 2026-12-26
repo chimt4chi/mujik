@@ -49,7 +49,7 @@ export async function handleSearchSuggestions(searchParams: URLSearchParams, ytm
   if (!query) return error("Missing 'q'");
   const music = searchParams.get("music");
   const suggestions = music === "1" ? await ytmusic.getSearchSuggestions(query) : await youtubeSearch.getSuggestions(query);
-  return json({ suggestions, source: music === "1" ? "youtube_music" : "youtube" });
+  return json({ suggestions, source: music === "1" ? "youtube_music" : "youtube" }, 200, suggestions.length ? keepFor(86400) : {});
 }
 
 const KINDS: Record<string, Kind[]> = { videos: ["video"], channels: ["channel"], playlists: ["playlist"], all: ["video", "channel", "playlist"] };

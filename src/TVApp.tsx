@@ -27,6 +27,7 @@ import { AppMark, C, F, IconName, Signature, Wave, fmt, setLetters, softPair, us
 import { checkNow, updateLabel } from './updates';
 import { sendReport, startBugs } from './bugs';
 import { AREAS } from './ReportBug';
+import { artAt } from './art';
 import { setVideoOpen, setVideoRect, setVideosOn, useVideoOpen, useVideoReady, useVideosOn } from './video';
 
 const appVersion = require('../version.json').version as string;
@@ -35,11 +36,6 @@ const NO_PREFS: Prefs = { languages: [], genres: [], artists: [] };
 const NOTHING: Track = { id: '', title: '', artist: '', album: '', art: '', ms: 0 };
 
 /* ---------- Pieces ---------- */
-/** The same cover, no larger than it is shown: decoding big pictures is what fills a cheap TV's memory. */
-const smaller = (u: string, px: number) => u
-  .replace(/=w\d+-h\d+/, `=w${px}-h${px}`)
-  .replace(/\/hqdefault\.jpg/, px <= 260 ? '/mqdefault.jpg' : '/hqdefault.jpg')
-  .replace(/\/\d+x\d+(bb)?(\.\w+)$/, (all, bb, ext) => (/mzstatic/.test(u) ? `/${px}x${px}${bb || ''}${ext}` : all));
 const Cover = memo(function Cover({ uri, size, title, by, round, radius = 10 }: { uri?: string; size: number; title: string; by?: string; round?: boolean; radius?: number }) {
   const [bad, setBad] = useState('');
   const [found, setFound] = useState('');
@@ -52,7 +48,7 @@ const Cover = memo(function Cover({ uri, size, title, by, round, radius = 10 }: 
   }, [missing, title, by]);
   const src = missing ? found : uri!;
   const box = { width: d(size), height: d(size), borderRadius: d(round ? size / 2 : radius), backgroundColor: C.cardHover };
-  if (src && src !== bad) return <Image source={{ uri: smaller(src, size > 150 ? 480 : 240) }} resizeMethod="resize" fadeDuration={0} onError={() => setBad(src)} style={box} />;
+  if (src && src !== bad) return <Image source={{ uri: artAt(src, size > 150 ? 480 : 226) }} resizeMethod="resize" fadeDuration={0} onError={() => setBad(src)} style={box} />;
   return <View style={[box, { alignItems: 'center', justifyContent: 'center' }]}><Icon name={round ? 'person' : 'musical-notes'} size={d(size * 0.35)} color={C.faint} /></View>;
 });
 
@@ -271,7 +267,8 @@ function Search({ go, active }: { go: Go; active: boolean }) {
   const run = (x: string) => {
     asked.current = x;
     setRes({ q: x, r: null });
-    searchAll(x).then((r) => { if (asked.current === x) setRes({ q: x, r }); }).catch(() => { if (asked.current === x) setRes({ q: x, r: null, err: true }); });
+    const show = (r: SearchAll) => { if (asked.current === x) setRes({ q: x, r }); };
+    searchAll(x).then((r) => { show(r); void r.later?.then(show); }).catch(() => { if (asked.current === x) setRes({ q: x, r: null, err: true }); });
   };
   const showing = !!res;
   useEffect(() => (showing ? pushBack(() => { asked.current = ''; setRes(null); }) : undefined), [showing]);

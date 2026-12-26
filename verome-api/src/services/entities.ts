@@ -25,18 +25,12 @@ export async function getAlbumComplete(browseId: string, ytmusic: YTMusic) {
   const album = await ytmusic.getAlbum(browseId);
   if (!album?.title) return { success: false, error: "Album not found" };
 
-  let artistBrowseId = null;
-  if (album.artist) {
-    const artistSearch = await ytmusic.search(album.artist, "artists");
-    artistBrowseId = artistSearch.results?.[0]?.browseId || null;
-  }
-
   return {
     success: true,
     album: { browseId: album.browseId, title: album.title, year: album.year, thumbnail: album.thumbnail, trackCount: album.trackCount },
-    artist: { name: album.artist, browseId: artistBrowseId },
+    artist: { name: album.artist, browseId: album.artistId },
     tracks: album.tracks.map((t: any, i: number) => ({
-      videoId: t.videoId, title: t.title, duration: t.duration, trackNumber: i + 1,
+      videoId: t.videoId, title: t.title, duration: t.duration, plays: t.plays, trackNumber: i + 1,
     })),
   };
 }
@@ -48,7 +42,7 @@ export async function getArtistComplete(browseId: string, ytmusic: YTMusic) {
   return {
     success: true,
     artist: { browseId: artist.browseId, name: artist.name, description: artist.description, thumbnail: artist.thumbnail, subscribers: artist.subscribers },
-    topSongs: artist.topSongs.map((s: any) => ({ videoId: s.videoId, title: s.title, thumbnail: s.thumbnails?.[0]?.url })),
+    topSongs: artist.topSongs.map((s: any) => ({ videoId: s.videoId, title: s.title, plays: s.plays, thumbnail: s.thumbnails?.[0]?.url })),
     albums: artist.albums.map((a: any) => ({ browseId: a.browseId, title: a.title, year: a.subtitle?.match(/\d{4}/)?.[0] || null, thumbnail: a.thumbnails?.[0]?.url })),
     singles: artist.singles.map((s: any) => ({ browseId: s.browseId, title: s.title, year: s.subtitle?.match(/\d{4}/)?.[0] || null, thumbnail: s.thumbnails?.[0]?.url })),
   };

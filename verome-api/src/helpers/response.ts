@@ -19,9 +19,9 @@ export function json(data: unknown, status = 200, headers: Record<string, string
   });
 }
 
-/** An answer that others will ask for too: kept, unless it is a failure or empty. */
+/** An answer that others will ask for too: kept, unless it is a failure, empty or a makeshift one (`few`). */
 export const shared = (data: any, seconds: number, headers: Record<string, string> = {}): Response =>
-  json(data, 200, data && data.success !== false && !data.error && (data.results ?? data.data ?? data.tracks ?? [1]).length ? { ...keepFor(seconds), ...headers } : {});
+  json(data, 200, data && data.success !== false && !data.error && !data.few && (data.results ?? data.data ?? data.tracks ?? [1]).length ? { ...keepFor(seconds), ...headers } : {});
 
 export function error(message: string, status = 400): Response {
   return json({ error: message }, status);

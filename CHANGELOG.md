@@ -3,6 +3,12 @@
 Written for listeners: the update window in the app shows these lines (src/changelog.ts). New lines go under a heading `## Next`,
 which gets its version number when it is committed (scripts/bump-version.mjs). Short sentences, the most interesting one first.
 
+## 1.1.80
+- Search results show up in about half the time.
+- Covers load much faster and use less data.
+- Search keeps working when YouTube is slow to answer.
+- Songs now show how often they were played on YouTube Music.
+
 ## 1.1.79
 - On the website and in the desktop app, play and pause on the lock screen and on your keyboard now always do what you press.
 - Previous and next work there too, and the lock screen shows the song’s own name and cover.

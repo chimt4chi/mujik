@@ -3,11 +3,13 @@
  * Handles search, browse, and player requests to YouTube Music's internal API
  */
 
-import { people, parseSearchResults, parseSuggestions, parseMusicItem, parseTwoRowItem } from "./ytmusic-parser.ts";
+import { Patience } from "../helpers/patience.ts";
+import { people, parseSearchResults, parseSuggestions, parseSuggested, parseMusicItem, parseTwoRowItem } from "./ytmusic-parser.ts";
 
 export class YTMusic {
   private baseURL = "https://music.youtube.com/youtubei/v1";
   private apiKey = "AIzaSyC9XL3ZjWjXClIX1FmUxJq--EohcD4_oSs";
+  private searches = new Patience();
   private context = {
     client: {
       hl: "en",
@@ -35,8 +37,14 @@ export class YTMusic {
       ? { client: { ...this.context.client, gl: region || this.context.client.gl, hl: language || this.context.client.hl } }
       : this.context;
 
-    const data = await this.makeRequestWithContext("search", params, context);
-    return parseSearchResults(data);
+    try {
+      return parseSearchResults(await this.searches.ask(`${this.baseURL}/search?key=${this.apiKey}`, { context, ...params }));
+    } catch (err) {
+      // The suggestions still come when searches do not, and with them the few best songs and artists.
+      const results = continuationToken ? [] : await this.makeRequestWithContext("music/get_search_suggestions", { input: normalizedQuery }, context).then((d) => parseSuggested(d, filter), () => []);
+      if (!results.length) throw err;
+      return { results, continuationToken: null, few: true };
+    }
   }
 
   /** What the catalogue calls this song, in Latin letters: the first result of the same length. */
@@ -75,7 +83,8 @@ export class YTMusic {
     const twoColumnPrimary = data?.contents?.twoColumnBrowseResultsRenderer?.tabs?.[0]?.tabRenderer?.content?.sectionListRenderer?.contents;
     const twoColumnSecondary = data?.contents?.twoColumnBrowseResultsRenderer?.secondaryContents?.sectionListRenderer?.contents;
 
-    let title = "", artist = "", thumbnail = "", year = "";
+    let title = "", artist = "", artistId: string | null = null, thumbnail = "", year = "";
+    const idOf = (runs: any[]) => runs.find((r: any) => r.navigationEndpoint)?.navigationEndpoint.browseEndpoint?.browseId || null;
 
     const oldHeader = data?.header?.musicDetailHeaderRenderer ||
       data?.header?.musicImmersiveHeaderRenderer ||
@@ -85,6 +94,7 @@ export class YTMusic {
       title = oldHeader.title?.runs?.[0]?.text;
       const subtitleRuns = oldHeader.subtitle?.runs || oldHeader.straplineTextOne?.runs || [];
       artist = subtitleRuns.find((r: any) => r.navigationEndpoint)?.text || subtitleRuns[0]?.text;
+      artistId = idOf(subtitleRuns);
       thumbnail = oldHeader.thumbnail?.musicThumbnailRenderer?.thumbnail?.thumbnails?.slice(-1)[0]?.url ||
         oldHeader.thumbnail?.croppedSquareThumbnailRenderer?.thumbnail?.thumbnails?.slice(-1)[0]?.url;
     }
@@ -96,6 +106,7 @@ export class YTMusic {
         title = h.title?.runs?.[0]?.text || title;
         const subtitleRuns = h.straplineTextOne?.runs || h.subtitle?.runs || [];
         artist = subtitleRuns.find((r: any) => r.navigationEndpoint)?.text || subtitleRuns[0]?.text || artist;
+        artistId = idOf(subtitleRuns) || artistId;
         thumbnail = h.thumbnail?.musicThumbnailRenderer?.thumbnail?.thumbnails?.slice(-1)[0]?.url || thumbnail;
         for (const run of (h.subtitle?.runs || [])) {
           const yearMatch = run.text?.match(/\d{4}/);
@@ -118,7 +129,7 @@ export class YTMusic {
       }
     }
 
-    return { browseId, title, artist, thumbnail, year, trackCount: tracks.length, tracks };
+    return { browseId, title, artist, artistId, thumbnail, year, trackCount: tracks.length, tracks };
   }
 
   // ─── Browse: Artist ───────────────────────────────────────
@@ -388,7 +399,7 @@ export class YTMusic {
     // Now and then it does not answer, or with an error page: asking once more usually helps.
     for (let last = false; ; last = true) {
       try {
-        const response = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ context, ...params }), signal: AbortSignal.timeout(6000) });
+        const response = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ context, ...params }), signal: AbortSignal.timeout(4000) });
         if (response.ok) return await response.json();
         throw new Error(`YouTube Music ${response.status}`);
       } catch (err) {

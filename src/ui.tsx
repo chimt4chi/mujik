@@ -1,6 +1,6 @@
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
-  Animated, Easing, FlatList, Image, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions,
+  Animated, Easing, FlatList, Image, Linking, Modal, PixelRatio, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions,
   type ImageStyle, type PressableProps, type StyleProp, type ViewStyle,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -17,6 +17,7 @@ import { pushBack } from './back';
 import { after } from './timers';
 import { d, isTV } from './tv';
 import { SCRIPT_NAMES, Script } from './translit';
+import { artAt } from './art';
 import { Download, UserError, Credit, artistCredits, resolveArtistId, ArtistPage, Group, Playlist, SearchAll, Track, albumTracks, artistPage, artistPhoto, releaseTracks, findArtistId, playlistTracks, findCover, getLyrics, lyricScripts, lyricsIn, Lyrics, lyricsNow, findAudio, artistInfo, ArtistInfo, tasteSongs , SongStats, songStats, downloadLink, freeSongs } from './api';
 import { peek, useIsOn, useLiked, useStore } from './store';
 import { DevicesButton, deviceName, useConnect } from './connect';
@@ -92,6 +93,11 @@ export const tint = (seed: string) => duskPair(seed)[0];
 export const fmt = (s: number) => (isFinite(s) && s > 0 ? `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}` : '0:00');
 
 /* ---------- Artwork (generated tile when there is no cover) ---------- */
+/** A cover for a place this large. (Three dots to a point, as on some phones, look no better here than two.) */
+const forPlace = (u: string, size: number) => {
+  const px = size > 200 ? 0 : [120, 226, 302].find((x) => x >= size * Math.min(PixelRatio.get(), 2) * 0.9);
+  return px ? artAt(u, px) : u;
+};
 export function Art({ uri: own, size, seed = '', by, round, radius }: { uri?: string; size: number; seed?: string; round?: boolean; radius?: number;
   /** The artist, for a song: lets a missing cover be looked up by name. */
   by?: string }) {
@@ -110,7 +116,12 @@ export function Art({ uri: own, size, seed = '', by, round, radius }: { uri?: st
   const uri = missing && found.key === key ? found.uri : own;
   const r = round ? size / 2 : (radius ?? Math.round(size * 0.22));
   if (uri && failed !== uri) {
-    return <Image source={{ uri }} onError={() => setFailed(uri)} style={{ width: size, height: size, borderRadius: r, backgroundColor: C.cardHover }} />;
+    const box = { width: size, height: size, borderRadius: r, backgroundColor: C.cardHover }, small = artAt(uri, 120);
+    const fits = forPlace(uri, size), src = failed === fits ? uri : fits; // not to be had in this size: the usual one
+    const cover = <Image source={{ uri: src }} onError={() => setFailed(src)} style={size > 200 ? StyleSheet.absoluteFill : box} />;
+    if (size <= 200) return cover;
+    // the small one from the list is here already: it stands in until the large one has loaded
+    return <View style={[box, { overflow: 'hidden' }]}>{small !== uri && <Image source={{ uri: small }} style={StyleSheet.absoluteFill} />}{cover}</View>;
   }
   return (
     <LinearGradient colors={softPair(seed, 0.65)} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}
@@ -184,7 +195,7 @@ export function Equalizer({ active }: { active: boolean }) {
   );
 }
 
-function Skeleton() {
+function Skeleton({ rows = 8 }: { rows?: number }) {
   const [o] = useState(() => new Animated.Value(0.3));
   useEffect(() => {
     const l = Animated.loop(Animated.sequence([
@@ -195,7 +206,7 @@ function Skeleton() {
   }, [o]);
   return (
     <View style={{ paddingTop: 8 }}>
-      {Array.from({ length: 8 }).map((_, i) => (
+      {Array.from({ length: rows }).map((_, i) => (
         <Animated.View key={i} style={[s.trackRow, { opacity: o }]}>
           <View style={{ width: 44, height: 44, borderRadius: 4, backgroundColor: '#2B2142' }} />
           <View style={{ flex: 1, gap: 8 }}>
@@ -532,7 +543,7 @@ const TrackRow = memo(function TrackRow({ t, i, tracks, wide }: { t: Track; i: n
             <View style={s.under}><Mark id={t.id} /><View style={{ flex: 1, minWidth: 0 }}><ArtistLink t={t} style={s.sub} /></View></View>
           </View>
           {wide && <AlbumLink t={t} />}
-          {(wide || !!stats?.views) && <Text style={[s.sub, { marginTop: 0, minWidth: wide ? 110 : 0, textAlign: 'right', fontVariant: ['tabular-nums'] }]}>{stats?.views ? `${stats.views}${wide ? ' views' : ''}` : ''}</Text>}
+          {(wide || !!stats?.plays) && <Text style={[s.sub, { marginTop: 0, minWidth: wide ? 110 : 0, textAlign: 'right', fontVariant: ['tabular-nums'] }]}>{stats?.plays ? `${stats.plays}${wide ? ' plays' : ''}` : ''}</Text>}
           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 2, ...(wide ? { width: 134 } : null) }}>
             {(hovered || fav || !wide) && <Heart t={t} />}
             {/* always mounted, only faded: unmounting would close the menu, since opening it moves the pointer off the row */}
@@ -632,7 +643,11 @@ export function Browser({ root, empty, header }: { root: Page | null; empty?: Re
     if (!page) return;
     let live = true;
     page.load()
-      .then((r) => { if (live) setRes({ page, items: r, err: '' }); })
+      .then((r) => {
+        if (!live) return;
+        setRes({ page, items: r, err: '' });
+        if ('all' in r) void r.all.later?.then((all) => { if (live) setRes({ page, items: { all }, err: '' }); });
+      })
       .catch((e) => { if (live) setRes({ page, items: null, err: e instanceof UserError ? e.message : 'Check your connection and try again.' }); });
     return () => { live = false; };
   }, [page, tries, changed]);
@@ -846,6 +861,7 @@ function AllResults({ r, open }: { r: SearchAll; open: (g: Group) => void }) {
   const topPhoto = useArtistPhoto(topA?.art ? undefined : topA?.id, topA?.art ? undefined : topA?.title); // hooks must run before any early return
   if (!topT && !topA && !r.songs.length) return <EmptyState icon="search" title="No results" text="Try a different spelling or fewer words." />;
   const photo = topA ? topA.art || topPhoto : topT?.art;
+  const coming = !!r.later && !!topT && r.songs.length < 2; // more songs are on their way, and take their places at once
   const artists = r.artists.filter((g) => g.id !== topA?.id);
   const more = (
     <>
@@ -867,6 +883,7 @@ function AllResults({ r, open }: { r: SearchAll; open: (g: Group) => void }) {
         </Pressable>
       )}
       {r.songs.slice(0, 6).map((t, i) => <Enter key={t.id + i} i={i}><SongRow t={t} /></Enter>)}
+      {coming && <Skeleton rows={5} />}
       {more}
     </View>
   );
@@ -892,10 +909,10 @@ function AllResults({ r, open }: { r: SearchAll; open: (g: Group) => void }) {
             </Pressable>
           </Enter>
         )}
-        {!!songs.length && (
+        {(!!songs.length || coming) && (
           <View style={{ flex: 3, minWidth: 0 }}>
             <SectionTitle>Songs</SectionTitle>
-            {songs.map((t, i) => <Enter key={t.id + i} i={i + 1}><SongRow t={t} /></Enter>)}
+            {coming ? <Skeleton rows={4} /> : songs.map((t, i) => <Enter key={t.id + i} i={i + 1}><SongRow t={t} /></Enter>)}
           </View>
         )}
       </View>

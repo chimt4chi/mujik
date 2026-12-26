@@ -53,7 +53,8 @@ async function veromeOnce(path: string, params: Record<string, string | number>,
   const done = after(timeoutMs, () => ctl.abort());
   try {
     // always English: left alone the server picks the language of the listener's country, and names stop matching
-    const qs = new URLSearchParams(Object.entries({ language: 'en', ...params }).map(([k, v]) => [k, String(v)]));
+    // and a search written the same way every time finds the answer somebody else has got already
+    const qs = new URLSearchParams(Object.entries({ language: 'en', ...params }).map(([k, v]) => [k, k === 'q' ? tidy(String(v)) : String(v)]));
     const r = await fetch(`${VEROME}${path}?${qs}`, { signal: ctl.signal });
     if (!r.ok) throw new Error(`Verome API error ${r.status}`);
     return await r.json();
@@ -63,7 +64,7 @@ async function veromeOnce(path: string, params: Record<string, string | number>,
 /** YouTube Music returns 60px thumbnails (…=w60-h60-…); the same URL serves larger sizes when the size is rewritten. */
 const hqArt = (u?: string) => (u || '').replace(/=w\d+-h\d+/, '=w544-h544').replace(/\/(default|mqdefault|hqdefault)\.jpg/, '/hqdefault.jpg');
 
-const veromeTrack = (x: any): Track => ({
+const veromeTrack = (x: any): Track => (notePlays(x), {
   id: x.videoId, yt: x.videoId, title: x.title || x.name || '',
   artist: x.artist || (x.artists || []).map((a: any) => a.name).join(', '), album: (typeof x.album === 'string' ? x.album : x.album?.name) || '',
   art: hqArt(x.thumbnails?.[x.thumbnails.length - 1]?.url || x.thumbnail), ms: durSecs(x.duration) * 1000,
@@ -222,7 +223,8 @@ function cachedSearch<T>(key: string, gen: number, make: () => Promise<T>): Prom
   if (searchCache.size > 60) searchCache.delete(searchCache.keys().next().value!);
   return p;
 }
-const searchKey = (kind: string, q: string) => kind + ':' + q.trim().toLowerCase().replace(/\s+/g, ' ');
+const tidy = (q: string) => q.trim().toLowerCase().replace(/\s+/g, ' ');
+const searchKey = (kind: string, q: string) => kind + ':' + tidy(q);
 
 export function trackFromRecording(r: any): Track {
   const rel = (r.releases || [])[0];
@@ -514,53 +516,74 @@ const artistGroup = (a: any): Group => ({
   sub: [a.type, a.country, a.disambiguation].filter(Boolean).join(' • ') || 'Artist', art: '',
 });
 
-export type SearchAll = { top: { track?: Track; artist?: Group }; songs: Track[]; artists: Group[]; albums: Group[] };
+export type SearchAll = {
+  top: { track?: Track; artist?: Group }; songs: Track[]; artists: Group[]; albums: Group[];
+  /** The same with what takes longer to find: albums, and more songs of the artist. */ later?: Promise<SearchAll>;
+};
 
 /** Spotify-style "All" search: a Top result, then Songs, Artists and Albums sections. */
 export function searchAll(q: string): Promise<SearchAll> {
+  const key = searchKey('all', q), hit = searchCache.get(key);
+  if (hit) return hit;
   const gen = nextSearch();
-  return cachedSearch(searchKey('all', q), gen, () => searchAllNow(q, { gen }));
+  const p = cachedSearch(key, gen, () => searchAllNow(q, { gen }));
+  p.then(async (r) => { const all = await r.later; if (all && searchCache.get(key) === p) searchCache.set(key, Promise.resolve(all)); }).catch(() => {});
+  return p;
 }
+/** Starts a search while the finger is still on it. */
+export const expectSearch = (q: string): void => { if (tidy(q).length > 1) void searchAll(q).catch(() => {}); };
+const soon = <T,>(p: Promise<T>, ms: number): Promise<T | undefined> => Promise.race([p, sleep(ms).then(() => undefined)]);
 
 async function searchAllNow(q: string, o: MbOpts, final = false): Promise<SearchAll> {
   const hints = final ? Promise.resolve([]) : suggest(q);
-  const [songs, artists, albums, card] = await Promise.all([
-    ytSongs(q).catch(() => [] as Track[]),
-    ytArtists(q).catch(() => [] as Group[]),
-    ytAlbums(q).catch(() => [] as Group[]),
-    verome('/api/search', { q, fallback: 0 }).then((d) => (d.results || []).find((x: any) => x.isTopResult)).catch(() => undefined),
-  ]);
-  const full = final ? '' : await completed(q, [...headlines(songs), ...artists.slice(0, 2).map((a) => a.title)], hints);
+  const people = ytArtists(q).catch(() => [] as Group[]), records = ytAlbums(q).catch(() => [] as Group[]);
+  const card = verome('/api/search', { q, fallback: 0 }).then((d) => (d.results || []).find((x: any) => x.isTopResult)).catch(() => undefined);
+  // the artist's name was searched for, most likely: their page is fetched while the rest arrives
+  void people.then((a) => { if (a[0] && sameName(q, a[0].title)) void artistData(a[0].id).catch(() => {}); });
+  const songs = await ytSongs(q).catch(() => [] as Track[]);
+  // One slow answer out of four does not hold back the songs.
+  const [artists, best] = await Promise.all(songs.length ? [soon(people, 600), soon(card, 600)] : [people, card]);
+  const full = final ? '' : await completed(q, [...headlines(songs), ...(artists ?? []).slice(0, 2).map((a) => a.title)], soon(hints, 600).then((x) => x ?? []));
   if (full) return searchAllNow(full, o, true);
-  if (!songs.length && !artists.length) return searchAllElsewhere(q, o);
-  const first = artists[0];
+  if (!songs.length && !artists?.length) return searchAllElsewhere(q, o);
+  const later = (async (): Promise<SearchAll> => {
+    const [who, top, albums] = await Promise.all([people, card, records]);
+    const found = arrange(q, songs, who, top), artist = found.top.artist;
+    if (artist) {
+      // An album search for an artist's name returns odd singles and live cuts; their own page lists the real albums.
+      const own = await artistData(artist.id).then((d) => recordsOf(d, artist.title)).catch(() => [] as Group[]);
+      return { ...found, albums: (own.length ? own : albums).slice(0, 10) };
+    }
+    const more = coversOf(songs).length ? await ytSongs(firstArtist(songs[0].artist)).catch(() => [] as Track[]) : [];
+    return { ...arrange(q, songs, who, top, more), albums: albums.slice(0, 8) };
+  })();
+  return { ...arrange(q, songs, artists ?? [], best), later };
+}
+/** A song's title mostly finds covers of it. These are they, when there are more than two. */
+function coversOf(songs: Track[]): Track[] {
+  const by = norm(firstArtist(songs[0]?.artist ?? '')), title = norm(songs[0]?.title ?? '');
+  const covers = title ? songs.filter((t) => norm(t.title).startsWith(title) && norm(firstArtist(t.artist)) !== by) : [];
+  return covers.length > 2 ? covers : [];
+}
+/** What was found, the way it is shown. `more`: other songs of the artist of the best match, for the places of its many covers;
+ * until they are known those places stay empty. */
+function arrange(q: string, songs: Track[], artists: Group[], card: any, more?: Track[]): SearchAll {
+  const first = artists[0], hit = songs[0];
   // One entry per name, and no faceless look-alike channels ("Juice WRLD Type Beat").
   const names = new Set<string>();
   const people = artists.filter((a, i) => { const k = norm(a.title) || a.title; return (i === 0 || (!!a.art && !/\btype beats?\b/i.test(a.title))) && !names.has(k) && !!names.add(k); }).slice(0, 6);
   // The artist is the top result when YouTube Music says so, or when the search is their name and not also the top song's title.
   const isArtist = !!first && (card?.resultType === 'artist' ? sameName(card.title || '', first.title)
     : sameName(q, first.title) && !(songs[0] && sameName(q, songs[0].title)));
-  if (!isArtist) {
-    const hit = songs[0];
-    if (!hit) return { top: { artist: first }, songs: [], artists: people, albums: albums.slice(0, 8) };
-    // A song's title mostly finds covers of it: keep two, then the artist's other popular songs (the Songs filter still lists every version).
-    const by = norm(firstArtist(hit.artist)), title = norm(hit.title);
-    const isCover = (t: Track) => !!title && norm(t.title).startsWith(title) && norm(firstArtist(t.artist)) !== by;
-    let list = songs;
-    if (songs.filter(isCover).length > 2) {
-      const others = (await ytSongs(firstArtist(hit.artist)).catch(() => [] as Track[])).filter((t) => norm(t.artist).includes(by) && !songs.some((x) => x.id === t.id || norm(x.title) === norm(t.title)));
-      let covers = 0;
-      const kept = songs.filter((t) => !isCover(t) || ++covers <= 2);
-      list = [hit, ...others.slice(0, 4), ...kept.filter((t) => t !== hit && !isCover(t)), ...kept.filter((t) => t !== hit && isCover(t))];
-    }
-    // Only artists who are on these songs, not channels that merely share the song's name.
-    const credited = norm(list.slice(0, 8).map((t) => t.artist).join(' '));
-    const known = people.filter((a) => norm(a.title) !== title && credited.includes(norm(a.title)));
-    return { top: { track: hit }, songs: list.slice(0, 8), artists: known.length ? known : people.slice(0, 3), albums: albums.slice(0, 8) };
-  }
-  // An album search for an artist's name returns odd singles and live cuts; their own page lists the real albums.
-  const own = await artistPage(first.id, first.title).then((p) => p.albums).catch(() => [] as Group[]);
-  return { top: { artist: first }, songs: songs.slice(0, 8), artists: people, albums: (own.length ? own : albums).slice(0, 10) };
+  if (isArtist || !hit) return { top: { artist: first }, songs: songs.slice(0, 8), artists: people, albums: [] };
+  // Of the covers keep two, after the artist's other popular songs (the Songs filter still lists every version).
+  const by = norm(firstArtist(hit.artist)), title = norm(hit.title), covers = coversOf(songs);
+  const others = (more ?? []).filter((t) => norm(t.artist).includes(by) && !songs.some((x) => x.id === t.id || norm(x.title) === norm(t.title)));
+  const list = !covers.length ? songs : !more ? [hit] : [hit, ...others.slice(0, 4), ...songs.filter((t) => t !== hit && !covers.includes(t)), ...covers.slice(0, 2)];
+  // Only artists who are on these songs, not channels that merely share the song's name.
+  const credited = norm(list.slice(0, 8).map((t) => t.artist).join(' '));
+  const known = people.filter((a) => norm(a.title) !== title && credited.includes(norm(a.title)));
+  return { top: { track: hit }, songs: list.slice(0, 8), artists: known.length ? known : people.slice(0, 3), albums: [] };
 }
 
 async function searchAllElsewhere(q: string, o: MbOpts): Promise<SearchAll> {
@@ -640,7 +663,7 @@ export async function albumTracks(rgId: string): Promise<Track[]> {
   if (rgId.startsWith('MPREb_')) {
     const d = await verome('/api/albums/' + encodeURIComponent(rgId));
     const by = d.artist?.name || '', art = hqArt(d.album?.thumbnail);
-    return ((d.tracks || []) as any[]).filter((x) => x.videoId).map((x): Track => ({
+    return ((d.tracks || []) as any[]).filter((x) => x.videoId).map((x): Track => (notePlays(x), {
       id: x.videoId, yt: x.videoId, title: x.title, artist: by, album: d.album?.title || '', art, ms: durSecs(x.duration) * 1000, rgId,
       ...(d.artist?.browseId ? { artistId: d.artist.browseId, artists: [{ name: by, id: d.artist.browseId }] } : {}),
     }));
@@ -846,7 +869,7 @@ export function artistInfo(id: string, name: string): Promise<ArtistInfo> {
       ch = (r || []).find((x) => x.browseId && norm(x.title || '') === norm(name))?.browseId || '';
     }
     if (!ch) return {};
-    const a = (await verome('/api/artists/' + encodeURIComponent(ch))).artist;
+    const a = (await artistData(ch)).artist;
     const about = ((a?.description as string) || '').replace(/\s*From Wikipedia.*$/s, '').trim();
     return { subscribers: a?.subscribers || undefined, about: about || undefined };
   })().catch(() => ({}));
@@ -1248,8 +1271,15 @@ export function rankMusicVideos(vids: YTVideo[], t: Track): YTVideo[] {
   return vids.map((v, i) => ({ v, n: score(v) - i * 0.05 })).filter((x) => x.n > 1).sort((x, y) => y.n - x.n).slice(0, 4).map((x) => x.v);
 }
 
-export type SongStats = { /** YouTube views of the song's own upload, e.g. "729M" */ views: string; /** the same as a number, for sorting */ count: number; /** length in ms (0 when unknown) */ ms: number };
+export type SongStats = { /** how often it was played on YouTube Music, e.g. "729M" ('' when unknown) */ plays: string; /** the same as a number, for sorting */ count: number; /** length in ms (0 when unknown) */ ms: number };
 const statsCache = new Map<string, Promise<SongStats>>();
+const statsOf = (plays = '', ms = 0): SongStats => ({ plays, count: (parseFloat(plays.replace(/,/g, '')) || 0) * ({ K: 1e3, M: 1e6, B: 1e9 }[plays.slice(-1)] ?? 1), ms });
+/** Every list from YouTube Music says how often its songs were played: nobody needs to be asked again. */
+function notePlays(x: any) { if (x.videoId && x.plays) statsCache.set(x.videoId, Promise.resolve(statsOf(x.plays, durSecs(x.duration) * 1000))); }
+/** Those of songs that did not come with it (from a playlist, say) are kept on the device for a week: id, plays, length, day. */
+const PLAYS = 'mujik.plays', today = () => Math.floor(Date.now() / 864e5);
+const lookedUp = AsyncStorage.getItem(PLAYS).then((v) => new Map((JSON.parse(v || '[]') as [string, string, number, number][]).filter((x) => x[3] > today() - 7).map((x) => [x[0], x])))
+  .catch(() => new Map<string, [string, string, number, number]>());
 // a long list asks for every row at once: look them up a few at a time
 let statsBusy = 0;
 const statsQueue: (() => void)[] = [];
@@ -1262,15 +1292,14 @@ export function songStats(t: Track): Promise<SongStats> {
   let hit = statsCache.get(t.id);
   if (!hit) {
     hit = statsTurn(async () => {
-      const q = `${t.artist.split(',')[0]} ${t.title}`, want = norm(t.title.replace(/\s*[([].*$/, '')), by = norm(t.artist);
-      const [videos, songs] = await Promise.all([verome('/api/yt_search', { q, filter: 'videos' }), t.ms ? Promise.resolve([] as YTVideo[]) : veromeSongHits(q).catch(() => [] as YTVideo[])]);
-      // the artist's own upload of this song has by far the most views
-      const counts = ((videos.results || []) as any[])
-        .filter((v) => { const ch = norm(v.channel?.name || '').replace(/ ?(vevo|official)$/, ''); return norm(v.title || '').includes(want) && !!ch && (by.includes(ch) || ch.includes(by.split(' ')[0])); })
-        .map((v) => Number(String(v.viewCount?.text || '').replace(/\D/g, '')) || 0);
-      const n = Math.max(0, ...counts);
-      const views = !n ? '' : n >= 1e9 ? `${(n / 1e9).toFixed(1)}B` : n >= 1e6 ? `${Math.round(n / 1e6)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}K` : String(n);
-      return { views, count: n, ms: t.ms || (songs.find((v) => v.id === t.yt)?.secs || 0) * 1000 };
+      const kept = await lookedUp, old = kept.get(t.id);
+      if (old) return statsOf(old[1], t.ms || old[2]);
+      const plain = (s: string) => norm(s.replace(/\s*[([].*$/, '')) || s, want = plain(t.title), by = norm(firstArtist(t.artist));
+      const rows = (await ytRows(`${firstArtist(t.artist)} ${t.title}`, 'songs')).filter((x) => x.videoId);
+      const same = rows.find((x) => x.videoId === (t.yt ?? t.id)) ?? rows.find((x) => plain(x.title || '') === want && norm((x.artists || []).map((a: any) => a.name).join(' ')).includes(by));
+      const ms = t.ms || durSecs(same?.duration) * 1000;
+      if (same?.plays) { kept.set(t.id, [t.id, same.plays, ms, today()]); AsyncStorage.setItem(PLAYS, JSON.stringify([...kept.values()].slice(-600))).catch(() => {}); }
+      return statsOf(same?.plays, ms);
     });
     statsCache.set(t.id, hit);
     hit.catch(() => statsCache.delete(t.id));
@@ -1422,30 +1451,41 @@ export async function popularSongs(artistId: string): Promise<Track[]> {
 
 export type ArtistPage = { id: string; name: string; songs: Track[]; albums: Group[] };
 
-function topSongs(d: any, id: string, name: string): Track[] {
-  return ((d.topSongs || []) as any[]).filter((x) => x.videoId).map((x): Track => ({
-    id: x.videoId, yt: x.videoId, title: x.title, artist: name, artistId: id, artists: [{ name, id }], album: '', art: hqArt(x.thumbnail), ms: durSecs(x.duration) * 1000,
+function topSongs(d: any, id: string, name: string, rows: any[] = []): Track[] {
+  return ((d.topSongs || []) as any[]).filter((x) => x.videoId).map((x): Track => (notePlays(x), {
+    id: x.videoId, yt: x.videoId, title: x.title, artist: name, artistId: id, artists: [{ name, id }], album: '', art: hqArt(x.thumbnail),
+    ms: durSecs(x.duration || rows.find((r) => r.videoId === x.videoId)?.duration) * 1000, // only the search knows how long they are
   }));
 }
 /** The artist's top songs on YouTube Music (it lists only a handful), then more of their songs from a song search. */
-async function youtubeTopSongs(name: string, channel: string, page: any): Promise<Track[]> {
-  const more = await ytRows(name, 'songs').then((rows) => rows
-    .filter((x) => x.videoId && (x.artists || []).some((y: any) => y.id === channel || sameName(y.name || '', name))).map(veromeTrack)).catch(() => [] as Track[]);
+function youtubeTopSongs(name: string, channel: string, page: any, rows: any[]): Track[] {
+  const more = rows.filter((x) => x.videoId && (x.artists || []).some((y: any) => y.id === channel || sameName(y.name || '', name))).map(veromeTrack);
   const seen = new Set<string>();
-  return [...topSongs(page, channel, name), ...more].filter((t) => { const k = norm(t.title.replace(/\s*[([].*$/, '')) || t.title; return !seen.has(k) && !!seen.add(k); });
+  return [...topSongs(page, channel, name, rows), ...more].filter((t) => { const k = norm(t.title.replace(/\s*[([].*$/, '')) || t.title; return !seen.has(k) && !!seen.add(k); });
 }
 
+const artistRows = new Map<string, Promise<any>>();
+/** What YouTube Music has on an artist's page. Their photo, the words about them, their songs and albums all come from here: it is asked for once. */
+function artistData(id: string): Promise<any> {
+  let hit = artistRows.get(id);
+  if (!hit) {
+    artistRows.set(id, (hit = verome('/api/artists/' + encodeURIComponent(id))));
+    hit.then((d) => { if (!d.artist?.name) artistRows.delete(id); }, () => artistRows.delete(id)); // nothing came: ask again next time
+    if (artistRows.size > 60) artistRows.delete(artistRows.keys().next().value!);
+  }
+  return hit;
+}
+/** The albums and singles on that page. */
+function recordsOf(d: any, name: string): Group[] {
+  const of = (x: any, kind: string): Group => ({ id: x.browseId, kind: 'album', title: x.title, sub: `${d.artist?.name || name} • ${kind} ${x.year || ''}`.trim(), art: hqArt(x.thumbnail) });
+  return [...((d.albums || []) as any[]).map((x) => of(x, 'Album')), ...((d.singles || []) as any[]).map((x) => of(x, 'Single'))].filter((g) => g.id);
+}
 /** The page of a YouTube Music channel; null when the channel is not an artist's or has nothing on it. */
 async function channelPage(id: string, name: string): Promise<ArtistPage | null> {
-    const d = await verome('/api/artists/' + encodeURIComponent(id));
-    if (!d.artist?.name || !(d.topSongs?.length || d.albums?.length || d.singles?.length)) return null;
-    const nm = d.artist?.name || name;
-    const albumOf = (x: any, kind: string): Group => ({ id: x.browseId, kind: 'album', title: x.title, sub: `${nm} • ${kind} ${x.year || ''}`.trim(), art: hqArt(x.thumbnail) });
-    return {
-      id, name: nm,
-      songs: await youtubeTopSongs(nm, id, d),
-      albums: [...((d.albums || []) as any[]).map((x) => albumOf(x, 'Album')), ...((d.singles || []) as any[]).map((x) => albumOf(x, 'Single'))].filter((g) => g.id),
-    };
+  const more = name ? ytRows(name, 'songs').catch(() => []) : undefined; // both at once
+  const d = await artistData(id), nm = d.artist?.name;
+  if (!nm || !(d.topSongs?.length || d.albums?.length || d.singles?.length)) return null;
+  return { id, name: nm, songs: youtubeTopSongs(nm, id, d, await (more ?? ytRows(nm, 'songs').catch(() => []))), albums: recordsOf(d, nm) };
 }
 
 export async function artistPage(id: string, name: string): Promise<ArtistPage> {
@@ -1471,7 +1511,7 @@ export function artistPhoto(id: string): Promise<string> {
   const hit = photoCache.get(id);
   if (hit) return hit;
   const p = (async () => {
-    if (id.startsWith('UC')) return hqArt((await verome('/api/artists/' + encodeURIComponent(id))).artist?.thumbnail);
+    if (id.startsWith('UC')) return hqArt((await artistData(id)).artist?.thumbnail);
     const d = await mb(`artist/${id}`, { inc: 'url-rels' }, { prio: 1 });
     const rels: any[] = d.relations || [];
     const img = rels.find((r) => r.type === 'image')?.url?.resource as string | undefined;

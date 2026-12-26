@@ -76,10 +76,26 @@ export function parseTopResultCard(card: any) {
   return { title, thumbnails: [{ url: thumbnail }], videoId, browseId, artists, resultType, isTopResult: true, subtitle: subtitleText };
 }
 
+/** The words and the songs that go with them, out of whatever lists they are in: YouTube has more than one way of packing them. */
+const suggested = (data: any): any[] => (data?.contents || []).flatMap((c: any) => {
+  const list: any = Object.values(c).find((v: any) => Array.isArray(v?.contents));
+  return list ? suggested(list) : [c];
+});
+
+/** The songs, artists and albums that come with the suggestions, as search results. */
+export function parseSuggested(data: any, filter?: string) {
+  const found = suggested(data).map((c) => c.musicResponsiveListItemRenderer).filter(Boolean).map((item) => {
+    const kind = item.flexColumns?.[1]?.musicResponsiveListItemFlexColumnRenderer?.text?.runs?.[0]?.text;
+    const row = parseMusicItem(item)!;
+    return { row, is: row.videoId ? `${kind}s`.toLowerCase() : row.browseId?.startsWith("UC") ? "artists" : row.browseId?.startsWith("MPRE") ? "albums" : "" };
+  });
+  if (filter) return found.filter((x) => x.is === filter).map((x) => x.row);
+  return found.slice(0, 1).map((x) => ({ ...x.row, isTopResult: true }));
+}
+
 export function parseSuggestions(data: any): string[] {
   const suggestions: string[] = [];
-  const contents = data?.contents?.[0]?.searchSuggestionsSectionRenderer?.contents || data?.contents || [];
-  for (const content of contents) {
+  for (const content of suggested(data)) {
     const runs = content?.searchSuggestionRenderer?.suggestion?.runs || [];
     const text = runs.map((r: any) => r.text).join("");
     if (text) suggestions.push(text);
@@ -102,11 +118,15 @@ export function parseMusicItem(item: any) {
       ?.browseEndpointContextMusicConfig?.pageType === "MUSIC_PAGE_TYPE_ARTIST")
     .map((r: any) => ({ name: r.text as string, id: r.navigationEndpoint?.browseEndpoint?.browseId as string | undefined })));
 
-  const albumRun = subtitle.find((r: any) => r.navigationEndpoint?.browseEndpoint?.browseEndpointContextSupportedConfigs
+  const others = (item.flexColumns || []).slice(1).map((c: any) => c.musicResponsiveListItemFlexColumnRenderer?.text?.runs || []);
+  const albumRun = others.flat().find((r: any) => r.navigationEndpoint?.browseEndpoint?.browseEndpointContextSupportedConfigs
     ?.browseEndpointContextMusicConfig?.pageType === "MUSIC_PAGE_TYPE_ALBUM");
   const album = albumRun ? { name: albumRun.text, id: albumRun.navigationEndpoint?.browseEndpoint?.browseId } : undefined;
   const duration = item.fixedColumns?.[0]?.musicResponsiveListItemFixedColumnRenderer?.text?.runs?.[0]?.text
     || subtitle.map((r: any) => r.text as string).reverse().find((x: string) => /^\d+:\d{2}(:\d{2})?$/.test(x));
+
+  // "831M plays", in a column of its own or at the end of the line
+  const plays = others.map((runs: any[]) => runs.map((r) => r.text).join("").match(/(?:^|• )([\d.,]+[KMB]?) plays$/)?.[1]).find(Boolean);
 
   return {
     title,
@@ -116,6 +136,7 @@ export function parseMusicItem(item: any) {
     artists,
     album,
     duration,
+    plays,
     resultType: videoId ? "song" : browseId?.startsWith("UC") ? "artist" : "album",
   };
 }

@@ -4,10 +4,13 @@
  * before, sometimes sends a server round in circles until the request fails.)
  */
 
+import { Patience } from "../helpers/patience.ts";
+
 export type Kind = "video" | "channel" | "playlist";
 const ONLY: Record<Kind, string> = { video: "EgIQAQ%3D%3D", channel: "EgIQAg%3D%3D", playlist: "EgIQAw%3D%3D" };
 
 export class YouTubeSearch {
+  private searches = new Patience();
   private suggestionsURL = "https://suggestqueries-clients6.youtube.com/complete/search";
 
   /** Throws when YouTube cannot be reached or sends something else, so that "no results" always means just that. */
@@ -15,14 +18,7 @@ export class YouTubeSearch {
     if (!query && !continuationToken) throw new Error("Query is required for initial search");
     const what = continuationToken ? { continuation: continuationToken } : { query: query!.normalize("NFC"), params: ONLY[kind] };
     const context = { client: { clientName: "WEB", clientVersion: "2.20251013.01.00", hl: "en", ...(region ? { gl: region } : {}) } };
-    const response = await fetch("https://www.youtube.com/youtubei/v1/search?prettyPrint=false", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ...what, context }),
-      signal: AbortSignal.timeout(6000),
-    });
-    if (!response.ok) throw new Error(`YouTube ${response.status}`);
-    const data = await response.json();
+    const data = await this.searches.ask("https://www.youtube.com/youtubei/v1/search?prettyPrint=false", { ...what, context });
     const rows = data?.contents?.twoColumnSearchResultsRenderer?.primaryContents?.sectionListRenderer?.contents
       || data?.onResponseReceivedCommands?.flatMap((c: any) => c.appendContinuationItemsAction?.continuationItems || []);
     if (!rows) throw new Error("YouTube sent no results page");
