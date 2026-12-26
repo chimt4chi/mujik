@@ -9,6 +9,7 @@ import { isTV } from './tv';
 import { after, runDue } from './timers';
 import { follow } from './position';
 import { note } from './log';
+import { pausedWhenAway, useLockScreen } from './lockscreen';
 import * as Q from './queue';
 import { track as ping } from './analytics';
 import { extendListen, getHistory, loadHistory, recordListen } from './stats';
@@ -243,17 +244,20 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   /** Loads a video, and makes sure that it starts: a page that stopped answering, or a lost request, would otherwise stay silent for good. */
   const started = useRef(true), unwatch = useRef(() => {});
   const waitAt = useRef(0); // since when a song that had begun stands still to load
+  /** A browser may be waiting for a click, which is not a fault: if nothing is heard by then, the play button comes back. */
+  const offerPlay = useCallback(() => {
+    const song = curRef.current;
+    unwatch.current();
+    unwatch.current = after(8000, () => { if (!started.current && curRef.current === song) setWant(false); });
+  }, [setWant]);
   const loadYt = useCallback((id: string, start = 0) => {
     const cmd = { t: 'load' as const, id, ...(start > 1 ? { start } : {}) };
     unwatch.current();
     started.current = false;
     waitAt.current = 0;
     yt.send(cmd);
+    if (Platform.OS === 'web') return offerPlay();
     const song = curRef.current;
-    if (Platform.OS === 'web') { // a browser may be waiting for a click, which is not a fault: offer the play button again
-      unwatch.current = after(8000, () => { if (!started.current && curRef.current === song) setWant(false); });
-      return;
-    }
     const watch = (ms: number, then: () => void) => {
       unwatch.current = after(ms, () => { if (!started.current && !userPaused.current && ytModeRef.current && curRef.current === song) then(); });
     };
@@ -265,7 +269,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         watch(15_000, () => yt.onEvent({ error: -1, playing: false }));
       });
     });
-  }, [setWant]);
+  }, [offerPlay]);
 
   const playAt = useCallback(async function run(i: number, startAt = 0): Promise<void> {
     const q = queueRef.current;
@@ -337,7 +341,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       if (startAt > 1) void player.seekTo(startAt);
       setMessage(audio.warn || '');
       ping('play', { title: t.title, artist: t.artist, source: 'stream', full: audio.full });
-      try { player.setActiveForLockScreen(true, lockMeta(t, favsRef.current), LOCK_BUTTONS); } catch {}
+      if (Platform.OS !== 'web') try { player.setActiveForLockScreen(true, lockMeta(t, favsRef.current), LOCK_BUTTONS); } catch {}
     } catch (e: any) {
       if (__DEV__) console.warn('playAt', e);
       setResolving(false); setWant(false);
@@ -450,8 +454,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   }, [setWant]);
 
   useEffect(() => {
-    // at most 3 automatic restarts a minute
+    // Paused by the phone, not the listener: at most 3 automatic restarts a minute.
     const allowResume = () => {
+      if (!pausedWhenAway || AppState.currentState === 'active') return false;
       const now = Date.now();
       resumes.current = resumes.current.filter((t) => now - t < 60_000);
       return resumes.current.length < 3 && resumes.current.push(now) > 0;
@@ -462,7 +467,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       // Asked for, not begun yet: this is about the song before it, which YouTube also reports as paused when another one is loaded.
       if (!started.current && !e.gone && e.error === undefined && !e.playing) {
         // with a length it is the new one, stopped by Android before it could begin
-        if (e.playing === false && !e.ended && e.dur && !userPaused.current && AppState.currentState !== 'active' && allowResume()) yt.send({ t: 'play' });
+        if (e.playing === false && !e.ended && e.dur && !userPaused.current && allowResume()) yt.send({ t: 'play' });
         return;
       }
       if (e.wait) { waitAt.current = Date.now(); return; }
@@ -497,8 +502,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       if (e.playing === false) hideVideo();
       else if (e.start) { videoStarted(); if (videoShown.current) revealVideo(); }
       // The page can be paused by Android when the app goes to the background. If nobody asked for that, start it again.
-      if (e.playing === false && !e.ended && e.error === undefined && !userPaused.current && AppState.currentState !== 'active' && allowResume()) {
+      if (e.playing === false && !e.ended && e.error === undefined && !userPaused.current && allowResume()) {
         yt.send({ t: 'play' }); // straight away: Android holds back JS timers while the screen is locked
+        if (Platform.OS === 'web') { started.current = false; setYtS((p) => ({ ...p, playing: false })); offerPlay(); } // it may not be allowed to
         return;
       }
       if (e.playing !== undefined && !e.ended && e.error === undefined) {
@@ -543,7 +549,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       setYtS((p) => ({ playing: e.playing ?? p.playing, pos: e.pos ?? p.pos, dur: e.dur ?? p.dur }));
     };
     return () => { yt.onEvent = () => {}; };
-  }, [playAt, onEnded, loadYt, setWant]);
+  }, [playAt, onEnded, loadYt, offerPlay, setWant]);
 
   const trackSecs = (queue[index]?.ms || 0) / 1000;
   const ownAt = useRef(0), lockOn = useRef(false);
@@ -755,6 +761,18 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const duration = resume || resolving ? trackSecs : ytMode ? ytS.dur || trackSecs : status.duration;
   const sounding = resume || resolving ? false : ytMode ? ytS.playing : status.playing; // it can be heard
   const playing = want && !resume;
+  const seek = useCallback((s: number) => {
+    if (resumeRef.current) setResume({ pos: s }); else if (ytModeRef.current) { seekYt(s); setYtS((p) => ({ ...p, pos: s })); } else void player.seekTo(s);
+  }, []);
+  useLockScreen({ track: queue[index] ?? null, on: playing, sounding, pos: position, dur: duration || trackSecs }, {
+    press: (on) => {
+      failsRef.current = 0;
+      if (resumeRef.current) { if (on) void playAt(indexRef.current, resumeRef.current.pos); return; }
+      if (!curRef.current) return;
+      press(on);
+    },
+    next, prev, seek,
+  });
   // A stream or a preview: the system may pause it, and it stops at its end. Waiting for more of it is neither.
   useEffect(() => { if (!ytModeRef.current && !resolvingRef.current && (status.playing || !status.isBuffering) && Date.now() - pressedAt.current > 1500) setWant(status.playing); }, [status.playing, status.isBuffering, setWant]);
   useLayoutEffect(() => { follow(resolving ? ytS.pos : position, sounding); }, [resolving, ytS.pos, position, sounding]); // while it loads: where it will start
@@ -830,7 +848,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     playRadio: (t) => { failsRef.current = 0; queueRef.current = [t]; setQueue(queueRef.current); void playAt(0); void refill(); },
     playNext: (t) => { queueRef.current = Q.addNext(queueRef.current, indexRef.current, t); setQueue(queueRef.current); setMessage(`“${t.title}” will play next`); },
     togglePlay: () => { failsRef.current = 0; if (resumeRef.current) void playAt(indexRef.current, resumeRef.current.pos); else if (curRef.current) press(!wantRef.current); },
-    seek: (s) => { if (resumeRef.current) setResume({ pos: s }); else if (ytModeRef.current) { seekYt(s); setYtS((p) => ({ ...p, pos: s })); } else void player.seekTo(s); },
+    seek,
     volume,
     setVolume: (v) => { const x = Math.max(0, Math.min(1, v)); player.volume = x; volRef.current = x; yt.send({ t: 'vol', v: x }); setVolumeState(x); },
     toggleFav,
@@ -845,7 +863,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     // a song left from last time has one too, it only has to start first
     hasVideo: videosOn && (ytMode || (!!resume && !!queue[index]?.yt)),
     showVideo: (on) => { if (on && resumeRef.current) void playAt(indexRef.current, resumeRef.current.pos); if (on) setLyricsOpen(false); setVideoOpen(on); },
-  }), [refill, refreshQueue, lyricsOpen, queueOpen, queue, index, between, playing, sounding, duration, shuffle, repeat, navReq, message, preview, favs, volume, playList, playAt, next, prev, press, toggleFav, videoOpen, videosOn, ytMode, resume]);
+  }), [refill, refreshQueue, lyricsOpen, queueOpen, queue, index, between, playing, sounding, duration, shuffle, repeat, navReq, message, preview, favs, volume, playList, playAt, next, prev, seek, press, toggleFav, videoOpen, videosOn, ytMode, resume]);
 
   return <StoreContext.Provider value={value}>{children}</StoreContext.Provider>;
 }

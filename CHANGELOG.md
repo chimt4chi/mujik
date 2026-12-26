@@ -3,6 +3,10 @@
 Written for listeners: the update window in the app shows these lines (src/changelog.ts). New lines go under a heading `## Next`,
 which gets its version number when it is committed (scripts/bump-version.mjs). Short sentences, the most interesting one first.
 
+## 1.1.79
+- On the website and in the desktop app, play and pause on the lock screen and on your keyboard now always do what you press.
+- Previous and next work there too, and the lock screen shows the song’s own name and cover.
+
 ## 1.1.77
 - The website has a new “Get the app” button, with the right download for your phone, computer or TV.
 
