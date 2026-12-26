@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Animated, TurboModuleRegistry, View } from 'react-native';
+import { Animated, Platform, TurboModuleRegistry, View } from 'react-native';
 import { VIDEO_CROP, useVideoOpen, useVideoReady, useVideoRect, videoScroll } from './video';
 import { WebView as RNWebView } from 'react-native-webview';
 
@@ -43,9 +43,10 @@ api();post({page:true});
 /**
  * React Native holds back everything sent to a view while the app is hidden, so with the phone locked "load the next song", play
  * and pause only arrived once the app was opened again. The patched web view (patches/react-native-webview) takes scripts through
- * its module instead, which always runs. APKs built before that lack it and keep the ordinary way.
+ * its module instead, which always runs. APKs built before that lack it and keep the ordinary way. So do iPhones: their module lists
+ * the method as well, but nothing stands behind it, and calling it fails.
  */
-const direct = TurboModuleRegistry.get<any>('RNCWebViewModule');
+const direct = Platform.OS === 'android' ? TurboModuleRegistry.get<any>('RNCWebViewModule') : null;
 
 const scrolled = Animated.multiply(videoScroll, -1);
 
