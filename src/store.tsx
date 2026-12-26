@@ -155,7 +155,7 @@ const spotIn = (v: YTVideo, pos: number) => (v.secs && pos > v.secs - 15 ? 0 : p
 const MAX_FAILS = 3;
 const STOPPED = 'Several songs wouldn’t play, so playback stopped. Pick a song to try again.';
 
-const seekYt = (s: number) => { yt.send({ t: 'seek', s }); videoJumped(); };
+const seekYt = (s: number, where = '') => { note(`moved to ${Math.round(s)} s${where}`); yt.send({ t: 'seek', s }); videoJumped(); };
 
 export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [queue, setQueue] = useState<Track[]>([]);
@@ -242,10 +242,12 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
   /** Loads a video, and makes sure that it starts: a page that stopped answering, or a lost request, would otherwise stay silent for good. */
   const started = useRef(true), unwatch = useRef(() => {});
+  const waitAt = useRef(0); // since when a song that had begun stands still to load
   const loadYt = useCallback((id: string, start = 0) => {
     const cmd = { t: 'load' as const, id, ...(start > 1 ? { start } : {}) };
     unwatch.current();
     started.current = false;
+    waitAt.current = 0;
     yt.send(cmd);
     const song = curRef.current;
     if (Platform.OS === 'web') { // a browser may be waiting for a click, which is not a fault: offer the play button again
@@ -457,8 +459,13 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     yt.onEvent = (e: YTEvent) => {
       runDue(); // the silent player may be stuck; the song's own reports keep the timers going too
       if (!ytModeRef.current) return;
-      // the song before this one, which was still playing when this one was asked for
-      if (!started.current && !e.gone && e.error === undefined && (e.ended || e.playing === undefined)) return;
+      // Asked for, not begun yet: this is about the song before it, which YouTube also reports as paused when another one is loaded.
+      if (!started.current && !e.gone && e.error === undefined && !e.playing) {
+        // with a length it is the new one, stopped by Android before it could begin
+        if (e.playing === false && !e.ended && e.dur && !userPaused.current && AppState.currentState !== 'active' && allowResume()) yt.send({ t: 'play' });
+        return;
+      }
+      if (e.wait) { waitAt.current = Date.now(); return; }
       if (e.gone) {
         const pos = ytPos.current;
         switching.current = 0;
@@ -475,6 +482,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       const first = !started.current;
       if (e.playing) started.current = true;
       if (first && e.start) note(`sound after ${Date.now() - pressedAt.current} ms (YouTube)`);
+      if (e.start && waitAt.current && Date.now() - waitAt.current > 300) note(`stood still for ${Date.now() - waitAt.current} ms to load, at ${Math.round(e.pos ?? 0)} s`);
+      if (e.playing !== undefined) waitAt.current = 0;
       if (e.error !== undefined) note(`player error ${e.error} for video ${ytIdRef.current}`, true);
       if (e.playing === false && !e.ended && !userPaused.current) note('paused, but not by the listener');
       if (switching.current) {
@@ -541,6 +550,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const wanted = useRef(false); // what the app itself last asked the silent player to do
   const swapping = useRef(false); // while it loads another file, what it reports means nothing
   const seen = useRef({ pos: 0, at: 0 }), syncedAt = useRef(0); // its position, to tell a lock-screen seek from drift
+  const ours = useRef(false); // the app is moving it to where the song is
   // The silent file is as long as the song, so the lock screen shows the real length and its seek bar moves and works.
   const silentFor = useRef(0);
   const songSecs = ytMode ? Math.ceil(ytS.dur || trackSecs) : 0;
@@ -549,6 +559,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     silentFor.current = songSecs;
     swapping.current = true;
     ownAt.current = syncedAt.current = Date.now();
+    ours.current = true;
     try {
       keepAlive.loop = false;
       keepAlive.replace({ uri: `${API_BASE}/api/silence?s=${songSecs + 1}` });
@@ -620,16 +631,22 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         seen.current = { pos: st.currentTime, at: Date.now() };
       }
       if (silentFor.current && ytModeRef.current && !resumeRef.current) {
-        const now = Date.now();
-        const expected = seen.current.pos + (heard.current ? (now - seen.current.at) / 1000 : 0);
+        const now = Date.now(), since = heard.current ? now - seen.current.at : 0;
+        const jumped = Math.abs(st.currentTime - seen.current.pos - since / 1000) > 2.5, apart = Math.abs(st.currentTime - ytPos.current) > 3;
+        // It reports twice a second. After a gap the app was busy (the phone being unlocked, another app opening) or this file had to
+        // load: where it is by then says nothing about the seek bar, and following it would pull the song back.
+        const late = since > 1500, own = ours.current;
+        if (late) note(`nothing heard from the player for ${(since / 1000).toFixed(1)} s`);
         seen.current = { pos: st.currentTime, at: now };
+        if (!apart) ours.current = false;
         if (now - syncedAt.current > 1500) {
-          if (Math.abs(st.currentTime - expected) > 2.5) { // moved with the lock screen's seek bar
+          if (jumped && !late && !own) { // moved with the lock screen's seek bar
             syncedAt.current = now;
             ytPos.current = st.currentTime;
-            seekYt(st.currentTime);
-          } else if (Math.abs(st.currentTime - ytPos.current) > 3) { // the song was moved in the app, or buffered
+            seekYt(st.currentTime, ' on the lock screen');
+          } else if (apart) { // the song was moved in the app, or buffered
             syncedAt.current = now;
+            ours.current = true;
             void keepAlive.seekTo(ytPos.current).catch(() => {});
           }
         }
@@ -663,7 +680,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         syncedAt.current = Date.now() + 3000; // time for the song to get there; until then its old position must not pull the bar back
         seen.current = { pos, at: Date.now() };
         ytPos.current = pos;
-        seekYt(pos);
+        seekYt(pos, ' on the lock screen');
         setYtS((p) => ({ ...p, pos }));
       } else if (c.action === 'play' || c.action === 'pause') {
         const on = c.action === 'play';

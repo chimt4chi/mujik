@@ -32,6 +32,7 @@ function onYouTubeIframeAPIReady(){
     onStateChange:function(e){var s=e.data;
       if(s===1)try{player.setOption('captions','track',{});}catch(x){}
       if(s===0)post({ended:true,playing:false});
+      if(s===3)post({wait:true});
       if(s===1||s===2)post({playing:s===1,start:s===1,dur:player.getDuration(),pos:player.getCurrentTime()});},
     onError:function(e){post({error:e.data,playing:false});}}});
   setInterval(function(){if(ready&&player.getPlayerState()===1)post({pos:player.getCurrentTime(),dur:player.getDuration()});},500);
