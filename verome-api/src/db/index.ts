@@ -90,6 +90,16 @@ const SCHEMA = [
    )`,
   `CREATE INDEX IF NOT EXISTS reports_open ON reports(status, seen_at)`,
   `CREATE INDEX IF NOT EXISTS reports_user ON reports(user_id, created_at)`,
+  // Downloads of the installable apps, by account (a TV gets the same file as an Android phone).
+  `CREATE TABLE IF NOT EXISTS app_downloads (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+     app TEXT NOT NULL,
+     version TEXT NOT NULL,
+     device TEXT NOT NULL,
+     created_at INTEGER NOT NULL
+   )`,
+  `CREATE INDEX IF NOT EXISTS app_downloads_user ON app_downloads(user_id, created_at)`,
 ];
 
 /* ---------- Turso over HTTP (/v2/pipeline) ---------- */

@@ -37,6 +37,7 @@ import { ReportBug, Safe } from './src/ReportBug';
 import { startBugs } from './src/bugs';
 import { note } from './src/log';
 import { StatsScreen } from './src/StatsScreen';
+import { GetApp, GetAppPill, askedForApp } from './src/GetApp';
 import { Onboarding } from './src/Onboarding';
 import { getPlaylists, usePlaylists } from './src/playlists';
 import { Prefs, savePrefs, showPrefs } from './src/prefs';
@@ -72,7 +73,7 @@ function Pills<T extends string>({ items, value, onChange }: { items: readonly (
 }
 
 /* ---------- Home ---------- */
-const HomeTab = memo(function HomeTab({ go, prefs, onEdit }: { go: (n: Partial<Nav>) => void; prefs: Prefs; onEdit: () => void }) {
+const HomeTab = memo(function HomeTab({ go, prefs, onEdit, onGet }: { go: (n: Partial<Nav>) => void; prefs: Prefs; onEdit: () => void; onGet: () => void }) {
   const wide = useWide();
   const { favs, playList } = useStore('favs', 'playList'), idle = usePick((s) => !s.current);
   const [lbTop, setLbTop] = useState<Track[]>([]);
@@ -97,7 +98,10 @@ const HomeTab = memo(function HomeTab({ go, prefs, onEdit }: { go: (n: Partial<N
     <ScrollView ref={homePage} showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 28 }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingRight: 20 }}>
         <Text style={st.greet}>{greeting()}</Text>
-        <Pressable onPress={onEdit}><Text style={{ color: C.dim, fontWeight: '700' }}>Edit tastes</Text></Pressable>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 18 }}>
+          <Pressable onPress={onEdit}><Text style={{ color: C.dim, fontWeight: '700' }}>Edit tastes</Text></Pressable>
+          {wide && <GetAppPill onPress={onGet} />}
+        </View>
       </View>
       {idle && (() => {
         // the song playing is already in the player: the card only suggests something while nothing is loaded
@@ -374,7 +378,7 @@ function usePlaces() {
   return [at, put] as const;
 }
 
-function Sidebar({ nav, go, onShortcuts, onBug }: { nav: Nav; go: (n: Partial<Nav>) => void; onShortcuts: () => void; onBug: () => void; collapsed?: boolean; onToggle?: () => void }) {
+function Sidebar({ nav, go, onShortcuts, onBug, onGet }: { nav: Nav; go: (n: Partial<Nav>) => void; onShortcuts: () => void; onBug: () => void; onGet: () => void; collapsed?: boolean; onToggle?: () => void }) {
   const items: { label: string; icon: IconName; on: boolean; press: () => void }[] = [
     { label: 'Home', icon: 'home-outline', on: nav.tab === 'home', press: () => go({ tab: 'home' }) },
     { label: 'Search', icon: 'search-outline', on: nav.tab === 'search', press: () => go({ tab: 'search' }) },
@@ -396,7 +400,7 @@ function Sidebar({ nav, go, onShortcuts, onBug }: { nav: Nav; go: (n: Partial<Na
         </Press>
       ))}
       <View style={{ flex: 1 }} />
-      <AccountButton onShortcuts={onShortcuts} onBug={onBug} />
+      <AccountButton onShortcuts={onShortcuts} onBug={onBug} onGet={onGet} />
     </View>
   );
 }
@@ -408,7 +412,7 @@ function Screen({ children, style }: { children: React.ReactNode; style?: object
 }
 
 /** Phone: the menu button and the logo. */
-function TopBar({ nav, go, onEditTastes, onShortcuts, onBug }: { nav: Nav; go: (n: Partial<Nav>) => void; onEditTastes: () => void; onShortcuts: () => void; onBug: () => void }) {
+function TopBar({ nav, go, onEditTastes, onShortcuts, onBug, onGet }: { nav: Nav; go: (n: Partial<Nav>) => void; onEditTastes: () => void; onShortcuts: () => void; onBug: () => void; onGet: () => void }) {
   const { auth } = useAuth();
   const { notify, favs } = useStore('notify', 'favs');
   const saved = useSaved();
@@ -421,6 +425,8 @@ function TopBar({ nav, go, onEditTastes, onShortcuts, onBug }: { nav: Nav; go: (
     <View style={st.topBar}>
       <IconBtn name="menu-outline" label="Menu" size={26} color={C.text} onPress={() => setOpen(true)} />
       <Logo />
+      <View style={{ flex: 1 }} />
+      <GetAppPill onPress={onGet} />
       <SideMenu visible={open} onClose={() => setOpen(false)} name={userLabel(auth?.user)} version={`${appVersion} · ${updateLabel()}`}
         items={[
           page('Liked songs', 'heart-outline', 'favorites', favs.length ? String(favs.length) : undefined),
@@ -434,6 +440,7 @@ function TopBar({ nav, go, onEditTastes, onShortcuts, onBug }: { nav: Nav; go: (
           { label: 'Report a bug', icon: 'flag-outline', press: onBug },
         ]}
         foot={[
+          ...(Platform.OS === 'web' ? [{ label: 'Get the app', icon: 'cloud-download-outline' as const, press: onGet }] : []),
           ...(Platform.OS !== 'web' ? [{ label: checking ? 'Checking…' : 'Check for updates', icon: 'cloud-download-outline' as const, stay: true, press: () => { if (!checking) void check(); } }] : []),
           { label: 'Sign out', icon: 'log-out-outline', press: () => { void signOut(); } },
         ]} />
@@ -442,7 +449,7 @@ function TopBar({ nav, go, onEditTastes, onShortcuts, onBug }: { nav: Nav; go: (
 }
 
 /** Desktop: the account, at the foot of the left rail. */
-function AccountButton({ onShortcuts, onBug }: { onShortcuts: () => void; onBug: () => void }) {
+function AccountButton({ onShortcuts, onBug, onGet }: { onShortcuts: () => void; onBug: () => void; onGet: () => void }) {
   const insets = useSafeAreaInsets();
   const { auth } = useAuth();
   const [open, setOpen] = useState(false);
@@ -465,6 +472,12 @@ function AccountButton({ onShortcuts, onBug }: { onShortcuts: () => void; onBug:
               <Text numberOfLines={1} style={{ color: C.text, fontSize: 15, fontWeight: '700', marginTop: 2 }}>{who}</Text>
               <Text style={{ color: C.dim, fontSize: 11, marginTop: 6 }}>Mujik {appVersion} · {updateLabel()}</Text>
             </View>
+            {Platform.OS === 'web' && (
+              <Pressable onPress={() => { setOpen(false); onGet(); }} style={({ hovered }: any) => [{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 16 }, hovered && { backgroundColor: 'rgba(255,255,255,0.08)' }]}>
+                <Icon name="cloud-download-outline" size={20} color={C.dim} />
+                <Text style={{ color: C.text, fontSize: 15, fontWeight: '600' }}>Get the app</Text>
+              </Pressable>
+            )}
             {Platform.OS !== 'web' && (
               <Pressable disabled={checking} onPress={async () => { setChecking(true); const m = await checkNow(); setChecking(false); setOpen(false); notify(m); }} style={({ hovered }: any) => [{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 16 }, hovered && { backgroundColor: 'rgba(255,255,255,0.08)' }]}>
                 <Icon name="cloud-download-outline" size={20} color={C.dim} />
@@ -537,7 +550,8 @@ function Shell() {
   const wide = useWide();
   const [nav, setNav] = useState<Nav>({ tab: 'home', lib: 'favorites' });
   const { navReq, clearNav, lyricsOpen, setLyricsOpen, queueOpen, setQueueOpen } = useStore('navReq', 'clearNav', 'lyricsOpen', 'setLyricsOpen', 'queueOpen', 'setQueueOpen');
-  const [help, setHelp] = useState(false), [bug, setBug] = useState(false);
+  const [help, setHelp] = useState(false), [bug, setBug] = useState(false), [get, setGet] = useState(askedForApp);
+  const onGet = useCallback(() => setGet(true), []);
   useEffect(() => after(5000, startBugs), []); // what broke last time is sent once this start is over
   const navRef = useRef(nav); navRef.current = nav;
   const go = useCallback((n: Partial<Nav>) => {
@@ -629,10 +643,10 @@ function Shell() {
   const main = (
     <View style={[st.main, !wide && { borderRadius: 0 }]}>
       <Glow />
-      {!wide && <TopBar nav={nav} go={go} onEditTastes={onEditTastes} onShortcuts={() => setHelp(true)} onBug={() => setBug(true)} />}
+      {!wide && <TopBar nav={nav} go={go} onEditTastes={onEditTastes} onShortcuts={() => setHelp(true)} onBug={() => setBug(true)} onGet={onGet} />}
       <View style={{ flex: 1 }}>
         {/* keep tabs mounted so results survive tab switches */}
-        <Pane on={nav.tab === 'home'}><HomeTab go={go} prefs={prefs ?? NO_PREFS} onEdit={onEditTastes} /></Pane>
+        <Pane on={nav.tab === 'home'}><HomeTab go={go} prefs={prefs ?? NO_PREFS} onEdit={onEditTastes} onGet={onGet} /></Pane>
         <Pane on={nav.tab === 'search'}><SearchTab free={nav.free} /></Pane>
         <Pane on={nav.tab === 'library'}><LibraryTab lib={nav.lib} go={go} /></Pane>
       </View>
@@ -649,6 +663,7 @@ function Shell() {
       <Screen>
         <StatusBar style="light" />
         <Onboarding initial={prefs} onDone={finish} onSkip={() => finish(prefs || { languages: [], genres: [], artists: [] })} />
+        {get && <GetApp onClose={() => setGet(false)} />}
       </Screen>
     );
   }
@@ -659,7 +674,7 @@ function Shell() {
       {wide ? (
         <View style={{ flex: 1, padding: 8, gap: 8 }}>
           <View style={{ flex: 1, flexDirection: 'row', gap: 8, minHeight: 0 }}>
-            <Sidebar nav={nav} go={go} onShortcuts={() => setHelp(true)} onBug={() => setBug(true)} />
+            <Sidebar nav={nav} go={go} onShortcuts={() => setHelp(true)} onBug={() => setBug(true)} onGet={onGet} />
             {main}
             <Show on={queueOpen} x={60} style={{ flexDirection: 'row' }}><QueuePanel /></Show>
           </View>
@@ -681,6 +696,7 @@ function Shell() {
       {!wide && <LyricsModal visible={lyricsOpen} onClose={() => setLyricsOpen(false)} />}
       {help && <ShortcutsHelp touch={!wide} onClose={() => setHelp(false)} />}
       {bug && <ReportBug onClose={() => setBug(false)} notify={(m) => peek().notify(m)} />}
+      {get && <GetApp onClose={() => setGet(false)} />}
     </Screen>
   );
 }

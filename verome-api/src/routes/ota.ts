@@ -1,6 +1,8 @@
 /**
  * Over-the-air updates for the mobile app (Expo Updates protocol, no Expo account involved).
  *   GET /api/ota/manifest
+ * and the files to install the app with, for the website's "Get the app" window:
+ *   GET /api/app                -> { android: { url, version, mb }, windows, deb, linux, iphone }
  *
  * The OTA workflow (.github/workflows/ota-update.yml) publishes each update to the "ota" branch of the GitHub repository:
  * <runtimeVersion>/manifest.json (for iPhones <runtimeVersion>/ios/manifest.json) plus the bundle and assets it points to. Installed apps ask this route for the newest update of
@@ -8,6 +10,8 @@
  * this route exists because a static host can't set the response headers the update protocol needs.
  */
 import { env } from "../db/index.ts";
+import { json, keepFor } from "../helpers/response.ts";
+import { appFiles } from "../services/downloads.ts";
 
 const repo = () => env("OTA_REPO") || (env("VERCEL_GIT_REPO_OWNER") && env("VERCEL_GIT_REPO_SLUG") ? `${env("VERCEL_GIT_REPO_OWNER")}/${env("VERCEL_GIT_REPO_SLUG")}` : "chimt4chi/mujik");
 const rawBase = () => (env("OTA_RAW_BASE") || `https://raw.githubusercontent.com/${repo()}/ota`).replace(/\/+$/, "");
@@ -32,6 +36,10 @@ function multipart(parts: [string, unknown][]) {
 const noUpdate = () => multipart([["directive", { type: "noUpdateAvailable" }]]);
 
 export async function handleOtaRoutes(req: Request, pathname: string, searchParams: URLSearchParams): Promise<Response | null> {
+  if (pathname === "/api/app") {
+    const files = await appFiles();
+    return json(files, 200, files.android ? keepFor(600) : {});
+  }
   if (pathname !== "/api/ota/manifest") return null;
   if (req.method !== "GET") return new Response("Use GET", { status: 405 });
 

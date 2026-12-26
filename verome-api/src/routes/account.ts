@@ -8,6 +8,8 @@
  *   POST /api/me/devices        { id, name, state, ... } -> { devices, commands, versions, ... } (see services/devices.ts)
  *   POST /api/me/command        { to, cmd } -> pass a playback command on to another device
  *   GET|POST /api/me/reports    the listener's own bug reports; send one, or a crash log
+ *   POST /api/me/downloads      { app, version, device } -> notes that the listener downloaded an app
+ *   GET  /api/downloads         for the developer, signed (scripts/downloads.mjs): who downloaded what
  *   GET|POST /api/bugs          for the developer, signed (scripts/bugs.mjs): read the reports; { ids, status, version } closes them
  */
 import { error, json } from "../helpers/response.ts";
@@ -16,6 +18,7 @@ import { login, logout, userFromRequest } from "../services/auth.ts";
 import { command, report } from "../services/devices.ts";
 import { merge } from "../services/logs.ts";
 import { addReport, closeReports, listReports, myReports, signedByOwner } from "../services/bugs.ts";
+import { addDownload, listDownloads } from "../services/downloads.ts";
 
 /** The documents a listener can store. */
 const KEYS = new Set(["favs", "playlists", "history", "prefs", "session", "taste"]);
@@ -27,8 +30,12 @@ const body = async (req: Request): Promise<Record<string, unknown> | null> => {
 };
 
 export async function handleAccountRoutes(req: Request, pathname: string): Promise<Response | null> {
-  if (!pathname.startsWith("/api/auth/") && !pathname.startsWith("/api/me/") && pathname !== "/api/bugs") return null;
+  if (!pathname.startsWith("/api/auth/") && !pathname.startsWith("/api/me/") && pathname !== "/api/bugs" && pathname !== "/api/downloads") return null;
   try {
+    if (pathname === "/api/downloads") {
+      if (req.method !== "GET" || !(await signedByOwner(req, ""))) return error("Not allowed", 403);
+      return json(await listDownloads());
+    }
     if (pathname === "/api/bugs") {
       const raw = req.method === "GET" ? "" : await req.text();
       if (!(await signedByOwner(req, raw))) return error("Not allowed", 403);
@@ -124,6 +131,10 @@ export async function handleAccountRoutes(req: Request, pathname: string): Promi
       if (!b || typeof b.text !== "string" || !b.text.trim()) return error("Missing text");
       const id = await addReport(user.id, b);
       return id ? json({ id }) : error("Too many reports today", 429);
+    }
+    if (pathname === "/api/me/downloads") {
+      if (req.method !== "POST") return error("Method not allowed", 405);
+      return json({ noted: await addDownload(user.id, (await body(req)) ?? {}) });
     }
     return json({ error: "Route not found", path: pathname }, 404);
   } catch (err) {

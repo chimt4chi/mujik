@@ -2120,7 +2120,17 @@ var SCHEMA = [
      seen_at INTEGER NOT NULL
    )`,
   `CREATE INDEX IF NOT EXISTS reports_open ON reports(status, seen_at)`,
-  `CREATE INDEX IF NOT EXISTS reports_user ON reports(user_id, created_at)`
+  `CREATE INDEX IF NOT EXISTS reports_user ON reports(user_id, created_at)`,
+  // Downloads of the installable apps, by account (a TV gets the same file as an Android phone).
+  `CREATE TABLE IF NOT EXISTS app_downloads (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+     app TEXT NOT NULL,
+     version TEXT NOT NULL,
+     device TEXT NOT NULL,
+     created_at INTEGER NOT NULL
+   )`,
+  `CREATE INDEX IF NOT EXISTS app_downloads_user ON app_downloads(user_id, created_at)`
 ];
 function toTursoArg(a) {
   if (a === null) return { type: "null" };
@@ -2493,6 +2503,77 @@ async function closeReports(ids, status, version) {
   return rows.length;
 }
 
+// verome-api/src/services/downloads.ts
+var DAY2 = 864e5;
+var KEEP = 10 * 6e4;
+var REPO = () => env("OTA_REPO") || "chimt4chi/mujik";
+var UA = { "User-Agent": "MusicApp" };
+var FILES = {
+  android: { name: /\.apk$/i, at: "" },
+  windows: { name: /^Mujik-Setup\.exe$/, at: "desktop/Mujik-Setup.exe" },
+  deb: { name: /\.deb$/i, at: "desktop/Mujik.deb" },
+  linux: { name: /\.AppImage$/i, at: "desktop/Mujik.AppImage" },
+  iphone: { name: /\.ipa$/i, at: "ios/Mujik-iPhone-unsigned.ipa" }
+};
+var APPS = /* @__PURE__ */ new Set([...Object.keys(FILES), "tv"]);
+var get = (url, init = {}) => fetch(url, { headers: UA, signal: AbortSignal.timeout(6e3), ...init });
+async function newest() {
+  const site = `https://github.com/${REPO()}/releases`;
+  try {
+    const r = await get(`https://api.github.com/repos/${REPO()}/releases/latest`);
+    if (!r.ok) throw new Error(`GitHub ${r.status}`);
+    const d = await r.json();
+    return { tag: String(d.tag_name), assets: d.assets.map((a) => ({ name: a.name, url: a.browser_download_url, mb: Math.round(a.size / 1048576) })) };
+  } catch {
+    const to = (await get(`${site}/latest`, { redirect: "manual" })).headers.get("location") ?? "";
+    const tag = /\/tag\/([\w.-]+)$/.exec(to)?.[1];
+    if (!tag) throw new Error("No release found");
+    const html2 = await (await get(`${site}/expanded_assets/${tag}`)).text();
+    const assets = [...html2.matchAll(/href="(\/[\w./-]+\/releases\/download\/[\w.-]+\/([\w.-]+))"([\s\S]*?)(?=href="|$)/g)].map((m) => ({ name: m[2], url: `https://github.com${m[1]}`, mb: Math.round(Number(/>\s*([\d.]+) MB\s*</.exec(m[3])?.[1] ?? 0)) }));
+    return { tag, assets };
+  }
+}
+async function desktopVersion() {
+  const r = await get(`https://github.com/${REPO()}/releases/download/desktop/latest.yml`);
+  return r.ok ? /^version:\s*([\d.]+)/m.exec(await r.text())?.[1] ?? "" : "";
+}
+var kept = null;
+async function appFiles() {
+  if (kept && Date.now() - kept.at < KEEP) return kept.files;
+  const [release, desktop] = await Promise.all([newest().catch(() => null), desktopVersion().catch(() => "")]);
+  if (!release && kept) return kept.files;
+  const files = {};
+  for (const id of Object.keys(FILES)) {
+    const { name, at } = FILES[id], a = release?.assets.find((x) => name.test(x.name));
+    const url = at ? `https://github.com/${REPO()}/releases/download/${at}` : a?.url;
+    if (url) files[id] = { url, mb: a?.mb ?? 0, version: id === "iphone" ? "" : id === "android" ? /^v([\d.]+)-b/.exec(release.tag)?.[1] ?? "" : desktop };
+  }
+  if (files.android) kept = { at: Date.now(), files };
+  return files;
+}
+async function addDownload(userId, b) {
+  const app = String(b.app ?? ""), version = /^\d+(\.\d+){1,3}$/.exec(String(b.version ?? ""))?.[0] ?? "";
+  if (!APPS.has(app)) return false;
+  const device = typeof b.device === "string" ? b.device.replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 160) : "";
+  const now = Date.now();
+  const rows = await (await getDb()).run(
+    `INSERT INTO app_downloads (user_id, app, version, device, created_at)
+     SELECT ?, ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM app_downloads WHERE user_id = ? AND created_at > ?) < 30 RETURNING id`,
+    [userId, app, version.slice(0, 20), device, now, userId, now - DAY2]
+  );
+  return rows.length > 0;
+}
+async function listDownloads() {
+  const [apps, accounts, users] = await (await getDb()).batch([
+    ["SELECT app, COUNT(*) AS times, COUNT(DISTINCT user_id) AS accounts, MAX(created_at) AS last FROM app_downloads GROUP BY app ORDER BY times DESC"],
+    // SQLite takes the other columns from the row that MAX() found, so version and device are those of the last download
+    [`SELECT COALESCE(u.email, u.phone) AS account, d.app, COUNT(*) AS times, MAX(d.created_at) AS last, d.version, d.device
+      FROM app_downloads d JOIN users u ON u.id = d.user_id GROUP BY d.user_id, d.app ORDER BY last DESC LIMIT 1000`],
+    ["SELECT COUNT(*) AS n, (SELECT COUNT(DISTINCT user_id) FROM app_downloads) AS downloaders FROM users"]
+  ]);
+  return { apps, accounts, users: Number(users[0].n), downloaders: Number(users[0].downloaders) };
+}
+
 // verome-api/src/routes/account.ts
 var KEYS = /* @__PURE__ */ new Set(["favs", "playlists", "history", "prefs", "session", "taste"]);
 var MAX_BYTES = 2e6;
@@ -2506,8 +2587,12 @@ var body = async (req) => {
   }
 };
 async function handleAccountRoutes(req, pathname) {
-  if (!pathname.startsWith("/api/auth/") && !pathname.startsWith("/api/me/") && pathname !== "/api/bugs") return null;
+  if (!pathname.startsWith("/api/auth/") && !pathname.startsWith("/api/me/") && pathname !== "/api/bugs" && pathname !== "/api/downloads") return null;
   try {
+    if (pathname === "/api/downloads") {
+      if (req.method !== "GET" || !await signedByOwner(req, "")) return error("Not allowed", 403);
+      return json(await listDownloads());
+    }
     if (pathname === "/api/bugs") {
       const raw = req.method === "GET" ? "" : await req.text();
       if (!await signedByOwner(req, raw)) return error("Not allowed", 403);
@@ -2616,6 +2701,10 @@ async function handleAccountRoutes(req, pathname) {
       const id = await addReport(user.id, b);
       return id ? json({ id }) : error("Too many reports today", 429);
     }
+    if (pathname === "/api/me/downloads") {
+      if (req.method !== "POST") return error("Method not allowed", 405);
+      return json({ noted: await addDownload(user.id, await body(req) ?? {}) });
+    }
     return json({ error: "Route not found", path: pathname }, 404);
   } catch (err) {
     console.error("Account error:", err);
@@ -2647,6 +2736,10 @@ function multipart(parts) {
 }
 var noUpdate = () => multipart([["directive", { type: "noUpdateAvailable" }]]);
 async function handleOtaRoutes(req, pathname, searchParams) {
+  if (pathname === "/api/app") {
+    const files = await appFiles();
+    return json(files, 200, files.android ? keepFor(600) : {});
+  }
   if (pathname !== "/api/ota/manifest") return null;
   if (req.method !== "GET") return new Response("Use GET", { status: 405 });
   const platform = req.headers.get("expo-platform") || searchParams.get("platform");

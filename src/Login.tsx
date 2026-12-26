@@ -3,6 +3,7 @@ import { Text, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Loader } from './loading';
 import { signIn } from './auth';
+import { askedForApp } from './GetApp';
 import { Enter, Press } from './motion';
 import { AppMark, C, F, Field, Signature } from './ui';
 
@@ -25,8 +26,8 @@ export function Login() {
           <AppMark size={48} />
           <Text style={{ color: C.text, fontSize: 28, fontFamily: F.display, letterSpacing: -0.8 }}>Mujik</Text>
         </View>
-        <Text style={{ color: C.text, fontSize: 30, fontFamily: F.display, letterSpacing: -0.8 }}>Sign in</Text>
-        <Text style={{ color: C.dim, fontSize: 14, lineHeight: 20, marginBottom: 12 }}>Your playlists, liked songs and history are saved to your account. New here? Just sign in and your account is created.</Text>
+        <Text style={{ color: C.text, fontSize: 30, fontFamily: F.display, letterSpacing: -0.8 }}>{askedForApp() ? 'Sign in to get the app' : 'Sign in'}</Text>
+        <Text style={{ color: C.dim, fontSize: 14, lineHeight: 20, marginBottom: 12 }}>{askedForApp() ? 'Then pick your phone, computer or TV.' : 'Your playlists, liked songs and history are saved to your account.'} New here? Just sign in and your account is created.</Text>
         <Text style={{ color: C.dim, fontSize: 11, fontWeight: '800', letterSpacing: 1.4, marginTop: 4 }}>EMAIL OR PHONE NUMBER</Text>
         <Field value={id} onChangeText={setId} placeholder="you@example.com or +91 98765 43210"
           autoCapitalize="none" autoCorrect={false} keyboardType="email-address" textContentType="username" onSubmitEditing={submit} />

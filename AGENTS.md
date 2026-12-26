@@ -46,6 +46,8 @@ A change that listeners notice gets a line under `## Next` at the top of `CHANGE
 
 To build the apps for every system at once, add a line to `.github/build-all`. Android phones and TVs then ask to install the new version, so only do it when the owner wants that.
 
+The website's "Get the app" window (`src/GetApp.web.tsx`, address `/get`) offers the files of the newest releases by itself. `node scripts/downloads.mjs` shows the owner which accounts downloaded what. That list is personal data: never put it in the project.
+
 ## Bugs reported in the app
 
 Listeners send reports ("Report a bug"), and the app sends the log of crashes by itself. `npm run bugs` lists the open ones, `npm run bugs -- show <id>` prints one with its log. To work through them:

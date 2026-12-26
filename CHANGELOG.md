@@ -3,6 +3,9 @@
 Written for listeners: the update window in the app shows these lines (src/changelog.ts). New lines go under a heading `## Next`,
 which gets its version number when it is committed (scripts/bump-version.mjs). Short sentences, the most interesting one first.
 
+## 1.1.77
+- The website has a new “Get the app” button, with the right download for your phone, computer or TV.
+
 ## 1.1.75
 - Fresh apps for Android, iPhone, Windows and Linux, with all the latest fixes built in.
 
