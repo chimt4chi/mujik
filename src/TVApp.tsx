@@ -454,11 +454,10 @@ function Lines({ onOpen }: { onOpen: () => void }) {
     </View>
   );
 }
-const LyricRow = memo(function LyricRow({ i, text, meaning, weights, on, picked, near, start, span, put }: { i: number; text: string; meaning?: string; weights: Weights; on: boolean; picked: boolean; near: boolean; start: number; span: number; put: (i: number, y: number, h: number) => void }) {
+const LyricRow = memo(function LyricRow({ i, text, meaning, weights, on, picked, put }: { i: number; text: string; meaning?: string; weights: Weights; on: boolean; picked: boolean; put: (i: number, y: number, h: number) => void }) {
   return (
-    <View onLayout={(e) => put(i, e.nativeEvent.layout.y, e.nativeEvent.layout.height)} style={{ flexDirection: 'row', gap: d(14), paddingHorizontal: d(12), paddingVertical: d(7), borderRadius: d(12), borderWidth: d(2), borderColor: picked ? C.text : 'transparent', backgroundColor: picked ? C.cardHover : 'transparent' }}>
-      <View style={{ width: d(4), borderRadius: d(2), backgroundColor: on ? C.amber : 'transparent' }} />
-      <SungLine text={text} meaning={meaning} weights={weights} on={on} near={near} start={start} span={span} size={d(25)} line={d(33)} fade={picked ? 1 : 0.45} />
+    <View onLayout={(e) => put(i, e.nativeEvent.layout.y, e.nativeEvent.layout.height)} style={{ flexDirection: 'row', paddingHorizontal: d(12), paddingVertical: d(7), borderRadius: d(12), borderWidth: d(2), borderColor: picked ? C.text : 'transparent', backgroundColor: picked ? C.cardHover : 'transparent' }}>
+      <SungLine text={text} meaning={meaning} weights={weights} on={on} size={d(25)} line={d(33)} rest={picked ? 1 : undefined} />
     </View>
   );
 });
@@ -515,7 +514,7 @@ function LyricsPage({ onClose }: { onClose: () => void }) {
         <View onLayout={(e) => setRoom(e.nativeEvent.layout.height)} style={{ flex: 1, overflow: 'hidden' }}>
           {data === undefined ? <Note>{failed ? 'Couldn’t load the lyrics. Trying again…' : LOADING}</Note> : !data ? <Note>No lyrics found for this song.</Note> : (
             <Animated.View style={{ position: 'absolute', top: 0, left: 0, right: 0, transform: [{ translateY: y }] }}>
-              {rows.map((text, i) => <LyricRow key={i} i={i} text={text} meaning={timed ? meaning?.[i] : undefined} weights={(timed && weights[i]) || NO_WEIGHTS} on={timed && i === active} picked={i === picked} near={timed && Math.abs(i - active) <= 1} start={timed ? lines[i].t - offset : 0} span={timed ? (lines[i + 1]?.t ?? lines[i].t + 6) - lines[i].t : 0} put={put} />)}
+              {rows.map((text, i) => <LyricRow key={i} i={i} text={text} meaning={timed ? meaning?.[i] : undefined} weights={(timed && weights[i]) || NO_WEIGHTS} on={timed && i === active} picked={i === picked} put={put} />)}
             </Animated.View>
           )}
         </View>

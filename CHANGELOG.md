@@ -3,6 +3,10 @@
 Written for listeners: the update window in the app shows these lines (src/changelog.ts). New lines go under a heading `## Next`,
 which gets its version number when it is committed (scripts/bump-version.mjs). Short sentences, the most interesting one first.
 
+## 1.1.92
+- Calmer lyrics: the whole line being sung lights up at once, the others wait dim, and the page glides along.
+- The words that matter most have a soft glow.
+
 ## 1.1.88
 - Lyrics can be translated: open them, tap Translate and choose your language.
 - Words light up one after the other as they are sung, and the ones that matter most glow.

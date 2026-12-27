@@ -1134,10 +1134,10 @@ export function useLyrics() {
   return { data, failed: failed === id && data === undefined, lines, offset, nudgeKey, active, refresh, scripts, script, written };
 }
 /**
- * Browser: the page is at its new place at once, and every line glides there from where it was, one just after the other. The browser
+ * Browser: the page is at its new place at once, and every line glides there from where it was, all together. The browser
  * moves them by itself, so it stays smooth however busy the app is, and a line that is still on its way goes on from there.
  */
-function glide(view: unknown, to: number, line: number): boolean {
+function glide(view: unknown, to: number): boolean {
   const el = (view as { getScrollableNode?: () => HTMLElement } | null)?.getScrollableNode?.(), rows = [...(el?.firstElementChild?.children ?? [])] as HTMLElement[];
   if (!el || !rows.length || !rows[0].animate) return false;
   const { top, bottom } = el.getBoundingClientRect(), before = rows.map((r) => r.getBoundingClientRect());
@@ -1147,7 +1147,7 @@ function glide(view: unknown, to: number, line: number): boolean {
   rows.forEach((r, i) => {
     const by = before[i].top - after[i], tall = before[i].height;
     if (Math.abs(by) < 1 || (Math.min(before[i].top, after[i]) > bottom || Math.max(before[i].top, after[i]) + tall < top)) return;
-    r.animate([{ transform: `translateY(${by}px)` }, { transform: 'none' }], { id: 'glide', duration: 760, delay: Math.max(0, Math.min(8, i - line + 1)) * 32, easing: 'cubic-bezier(0.22,1,0.36,1)', fill: 'backwards' });
+    r.animate([{ transform: `translateY(${by}px)` }, { transform: 'none' }], { id: 'glide', duration: 620, easing: 'cubic-bezier(0.33,0,0.1,1)' });
   });
   return true;
 }
@@ -1156,11 +1156,11 @@ function useFollow() {
   const scroll = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const room = useRef(useWindowDimensions().height * 0.7), at = useRef(0), byHand = useRef(0), frame = useRef(0);
   useEffect(() => () => cancelAnimationFrame(frame.current), []);
-  const follow = useCallback((lineY: number, now?: boolean, line = 0) => {
+  const follow = useCallback((lineY: number, now?: boolean) => {
     if (!now && Date.now() - byHand.current < 4000) return;
     const to = Math.max(0, lineY - Math.max(90, room.current * 0.34)), from = at.current;
     cancelAnimationFrame(frame.current);
-    if (!now && Platform.OS === 'web' && !calm() && glide(scroll.current, to, line)) return;
+    if (!now && Platform.OS === 'web' && !calm() && glide(scroll.current, to)) return;
     if (now || calm()) { at.current = to; scroll.current?.scrollTo({ y: to, animated: false }); return; }
     const start = Date.now(), ms = Math.min(1100, 640 + Math.abs(to - from) * 0.5);
     const step = () => {
@@ -1181,16 +1181,12 @@ function useFollow() {
   return { scroll, follow, hands };
 }
 type RowDo = { seek: (i: number) => void; hold?: (i: number) => void; put: (i: number, y: number) => void };
-/** One line of the page. Its box never changes size, so nothing jumps when the next line starts; and only the few lines whose looks change are drawn again. */
-const LyricRow = memo(function LyricRow({ i, text, meaning, weights, on, near, fade, start, span, act }: { i: number; text: string; meaning?: string; weights: Weights; on: boolean; near: boolean; fade: number; start: number; span: number; act: RowDo }) {
-  const web = Platform.OS === 'web';
-  const [glow] = useState(() => new Animated.Value(on ? 1 : 0));
-  useEffect(() => { if (!web) Animated.timing(glow, { toValue: on ? 1 : 0, duration: 420, useNativeDriver: true }).start(); }, [on, glow, web]);
+/** One line of the page. Its box never changes size, so nothing jumps when the next line starts; and only the lines whose looks change are drawn again. */
+const LyricRow = memo(function LyricRow({ i, text, meaning, weights, on, act }: { i: number; text: string; meaning?: string; weights: Weights; on: boolean; act: RowDo }) {
   return (
     <Pressable accessibilityLabel={(text || 'Music') + (meaning ? `. ${meaning}` : '')} onPress={() => act.seek(i)} delayLongPress={380} onLongPress={act.hold && (() => act.hold!(i))} onLayout={(e) => act.put(i, e.nativeEvent.layout.y)}
-      style={({ hovered }: any) => [{ flexDirection: 'row', gap: 14, paddingVertical: 10, paddingHorizontal: 14, borderRadius: 22 }, hovered && !on && { backgroundColor: 'rgba(247,241,255,0.04)' }]}>
-      <Animated.View style={[{ width: 4, borderRadius: 2, backgroundColor: C.amber }, (web ? { opacity: on ? 1 : 0, transform: [{ scaleY: on ? 1 : 0.3 }], transition: 'opacity 0.5s ease-out, transform 0.6s cubic-bezier(0.22,1,0.36,1)' } : { opacity: glow }) as object]} />
-      <SungLine text={text} meaning={meaning} weights={weights} on={on} near={near} start={start} span={span} size={29} line={39} fade={fade} small={0.88} />
+      style={({ hovered }: any) => [{ flexDirection: 'row', paddingVertical: 11, paddingHorizontal: 14, borderRadius: 22 }, hovered && !on && { backgroundColor: 'rgba(247,241,255,0.04)' }]}>
+      <SungLine text={text} meaning={meaning} weights={weights} on={on} size={28} line={37} />
     </Pressable>
   );
 });
@@ -1248,7 +1244,7 @@ export function LyricsView({ onClose, withControls, fullscreen, onToggleFull }: 
     refresh();
   };
   useEffect(() => {
-    if (active >= 0 && ys.current[active] !== undefined) follow(ys.current[active], false, active);
+    if (active >= 0 && ys.current[active] !== undefined) follow(ys.current[active]);
   }, [active, follow]);
   // what the lines do, without drawing them all again when something else changes
   const doing = useRef({ active, lines, offset, seek });
@@ -1298,12 +1294,7 @@ export function LyricsView({ onClose, withControls, fullscreen, onToggleFull }: 
           : (
             <ScrollView ref={scroll} {...hands} scrollEventThrottle={16} contentContainerStyle={{ paddingHorizontal: 18, paddingTop: 68, paddingBottom: 320, maxWidth: 780, width: '100%', alignSelf: 'center' }} showsVerticalScrollIndicator={false}>
               {lines.length > 0 ? lines.map((l, i) => {
-                const on = i === active, away = Math.min(5, Math.abs(i - Math.max(active, 0)));
-                // the further a line is from the one being sung, the fainter it gets
-                return (
-                  <LyricRow key={i} i={i} text={l.text} meaning={meaning?.[i]} weights={weights[i] ?? NO_WEIGHTS} on={on} near={Math.abs(i - active) <= 2} fade={Math.max(0.24, 0.62 - away * 0.08) * (i < active ? 0.75 : 1)}
-                    start={l.t - offset} span={(lines[i + 1]?.t ?? l.t + 6) - l.t} act={act} />
-                );
+                return <LyricRow key={i} i={i} text={l.text} meaning={meaning?.[i]} weights={weights[i] ?? NO_WEIGHTS} on={i === active} act={act} />;
               }) : (
                 <>
                   <Text style={{ color: C.amber, fontSize: 12, fontWeight: '800', letterSpacing: 1.2, marginBottom: 14, marginHorizontal: 14 }}>NOT TIME-SYNCED FOR THIS VERSION</Text>
