@@ -3,6 +3,7 @@ import { Image, Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { isTV } from './tv';
 import { Script, canConvert, convertLine, lettersOf } from './translit';
+import { TimedLine, readTimed } from './wordtimes';
 export type YTVideo = {
   id: string; title: string; channel: string; secs: number; views?: number;
   /** YouTube vouches for the channel */ verified?: boolean; /** the start of the description */ about?: string;
@@ -697,7 +698,8 @@ async function lb(path: string, opts: { token?: string; body?: unknown } = {}): 
 }
 
 /* ---------- Lyrics (LRCLib) ---------- */
-export type LyricLine = { t: number; text: string };
+/** words: seconds after `t` at which each word is sung, when somebody has timed them; ends: when the line is over, likewise */
+export type LyricLine = { t: number; text: string; words?: number[]; ends?: number };
 /** synced: time-stamped lines (empty when only plain text exists); seconds: length of the recording the lyrics were timed against */
 export type Lyrics = {
   synced: LyricLine[]; plain: string; seconds?: number; script: Script;
@@ -710,19 +712,22 @@ export const lyricScripts = (l: Lyrics): Script[] =>
 export function lyricsIn(l: Lyrics, to: Script): Lyrics {
   if (to === l.script || !lyricScripts(l).includes(to)) return l;
   const change = (x: string) => convertLine(x, l.script, to);
-  return { ...l, synced: l.typed[to] ?? l.synced.map((x) => ({ t: x.t, text: change(x.text) })), plain: l.plain.split('\n').map(change).join('\n') };
+  return { ...l, synced: l.typed[to] ?? l.synced.map((x) => ({ ...x, text: change(x.text) })), plain: l.plain.split('\n').map(change).join('\n') };
 }
-type LrcCand = { duration?: number; syncedLyrics?: string; plainLyrics?: string };
+type LrcCand = { duration?: number; syncedLyrics?: string; plainLyrics?: string; timed?: TimedLine[] };
 const lyricsCache = new Map<string, Promise<LrcCand[]>>();
 /** Those that are here, by song: they can be shown without waiting for anything. */
 const lyricsHere = new Map<string, LrcCand[]>();
 /** The lyrics of the latest songs stay on the device, each under a name of its own. */
-const WORDS = 'mujik.words', WORDS_KEPT = 60;
+const WORDS = 'mujik.timed', WORDS_KEPT = 60;
+/** Those from before the times of single words were kept (1.1.95). */
+const dropOld = () => AsyncStorage.getAllKeys().then((all) => AsyncStorage.multiRemove(all.filter((k) => k === 'mujik.words' || k.startsWith('mujik.words.')))).catch(() => {});
 let kept: Promise<string[]> | undefined;
 const keptWords = () => (kept ??= AsyncStorage.getItem(WORDS).then((v) => JSON.parse(v || '[]') as string[]).catch(() => []));
 async function keepWords(id: string, cands: LrcCand[]) {
   const ids = await keptWords();
   if (ids[0] === id) return;
+  if (!ids.length) void dropOld();
   const all = [id, ...ids.filter((x) => x !== id)];
   kept = Promise.resolve(all.slice(0, WORDS_KEPT));
   await Promise.all(all.slice(WORDS_KEPT).map((x) => AsyncStorage.removeItem(`${WORDS}.${x}`)));
@@ -740,6 +745,19 @@ function parseLrc(lrc: string): LyricLine[] {
   }
   return out.sort((a, b) => a.t - b.t);
 }
+const linesOf = new WeakMap<LrcCand, LyricLine[]>();
+/** The lines of one version, with the times of their words where there are any: those come with lines of their own. */
+function timedLines(c: LrcCand): LyricLine[] {
+  const had = linesOf.get(c);
+  if (had) return had;
+  const lines = c.timed?.flatMap(([text, start, lasts, ...words], i, all): LyricLine[] => {
+    const t = start / 100, ends = lasts / 100, next = all[i + 1];
+    const line: LyricLine = { t, text, ...(words.length === text.split(/\s+/).length ? { words: words.map((v) => v / 100) } : {}), ...(lasts ? { ends } : {}) };
+    return next && lasts && next[1] / 100 - t - ends > 4 ? [line, { t: t + ends + 0.5, text: '' }] : [line]; // music only
+  }).sort((a, b) => a.t - b.t) ?? parseLrc(c.syncedLyrics!);
+  linesOf.set(c, lines);
+  return lines;
+}
 
 let lrclibFree = 0; // when it may be asked again
 /** LRCLib limits how often one connection may ask, and says how long to stay away; asking sooner could get the listener shut out. */
@@ -752,7 +770,8 @@ async function lrclib(params: Record<string, string>): Promise<LrcCand[]> {
     if (r.status === 429) lrclibFree = Date.now() + (Number(r.headers.get('retry-after')) || 30) * 1000 * (1 + Math.random() * 0.3);
     if (!r.ok) throw new Error(`LRCLib ${r.status}`);
     const d = await r.json();
-    return (Array.isArray(d) ? d : []).filter((c: LrcCand) => c.syncedLyrics || c.plainLyrics?.trim());
+    return (Array.isArray(d) ? d : []).filter((c: LrcCand) => c.syncedLyrics || c.plainLyrics?.trim())
+      .map((c: LrcCand & { lyricsfile?: string }): LrcCand => ({ duration: c.duration, syncedLyrics: c.syncedLyrics, plainLyrics: c.plainLyrics, timed: readTimed(c.lyricsfile) }));
   } finally { done(); }
 }
 /** Every version of the song, asked for directly. Film songs are filed under the composer, a singer or both. */
@@ -766,7 +785,7 @@ async function lrclibAll(title: string, artists: string[], secs: number): Promis
 }
 /** The same by way of our own server, which keeps the answers it has been given. */
 async function ownLyrics(title: string, artists: string[], secs: number): Promise<LrcCand[]> {
-  const r = await verome('/api/lyrics', { title, artist: artists[0], ...(artists[1] ? { others: artists.slice(1).join('|') } : {}), ...(secs > 0 ? { duration: Math.round(secs) } : {}) }, 16_000);
+  const r = await verome('/api/lyrics', { title, artist: artists[0], ...(artists[1] ? { others: artists.slice(1).join('|') } : {}), ...(secs > 0 ? { duration: Math.round(secs) } : {}), timed: 1 }, 16_000); // `timed`: not an answer kept from before there were any
   if (Array.isArray(r?.results)) return r.results;
   if (!r?.success) throw new Error('Lyrics unavailable');
   return [r];
@@ -784,12 +803,18 @@ const bareTitle = (x: string) => x.replace(/\s*[([].*$|\s+[-–]\s.*$/, '') || x
 
 /** The version whose first and middle lines start closest to the median of all versions (ties: closest length). */
 function typical(cands: LrcCand[]): { c: LrcCand; lines: LyricLine[] } | undefined {
-  const all = cands.map((c) => ({ c, lines: parseLrc(c.syncedLyrics!) })).filter((x) => x.lines.length);
+  const all = cands.map((c) => ({ c, lines: timedLines(c) })).filter((x) => x.lines.length);
   const median = (xs: number[]) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)];
   const marks = (l: LyricLine[]) => [l.find((x) => x.text)?.t ?? 0, l[Math.floor(l.length / 2)].t];
   const mid = [0, 1].map((k) => median(all.map((x) => marks(x.lines)[k])));
   const off = (l: LyricLine[]) => marks(l).reduce((sum, t, k) => sum + Math.abs(t - mid[k]), 0);
-  return [...all].sort((a, b) => off(a.lines) - off(b.lines))[0];
+  const best = [...all].sort((a, b) => off(a.lines) - off(b.lines))[0];
+  if (!best || best.lines.some((l) => l.words)) return best;
+  // One that says when each word is sung is worth more, as long as its lines start when those do.
+  const key = (x: string) => x.toLowerCase().replace(/[^\p{L}\p{N}]/gu, ''), starts = new Map<string, number[]>();
+  for (const l of best.lines) if (l.text) starts.set(key(l.text), [...(starts.get(key(l.text)) ?? []), l.t]);
+  const apart = (lines: LyricLine[]) => { const gaps = lines.flatMap((l) => (starts.get(key(l.text)) ?? []).map((t) => Math.abs(t - l.t)).sort((a, b) => a - b).slice(0, 1)); return gaps.length * 3 >= best.lines.length ? median(gaps) : Infinity; };
+  return all.filter((x) => x.lines.some((l) => l.words)).map((x) => ({ x, by: apart(x.lines) })).filter(({ by }) => by <= 0.6).sort((a, b) => a.by - b.by)[0]?.x ?? best;
 }
 
 /**

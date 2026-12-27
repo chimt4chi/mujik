@@ -1969,6 +1969,66 @@ async function findLyrics(title, credits, duration = 0, lookUp) {
   return song ? search(song.title, namesIn(song.artists)) : [];
 }
 
+// src/wordtimes.ts
+var read = (x) => {
+  const s = x.trim();
+  if (s.startsWith("'")) return s.slice(1, -1).replace(/''/g, "'");
+  if (s.startsWith('"')) {
+    try {
+      return String(JSON.parse(s));
+    } catch {
+      return s.slice(1, -1);
+    }
+  }
+  return s;
+};
+function wordStarts(parts, end) {
+  const out2 = [];
+  let glued = false;
+  parts.forEach(({ text: text2, at }, i) => {
+    const words2 = text2.split(/\s+/).filter(Boolean), until = parts[i + 1]?.at ?? Math.max(end, at);
+    words2.forEach((_, k) => {
+      if (k || !glued || /^\s/.test(text2)) out2.push(at + (until - at) * k / words2.length);
+    });
+    glued = words2.length ? !/\s$/.test(text2) : false;
+  });
+  return out2;
+}
+function readTimed(file) {
+  if (!file) return void 0;
+  const out2 = [];
+  let within = false, any = false, line = null;
+  const close = () => {
+    if (line && line.start >= 0 && line.text.trim()) {
+      const { text: text2, start, end, parts } = line, words2 = wordStarts(parts, end).map((at) => Math.max(0, at - start));
+      any ||= words2.length > 0;
+      out2.push([text2.trim(), ...[start, Math.max(0, end - start), ...words2].map((ms) => Math.round(ms / 10))]);
+    }
+    line = null;
+  };
+  for (const row of file.split(/\r?\n/)) {
+    if (/^[a-z_]+:/.test(row)) {
+      close();
+      within = row.startsWith("lines:");
+      continue;
+    }
+    if (!within) continue;
+    const own = /^- text:(.*)$/.exec(row), part2 = /^ {2,}- text:(.*)$/.exec(row), ms = /^( +)(start|end)_ms: *(\d+)/.exec(row);
+    if (/^- /.test(row)) {
+      close();
+      line = { text: own ? read(own[1]) : "", start: -1, end: 0, parts: [] };
+    }
+    if (!line) continue;
+    if (part2) line.parts.push({ text: read(part2[1]), at: Math.max(0, line.start) });
+    else if (ms && ms[1].length === 2) {
+      if (ms[2] === "start") line.start = Number(ms[3]);
+      else line.end = Number(ms[3]);
+    } else if (ms && ms[2] === "start" && line.parts.length) line.parts[line.parts.length - 1].at = Number(ms[3]);
+  }
+  close();
+  return any ? out2 : void 0;
+}
+
 // verome-api/src/routes/info.ts
 async function handleInfoRoutes(pathname, searchParams, ytmusic2) {
   if (pathname === "/api/lyrics") {
@@ -1979,7 +2039,7 @@ async function handleInfoRoutes(pathname, searchParams, ytmusic2) {
       const found = await findLyrics(title, [artist, ...(searchParams.get("others") || "").split("|").filter(Boolean)], duration, (song, seconds) => ytmusic2.usualName(song, seconds));
       if (!found.length) return json({ success: false, error: "Lyrics not found", results: [] }, 200, keepFor(3600));
       const off = (r) => duration ? Math.abs((r.duration || 0) - duration) : 0;
-      const results = [...new Map(found.map((r) => [r.syncedLyrics || r.plainLyrics, r])).values()].sort((a, b) => Number(!!b.syncedLyrics) - Number(!!a.syncedLyrics) || off(a) - off(b)).map(({ trackName, artistName, albumName, duration: duration2, plainLyrics, syncedLyrics }) => ({ trackName, artistName, albumName, duration: duration2, plainLyrics: syncedLyrics ? void 0 : plainLyrics, syncedLyrics }));
+      const results = [...new Map(found.map((r) => ({ ...r, timed: r.syncedLyrics ? readTimed(r.lyricsfile) : void 0 })).sort((a, b) => Number(!!a.timed) - Number(!!b.timed)).map((r) => [r.syncedLyrics || r.plainLyrics, r])).values()].sort((a, b) => Number(!!b.syncedLyrics) - Number(!!a.syncedLyrics) || off(a) - off(b)).map(({ trackName, artistName, albumName, duration: duration2, plainLyrics, syncedLyrics, timed }) => ({ trackName, artistName, albumName, duration: duration2, plainLyrics: syncedLyrics ? void 0 : plainLyrics, syncedLyrics, timed }));
       return json({ success: true, ...results[0], results }, 200, keepFor(results[0].syncedLyrics ? 7 * 86400 : 3600));
     } catch (err) {
       return json({ success: false, error: `Lyrics are out of reach: ${err}` }, 503);
@@ -3381,7 +3441,7 @@ qrcode.stringToBytes = function(s) {
 qrcode.createStringToBytes = function(unicodeData, numChars) {
   const unicodeMap = (function() {
     const bin = base64DecodeInputStream(unicodeData);
-    const read = function() {
+    const read2 = function() {
       const b = bin.read();
       if (b == -1) throw "eof";
       return b;
@@ -3391,9 +3451,9 @@ qrcode.createStringToBytes = function(unicodeData, numChars) {
     while (true) {
       const b0 = bin.read();
       if (b0 == -1) break;
-      const b1 = read();
-      const b2 = read();
-      const b3 = read();
+      const b1 = read2();
+      const b2 = read2();
+      const b3 = read2();
       const k = String.fromCharCode(b0 << 8 | b1);
       const v = b2 << 8 | b3;
       unicodeMap2[k] = v;

@@ -1182,11 +1182,11 @@ function useFollow() {
 }
 type RowDo = { seek: (i: number) => void; hold?: (i: number) => void; put: (i: number, y: number) => void };
 /** One line of the page. Its box never changes size, so nothing jumps when the next line starts; and only the lines whose looks change are drawn again. */
-const LyricRow = memo(function LyricRow({ i, text, meaning, weights, on, start, span, pace, act }: { i: number; text: string; meaning?: string; weights: Weights; on: boolean; start: number; span: number; pace: number; act: RowDo }) {
+const LyricRow = memo(function LyricRow({ i, text, meaning, weights, on, start, span, pace, words, ends, act }: { i: number; text: string; meaning?: string; weights: Weights; on: boolean; start: number; span: number; pace: number; words?: number[]; ends?: number; act: RowDo }) {
   return (
     <Pressable accessibilityLabel={(text || 'Music') + (meaning ? `. ${meaning}` : '')} onPress={() => act.seek(i)} delayLongPress={380} onLongPress={act.hold && (() => act.hold!(i))} onLayout={(e) => act.put(i, e.nativeEvent.layout.y)}
       style={({ hovered }: any) => [{ flexDirection: 'row', paddingVertical: 11, paddingHorizontal: 14, borderRadius: 22 }, hovered && !on && { backgroundColor: 'rgba(247,241,255,0.04)' }]}>
-      <SungLine text={text} meaning={meaning} weights={weights} on={on} start={start} span={span} pace={pace} size={28} line={37} />
+      <SungLine text={text} meaning={meaning} weights={weights} on={on} start={start} span={span} pace={pace} words={words} ends={ends} size={28} line={37} />
     </Pressable>
   );
 });
@@ -1272,9 +1272,9 @@ export function LyricsView({ onClose, withControls, fullscreen, onToggleFull }: 
         )}
         {lines.length > 0 && (
           <View style={{ flexDirection: 'row', alignItems: 'center', borderRadius: 999, backgroundColor: 'rgba(247,241,255,0.08)' }}>
-            <IconBtn name="remove" size={18} color={C.text} onPress={() => nudge(-0.5)} />
+            <IconBtn name="remove" size={18} color={C.text} onPress={() => nudge(-0.2)} />
             <Text style={{ color: C.dim, fontSize: 12, fontWeight: '700', minWidth: 36, textAlign: 'center' }}>{offset ? `${offset}s` : 'Sync'}</Text>
-            <IconBtn name="add" size={18} color={C.text} onPress={() => nudge(0.5)} />
+            <IconBtn name="add" size={18} color={C.text} onPress={() => nudge(0.2)} />
           </View>
         )}
         {!!data && <IconBtn name="share-outline" label="Share the lyrics" size={20} color={C.text} onPress={() => { if (canDraw) setShare(active); else void handLink(current.title, current.artist, songLink(current)).catch(() => {}); }} />}
@@ -1295,7 +1295,7 @@ export function LyricsView({ onClose, withControls, fullscreen, onToggleFull }: 
           : (
             <ScrollView ref={scroll} {...hands} scrollEventThrottle={16} contentContainerStyle={{ paddingHorizontal: 18, paddingTop: 68, paddingBottom: 320, maxWidth: 780, width: '100%', alignSelf: 'center' }} showsVerticalScrollIndicator={false}>
               {lines.length > 0 ? lines.map((l, i) => {
-                return <LyricRow key={i} i={i} text={l.text} meaning={meaning?.[i]} weights={weights[i] ?? NO_WEIGHTS} on={i === active} start={l.t - offset} span={(lines[i + 1]?.t ?? l.t + 6) - l.t} pace={pace} act={act} />;
+                return <LyricRow key={i} i={i} text={l.text} meaning={meaning?.[i]} weights={weights[i] ?? NO_WEIGHTS} on={i === active} start={l.t - offset} span={(lines[i + 1]?.t ?? l.t + 6) - l.t} pace={pace} words={l.words} ends={l.ends} act={act} />;
               }) : (
                 <>
                   <Text style={{ color: C.amber, fontSize: 12, fontWeight: '800', letterSpacing: 1.2, marginBottom: 14, marginHorizontal: 14 }}>NOT TIME-SYNCED FOR THIS VERSION</Text>

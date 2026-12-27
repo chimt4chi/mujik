@@ -3,11 +3,13 @@
 import { useSyncExternalStore } from 'react';
 
 function ticker() {
-  let v = 0;
+  let v = 0, since = 0;
   const subs = new Set<() => void>();
   return {
     get: () => v,
-    set: (x: number) => { if (x !== v) { v = x; subs.forEach((f) => f()); } },
+    /** To the moment, for what has to meet a word: the place above is only told a few times a second. */
+    now: (running: boolean) => (running ? v + Math.min(0.5, (Date.now() - since) / 1000) : v),
+    set: (x: number) => { if (x !== v) { v = x; since = Date.now(); subs.forEach((f) => f()); } },
     on: (f: () => void) => { subs.add(f); return () => { subs.delete(f); }; },
   };
 }

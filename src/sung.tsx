@@ -1,7 +1,7 @@
 /**
  * A line of lyrics. While it is sung, its letters light up from the first to the last, and a small wave runs through the word that is being
- * sung; the words before it stay bright and the ones after it wait dim, both still. Lyrics only say when a line starts, so the moment of
- * each word is worked out from its length, the time until the next line and how fast this song is sung.
+ * sung; the words before it stay bright and the ones after it wait dim, both still. Many songs come with the moment of every word. For the
+ * others it is worked out from the length of the word, the time until the next line and how fast the song is sung.
  * Every word is a box of its own that never changes size, so nothing wraps anew. The words that carry the weight have a soft light.
  */
 import React, { memo, useEffect, useMemo, useRef, useState } from 'react';
@@ -36,7 +36,7 @@ export function paceOf(lines: { t: number; text: string }[]): number {
   const all = lines.flatMap((l, i) => { const n = unitsOf(l.text), next = lines[i + 1]; return n && next && next.t > l.t ? [(next.t - l.t) / n] : []; }).sort((a, b) => a - b);
   return all.length ? Math.min(0.3, all[all.length >> 1]) : 0.11;
 }
-function piecesOf(text: string, weights: Weights, span: number, pace: number): Piece[] {
+function piecesOf(text: string, weights: Weights, span: number, pace: number, times?: number[], ends?: number): Piece[] {
   const heavies = new Map(weights);
   const parts = wordsOf(text || '♪').flatMap((w, i) => {
     const heavy: Piece['heavy'] = heavies.get(i) ?? 0;
@@ -44,12 +44,17 @@ function piecesOf(text: string, weights: Weights, span: number, pace: number): P
   });
   // a heavy word is held a little longer
   const long = parts.map((p) => (PACKED.test(p.x) ? 3 : p.x.length + 2) * (1 + p.heavy * 0.2)), all = long.reduce((a, b) => a + b, 0);
-  const time = Math.max(0.4, Math.min(span * 0.94, all * pace * 1.25));
+  const time = Math.max(0.4, Math.min((ends ?? span) * 0.94, all * pace));
+  if (times?.length === parts.length) {
+    const over = Math.max(times[times.length - 1], Math.min(span, ends ?? span));
+    // until the next word starts, unless that is a pause: then as long as a word that is held
+    return parts.map((p, i) => ({ ...p, at: times[i], takes: Math.max(i < parts.length - 1 ? 0.08 : 0.25, Math.min((times[i + 1] ?? over) - times[i], Math.max(1.2, long[i] * pace * 3))) }));
+  }
   let at = 0;
   return parts.map((p, i) => { const takes = (long[i] / all) * time, piece = { ...p, at, takes }; at += takes; return piece; });
 }
 /** When letter `k` of a word starts to move, and how long the wave takes to pass it: it is over when the next word begins. */
-const waveOf = ({ letters, at, takes }: Piece, k: number) => ({ from: at + (k / letters.length) * takes * 0.62, ms: Math.min(1, Math.max(0.28, takes * 0.5)) });
+const waveOf = ({ letters, at, takes }: Piece, k: number) => ({ from: at + (k / letters.length) * takes * 0.62, ms: Math.min(1, Math.max(0.26, takes * 0.5)) });
 
 const gapOf = (size: number, { x, tight }: Piece) => ({ [leftwards(x) ? 'marginLeft' : 'marginRight']: tight ? 0 : size * 0.25 });
 const styleOf = ({ size, line, on }: Row, { heavy }: Piece): object => ({
@@ -65,11 +70,11 @@ function useClock(on: boolean, start: number, set: (into: number, running: boole
   const playing = usePick((s) => s.playing);
   useEffect(() => {
     if (!on) return;
-    let from = shown.get() - start, at = Date.now();
+    let from = shown.now(playing) - start, at = Date.now();
     set(from, playing);
     return shown.on(() => {
-      const now = shown.get() - start, thought = playing ? from + (Date.now() - at) / 1000 : from;
-      if (Math.abs(now - thought) < 0.4) return;
+      const now = shown.now(playing) - start, thought = playing ? from + (Date.now() - at) / 1000 : from;
+      if (Math.abs(now - thought) < 0.2) return;
       from = now; at = Date.now();
       set(from, playing);
     });
@@ -145,11 +150,11 @@ function NativeSung({ start, ...row }: Row & { start: number }) {
 /** The same words at rest: they wrap in the same places, so nothing jumps when their turn comes. */
 const Still = (row: Row) => <View style={[rowOf(row.pieces), { opacity: row.rest }]}>{row.pieces.map((p, i) => <Text key={i} style={[styleOf(row, p), gapOf(row.size, p)]}>{p.x}</Text>)}</View>;
 
-export const SungLine = memo(function SungLine({ text, meaning, weights, on, start, span, pace, size, line, rest = DIM }: {
-  text: string; meaning?: string; weights: Weights; on: boolean; /** the song's second it starts at */ start: number; /** seconds until the next line */ span: number; /** see paceOf */ pace: number;
+export const SungLine = memo(function SungLine({ text, meaning, weights, on, start, span, pace, words, ends, size, line, rest = DIM }: {
+  text: string; meaning?: string; weights: Weights; on: boolean; /** the song's second it starts at */ start: number; /** seconds until the next line */ span: number; /** see paceOf */ pace: number; /** when each word is sung and when the line is over, in seconds after its start, if known */ words?: number[]; ends?: number;
   size: number; line: number; /** how bright it is while another line is sung */ rest?: number;
 }) {
-  const pieces = useMemo(() => piecesOf(text, weights, span, pace), [text, weights, span, pace]);
+  const pieces = useMemo(() => piecesOf(text, weights, span, pace, words, ends), [text, weights, span, pace, words, ends]);
   const [seen] = useState(() => new Animated.Value(on ? 1 : rest)), [was, setWas] = useState(on), [ending, setEnding] = useState(false);
   if (was !== on) { setWas(on); setEnding(!on); }
   useEffect(() => {

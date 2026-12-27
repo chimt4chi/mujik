@@ -4,7 +4,7 @@
  * when that is too often, so we wait and ask again. "Busy" is an error here, never "this song has no lyrics".
  */
 
-export type Row = { trackName?: string; artistName?: string; albumName?: string; duration?: number; plainLyrics?: string | null; syncedLyrics?: string | null };
+export type Row = { trackName?: string; artistName?: string; albumName?: string; duration?: number; plainLyrics?: string | null; syncedLyrics?: string | null; /** the same with word times, see src/wordtimes.ts */ lyricsfile?: string | null };
 export type Song = { title: string; artists: string[] };
 
 const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));

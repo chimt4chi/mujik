@@ -7,6 +7,7 @@ import { json, error, keepFor } from "../helpers/response.ts";
 import { findLyrics } from "../services/lyrics.ts";
 import type { YTMusic } from "../services/ytmusic.ts";
 import { getArtistInfo, getTrackInfo } from "../services/lastfm.ts";
+import { readTimed } from "../../../src/wordtimes.ts";
 
 export async function handleInfoRoutes(pathname: string, searchParams: URLSearchParams, ytmusic: YTMusic): Promise<Response | null> {
   if (pathname === "/api/lyrics") {
@@ -18,9 +19,9 @@ export async function handleInfoRoutes(pathname: string, searchParams: URLSearch
       if (!found.length) return json({ success: false, error: "Lyrics not found", results: [] }, 200, keepFor(3600));
       const off = (r: typeof found[number]) => duration ? Math.abs((r.duration || 0) - duration) : 0;
       // the same version comes back for more than one artist; synced ones first, then the closest in length
-      const results = [...new Map(found.map((r) => [r.syncedLyrics || r.plainLyrics, r])).values()]
+      const results = [...new Map(found.map((r) => ({ ...r, timed: r.syncedLyrics ? readTimed(r.lyricsfile) : undefined })).sort((a, b) => Number(!!a.timed) - Number(!!b.timed)).map((r) => [r.syncedLyrics || r.plainLyrics, r])).values()]
         .sort((a, b) => Number(!!b.syncedLyrics) - Number(!!a.syncedLyrics) || off(a) - off(b))
-        .map(({ trackName, artistName, albumName, duration, plainLyrics, syncedLyrics }) => ({ trackName, artistName, albumName, duration, plainLyrics: syncedLyrics ? undefined : plainLyrics, syncedLyrics }));
+        .map(({ trackName, artistName, albumName, duration, plainLyrics, syncedLyrics, timed }) => ({ trackName, artistName, albumName, duration, plainLyrics: syncedLyrics ? undefined : plainLyrics, syncedLyrics, timed }));
       // the first one again by itself: that is all that versions of the app before 1.1.65 read
       return json({ success: true, ...results[0], results }, 200, keepFor(results[0].syncedLyrics ? 7 * 86400 : 3600));
     } catch (err) {
