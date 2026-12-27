@@ -167,6 +167,7 @@ function drawSettings(d) {
       el('div', {}, [el('b', { textContent: 'Line on the sign-in page' }), div('dim small', 'Leave it empty for the usual one.'), el('br'), note])]),
     div('card', [el('h2', { textContent: 'Features' }),
       toggle('updates', 'Silent updates', 'Off: phones and TVs keep the version they have. The website still updates.'),
+      toggle('lyricsAi', 'Lyrics translation', 'Off: no new translations, and the words that stand out are chosen by the app alone.'),
       toggle('voice', 'Voice assistant', 'Off: the voice screen loses the assistant and humming. Takes up to 5 minutes.'),
       number('voiceEach', 'Voice questions a day', 'For each listener. 0 to 5000.', 0, 5000),
       number('humEach', 'Hummed songs a day', 'For each listener. 0 to 600.', 0, 600)]),

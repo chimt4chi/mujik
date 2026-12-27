@@ -108,6 +108,12 @@ const SCHEMA = [
      n INTEGER NOT NULL,
      PRIMARY KEY (day, user_id, what)
    )`,
+  // What the lines of a song mean, and their heavy words (services/meaning.ts), under a hash of the text.
+  `CREATE TABLE IF NOT EXISTS line_notes (
+     key TEXT PRIMARY KEY,
+     value TEXT NOT NULL,
+     created_at INTEGER NOT NULL
+   )`,
   // The owner's dashboard: what was changed there for everybody and for one account, and which browsers may open it (hashes only).
   `CREATE TABLE IF NOT EXISTS settings (
      key TEXT PRIMARY KEY,

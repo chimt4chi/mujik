@@ -3,6 +3,12 @@
 Written for listeners: the update window in the app shows these lines (src/changelog.ts). New lines go under a heading `## Next`,
 which gets its version number when it is committed (scripts/bump-version.mjs). Short sentences, the most interesting one first.
 
+## 1.1.88
+- Lyrics can be translated: open them, tap Translate and choose your language.
+- Words light up one after the other as they are sung, and the ones that matter most glow.
+- Lyrics move much more smoothly from line to line.
+- On the TV, press Translate next to the lyrics.
+
 ## 1.1.85
 - “Check for updates” also works when GitHub is too busy to answer.
 

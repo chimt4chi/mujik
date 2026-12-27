@@ -9,7 +9,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { Icon } from './icon';
 import { setVideoOpen, useVideoOpen } from './video';
 import { Ghost, LinesGhost, Loader } from './loading';
-import { Enter, Pop, Press, Ring, SWIPED, Sparks, Turning, justSwiped, useSwipe } from './motion';
+import { Enter, Pop, Press, Ring, SWIPED, Sparks, Turning, calm, justSwiped, useSwipe } from './motion';
 import { useAt, usePosition } from './position';
 import { addFiles, save, savedSize, unsave, useKept, useSaved } from './saved';
 import { canKeep, canPick } from './files';
@@ -17,6 +17,8 @@ import { pushBack } from './back';
 import { after } from './timers';
 import { d, isTV } from './tv';
 import { SCRIPT_NAMES, Script } from './translit';
+import { TONGUES, Weights, setTongue, useMeaning } from './meaning';
+import { Drift, SungLine } from './sung';
 import { artAt } from './art';
 import { Download, UserError, Credit, artistCredits, resolveArtistId, ArtistPage, Group, Playlist, SearchAll, Track, albumTracks, artistPage, artistPhoto, releaseTracks, findArtistId, playlistTracks, findCover, getLyrics, lyricScripts, lyricsIn, Lyrics, lyricsNow, findAudio, artistInfo, ArtistInfo, tasteSongs , SongStats, songStats, downloadLink, freeSongs } from './api';
 import { peek, useIsOn, useLiked, useStore } from './store';
@@ -1089,6 +1091,7 @@ export const setLetters = (x: Script | null, save = true) => {
 };
 AsyncStorage.getItem(LETTERS_KEY).then((v) => { if (v === 'latin' || v === 'deva') setLetters(v, false); }).catch(() => {});
 export const useLetters = (): Script | null => useSyncExternalStore((f) => { lettersSubs.add(f); return () => { lettersSubs.delete(f); }; }, () => letters, () => null);
+const NONE: Lyrics['synced'] = [], NO_WEIGHTS: Weights = [];
 /** The current song's lyrics and which line is being sung. */
 export function useLyrics() {
   const { current, duration } = useStore('current', 'duration');
@@ -1123,24 +1126,45 @@ export function useLyrics() {
   const [, bump] = useState(0);
   const refresh = () => bump((n) => n + 1);
   useEffect(() => { void offsetsLoaded.then(refresh); }, []);
-  const lines = data?.synced || [];
+  const lines = data?.synced ?? NONE;
+  // the same lines as somebody wrote them, before the letters were changed here
+  const written = (own && wanted && scripts.includes(wanted) ? own.typed[wanted] : undefined) ?? own?.synced ?? NONE;
   const offset = lyricOffsets.get(nudgeKey) || 0;
   const active = useAt((at) => { let n = -1; while (n + 1 < lines.length && lines[n + 1].t <= at + offset + 0.2) n++; return n; });
-  return { data, failed: failed === id && data === undefined, lines, offset, nudgeKey, active, refresh, scripts, script };
+  return { data, failed: failed === id && data === undefined, lines, offset, nudgeKey, active, refresh, scripts, script, written };
+}
+/**
+ * Browser: the page is at its new place at once, and every line glides there from where it was, one just after the other. The browser
+ * moves them by itself, so it stays smooth however busy the app is, and a line that is still on its way goes on from there.
+ */
+function glide(view: unknown, to: number, line: number): boolean {
+  const el = (view as { getScrollableNode?: () => HTMLElement } | null)?.getScrollableNode?.(), rows = [...(el?.firstElementChild?.children ?? [])] as HTMLElement[];
+  if (!el || !rows.length || !rows[0].animate) return false;
+  const { top, bottom } = el.getBoundingClientRect(), before = rows.map((r) => r.getBoundingClientRect());
+  rows.forEach((r) => r.getAnimations().forEach((a) => { if (a.id === 'glide') a.cancel(); }));
+  el.scrollTop = to;
+  const after = rows.map((r) => r.getBoundingClientRect().top);
+  rows.forEach((r, i) => {
+    const by = before[i].top - after[i], tall = before[i].height;
+    if (Math.abs(by) < 1 || (Math.min(before[i].top, after[i]) > bottom || Math.max(before[i].top, after[i]) + tall < top)) return;
+    r.animate([{ transform: `translateY(${by}px)` }, { transform: 'none' }], { id: 'glide', duration: 760, delay: Math.max(0, Math.min(8, i - line + 1)) * 32, easing: 'cubic-bezier(0.22,1,0.36,1)', fill: 'backwards' });
+  });
+  return true;
 }
 /** Keeps the line being sung in view with one slow, even movement. Scrolling by hand is left alone for a few seconds. */
 function useFollow() {
   const scroll = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const room = useRef(useWindowDimensions().height * 0.7), at = useRef(0), byHand = useRef(0), frame = useRef(0);
   useEffect(() => () => cancelAnimationFrame(frame.current), []);
-  const follow = useCallback((lineY: number, now?: boolean) => {
+  const follow = useCallback((lineY: number, now?: boolean, line = 0) => {
     if (!now && Date.now() - byHand.current < 4000) return;
     const to = Math.max(0, lineY - Math.max(90, room.current * 0.34)), from = at.current;
     cancelAnimationFrame(frame.current);
-    if (now) { at.current = to; scroll.current?.scrollTo({ y: to, animated: false }); return; }
-    const start = Date.now(), ms = Math.min(900, 520 + Math.abs(to - from) * 0.4);
+    if (!now && Platform.OS === 'web' && !calm() && glide(scroll.current, to, line)) return;
+    if (now || calm()) { at.current = to; scroll.current?.scrollTo({ y: to, animated: false }); return; }
+    const start = Date.now(), ms = Math.min(1100, 640 + Math.abs(to - from) * 0.5);
     const step = () => {
-      const p = Math.min(1, (Date.now() - start) / ms), e = p < 0.5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2;
+      const p = Math.min(1, (Date.now() - start) / ms), e = 1 - Math.pow(1 - p, 4);
       scroll.current?.scrollTo({ y: from + (to - from) * e, animated: false });
       if (p < 1) frame.current = requestAnimationFrame(step);
     };
@@ -1156,58 +1180,97 @@ function useFollow() {
   }, []);
   return { scroll, follow, hands };
 }
-/** One line. Its box never changes size, so the page does not jump when the next line starts; it only grows and lights up in place. */
-const LyricLine = memo(function LyricLine({ text, on, fade }: { text: string; on: boolean; fade: number }) {
+type RowDo = { seek: (i: number) => void; hold?: (i: number) => void; put: (i: number, y: number) => void };
+/** One line of the page. Its box never changes size, so nothing jumps when the next line starts; and only the few lines whose looks change are drawn again. */
+const LyricRow = memo(function LyricRow({ i, text, meaning, weights, on, near, fade, start, span, act }: { i: number; text: string; meaning?: string; weights: Weights; on: boolean; near: boolean; fade: number; start: number; span: number; act: RowDo }) {
   const web = Platform.OS === 'web';
-  const [glow] = useState(() => new Animated.Value(on ? 1 : 0)), [seen] = useState(() => new Animated.Value(fade));
-  useEffect(() => {
-    if (web) return; // the browser does it by itself, see `transition`
-    Animated.parallel([
-      Animated.timing(glow, { toValue: on ? 1 : 0, duration: 380, easing: Easing.out(Easing.cubic), useNativeDriver: true }),
-      Animated.timing(seen, { toValue: fade, duration: 380, useNativeDriver: true }),
-    ]).start();
-  }, [on, fade, glow, seen, web]);
-  const move = web ? { opacity: fade, transform: [{ scale: on ? 1 : 0.86 }], transition: 'opacity 0.38s ease-out, transform 0.38s ease-out' }
-    : { opacity: seen, transform: [{ scale: glow.interpolate({ inputRange: [0, 1], outputRange: [0.86, 1] }) }] };
+  const [glow] = useState(() => new Animated.Value(on ? 1 : 0));
+  useEffect(() => { if (!web) Animated.timing(glow, { toValue: on ? 1 : 0, duration: 420, useNativeDriver: true }).start(); }, [on, glow, web]);
   return (
-    <>
-      <Animated.View style={[{ width: 4, borderRadius: 2, backgroundColor: C.amber }, (web ? { opacity: on ? 1 : 0, transition: 'opacity 0.38s ease-out' } : { opacity: glow }) as object]} />
-      <Animated.Text style={[{ flex: 1, fontSize: 29, lineHeight: 39, fontFamily: F.displayB, letterSpacing: -0.5, color: C.text, transformOrigin: 'left center' }, move as object]}>{text}</Animated.Text>
-    </>
+    <Pressable accessibilityLabel={(text || 'Music') + (meaning ? `. ${meaning}` : '')} onPress={() => act.seek(i)} delayLongPress={380} onLongPress={act.hold && (() => act.hold!(i))} onLayout={(e) => act.put(i, e.nativeEvent.layout.y)}
+      style={({ hovered }: any) => [{ flexDirection: 'row', gap: 14, paddingVertical: 10, paddingHorizontal: 14, borderRadius: 22 }, hovered && !on && { backgroundColor: 'rgba(247,241,255,0.04)' }]}>
+      <Animated.View style={[{ width: 4, borderRadius: 2, backgroundColor: C.amber }, (web ? { opacity: on ? 1 : 0, transform: [{ scaleY: on ? 1 : 0.3 }], transition: 'opacity 0.5s ease-out, transform 0.6s cubic-bezier(0.22,1,0.36,1)' } : { opacity: glow }) as object]} />
+      <SungLine text={text} meaning={meaning} weights={weights} on={on} near={near} start={start} span={span} size={29} line={39} fade={fade} small={0.88} />
+    </Pressable>
   );
 });
+/** How the lyrics are shown: their letters, and the language they are translated into. */
+function LyricsLanguage({ scripts, script, to, onClose }: { scripts: Script[]; script: Script; to: string; onClose: () => void }) {
+  const head = (text: string) => <Text accessibilityRole="header" style={{ color: C.dim, fontSize: 13, fontWeight: '700', marginTop: 18, marginBottom: 8 }}>{text}</Text>;
+  const chip = (key: string, label: string, on: boolean, pick: () => void) => (
+    <Pressable key={key} accessibilityRole="radio" accessibilityState={{ checked: on }} accessibilityLabel={label} onPress={pick}
+      style={({ pressed }) => ({ minHeight: 44, paddingHorizontal: 16, borderRadius: 999, alignItems: 'center', justifyContent: 'center', backgroundColor: on ? C.amber : C.cardHover, opacity: pressed ? 0.7 : 1 })}>
+      <Text style={{ color: on ? C.bg : C.text, fontSize: 15, fontWeight: '700' }}>{label}</Text>
+    </Pressable>
+  );
+  return (
+    <Modal visible transparent animationType="fade" onRequestClose={onClose}>
+      <Pressable accessibilityLabel="Close" onPress={onClose} style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.55)', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
+        <Enter y={24} scale={0.96} ms={300} style={{ width: '100%', maxWidth: 440, maxHeight: '100%' }}>
+          <Pressable onPress={() => {}} style={{ flexShrink: 1, backgroundColor: C.panel, borderRadius: 24, paddingBottom: 22 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingLeft: 24, paddingRight: 12, paddingTop: 14 }}>
+              <Text accessibilityRole="header" style={{ color: C.text, fontSize: 22, fontFamily: F.display }}>Lyrics language</Text>
+              <IconBtn name="close" label="Close" size={22} color={C.text} onPress={onClose} />
+            </View>
+            <ScrollView style={{ flexGrow: 0, flexShrink: 1 }} contentContainerStyle={{ paddingHorizontal: 24 }}>
+              {scripts.length > 1 && <>{head('Letters')}<View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>{scripts.map((x) => chip(x, SCRIPT_NAMES[x], x === script, () => setLetters(x === scripts[0] ? null : x)))}</View></>}
+              {head('Translation')}
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                {chip('off', 'Off', !to, () => { setTongue(''); onClose(); })}
+                {Object.entries(TONGUES).map(([k, name]) => chip(k, name, k === to, () => { setTongue(k); onClose(); }))}
+              </View>
+              <Text style={{ color: C.dim, fontSize: 13, lineHeight: 19, marginTop: 16 }}>Translated by AI, so a line may be off. Your choice stays for every song.</Text>
+            </ScrollView>
+          </Pressable>
+        </Enter>
+      </Pressable>
+    </Modal>
+  );
+}
 /** The lyrics themselves. Desktop shows this in place of the page content (the real player bar stays below); mobile wraps it in a modal. */
 export function LyricsView({ onClose, withControls, fullscreen, onToggleFull }: { onClose: () => void; withControls?: boolean; fullscreen?: boolean; onToggleFull?: () => void }) {
   const { current, seek } = useStore('current', 'seek');
-  const { data, failed, lines, offset, nudgeKey, active, refresh, scripts, script } = useLyrics();
+  const { data, failed, lines, offset, nudgeKey, active, refresh, scripts, script, written } = useLyrics();
+  const { to, weights, meaning, state, same } = useMeaning(written);
   const { scroll, follow, hands } = useFollow();
+  const [asking, setAsking] = useState(false); // which language
   const [share, setShare] = useState<number | null>(null); // the line a picture is made from
   const ys = useRef<number[]>([]);
   const opened = useRef(false);
   // on desktop the lyrics take the place of the video; on the phone they open over it and it plays on
   useEffect(() => { if (!withControls) setVideoOpen(false); }, [withControls]);
   useEffect(() => { ys.current = []; opened.current = false; }, [data]);
+  // the translation makes the lines taller: the page opens at the line being sung again
+  useEffect(() => { opened.current = false; }, [meaning]);
   const nudge = (d: number) => {
     lyricOffsets.set(nudgeKey, Math.round(((lyricOffsets.get(nudgeKey) || 0) + d) * 10) / 10);
     AsyncStorage.setItem(OFFSETS_KEY, JSON.stringify(Object.fromEntries(lyricOffsets))).catch(() => {});
     refresh();
   };
   useEffect(() => {
-    if (active >= 0 && ys.current[active] !== undefined) follow(ys.current[active]);
+    if (active >= 0 && ys.current[active] !== undefined) follow(ys.current[active], false, active);
   }, [active, follow]);
+  // what the lines do, without drawing them all again when something else changes
+  const doing = useRef({ active, lines, offset, seek });
+  useEffect(() => { doing.current = { active, lines, offset, seek }; });
+  const act = useMemo((): RowDo => ({
+    seek: (i) => { const { lines, offset, seek } = doing.current; seek(Math.max(0, lines[i].t - offset)); },
+    hold: canDraw && withControls ? setShare : undefined,
+    put: (i, y) => {
+      ys.current[i] = y;
+      if (i === doing.current.active && !opened.current) { opened.current = true; follow(y, true); } // open at the line being sung
+    },
+  }), [follow, withControls]);
   if (!current) return null;
   const [c1, c2] = duskPair(current.title);
   return (
     <View style={{ flex: 1, backgroundColor: C.bg, overflow: 'hidden', borderRadius: withControls ? 0 : 28 }}>
-      <LinearGradient pointerEvents="none" colors={[c1 + '33', c1 + '00']} start={{ x: 0, y: 0 }} end={{ x: 0.6, y: 0.8 }} style={StyleSheet.absoluteFill} />
-      <LinearGradient pointerEvents="none" colors={[c2 + '26', c2 + '00']} start={{ x: 1, y: 0.2 }} end={{ x: 0.4, y: 0.9 }} style={StyleSheet.absoluteFill} />
       <View style={{ position: 'absolute', top: 12, right: 12, zIndex: 2, flexDirection: 'row', alignItems: 'center', gap: 4, padding: 4, borderRadius: 999, backgroundColor: 'rgba(31,24,48,0.85)' }}>
-        {scripts.length > 1 && (
-          <Pressable accessibilityRole="button" accessibilityLabel="Lyrics language" hitSlop={6}
-            onPress={() => { const next = scripts[(scripts.indexOf(script) + 1) % scripts.length]; setLetters(next === scripts[0] ? null : next); }}
+        {(scripts.length > 1 || lines.length > 0) && (
+          <Pressable accessibilityRole="button" accessibilityLabel="Lyrics language" hitSlop={6} onPress={() => setAsking(true)}
             style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 6, height: 40, paddingHorizontal: 12, borderRadius: 999, backgroundColor: 'rgba(247,241,255,0.08)', opacity: pressed ? 0.6 : 1 })}>
-            <Icon name="language-outline" size={16} color={C.text} />
-            <Text style={{ color: C.text, fontSize: 13, fontWeight: '700' }}>{SCRIPT_NAMES[script]}</Text>
+            <Icon name="language-outline" size={16} color={to ? C.amber : C.text} />
+            <Text style={{ color: to ? C.amber : C.text, fontSize: 13, fontWeight: '700' }}>{to ? TONGUES[to] : scripts.length > 1 ? SCRIPT_NAMES[script] : 'Translate'}</Text>
           </Pressable>
         )}
         {lines.length > 0 && (
@@ -1222,22 +1285,24 @@ export function LyricsView({ onClose, withControls, fullscreen, onToggleFull }: 
         <IconBtn name="close" label="Close" size={24} color={C.text} onPress={onClose} />
       </View>
       <View style={{ flex: 1, minHeight: 0 }}>
+        <Drift colors={[c1, c2]} />
+        {!!data && lines.length > 0 && !!to && (state === 'loading' || state === 'failed' || same) && (
+          <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, bottom: 18, zIndex: 2, alignItems: 'center' }}>
+            <Text accessibilityLiveRegion="polite" style={{ color: C.text, fontSize: 13, fontWeight: '600', backgroundColor: 'rgba(31,24,48,0.92)', borderRadius: 999, overflow: 'hidden', paddingHorizontal: 16, paddingVertical: 9 }}>
+              {state === 'loading' ? 'Translating…' : same ? `Already in ${TONGUES[to]}` : 'No translation right now'}
+            </Text>
+          </View>
+        )}
         {failed ? <EmptyState icon="reader-outline" title="Couldn’t load the lyrics" text="Check your connection. Trying again…" /> : data === undefined ? <LinesGhost />
           : !data ? <EmptyState icon="reader-outline" title="No lyrics found" text="We couldn’t find lyrics for this song." />
           : (
             <ScrollView ref={scroll} {...hands} scrollEventThrottle={16} contentContainerStyle={{ paddingHorizontal: 18, paddingTop: 68, paddingBottom: 320, maxWidth: 780, width: '100%', alignSelf: 'center' }} showsVerticalScrollIndicator={false}>
               {lines.length > 0 ? lines.map((l, i) => {
-                const on = i === active;
+                const on = i === active, away = Math.min(5, Math.abs(i - Math.max(active, 0)));
                 // the further a line is from the one being sung, the fainter it gets
-                const fade = on ? 1 : Math.max(0.2, 0.62 - Math.abs(i - Math.max(active, 0)) * 0.08) * (i < active ? 0.75 : 1);
                 return (
-                  <Pressable key={i} onPress={() => seek(Math.max(0, l.t - offset))} delayLongPress={380} onLongPress={canDraw && withControls ? () => setShare(i) : undefined} onLayout={(e) => {
-                    ys.current[i] = e.nativeEvent.layout.y;
-                    if (on && !opened.current) { opened.current = true; follow(ys.current[i], true); } // open at the line being sung
-                  }}
-                    style={({ hovered }: any) => [{ flexDirection: 'row', gap: 14, paddingVertical: 9, paddingHorizontal: 14, borderRadius: 22 }, hovered && !on && { backgroundColor: 'rgba(247,241,255,0.04)' }]}>
-                    <LyricLine text={l.text || '♪'} on={on} fade={fade} />
-                  </Pressable>
+                  <LyricRow key={i} i={i} text={l.text} meaning={meaning?.[i]} weights={weights[i] ?? NO_WEIGHTS} on={on} near={Math.abs(i - active) <= 2} fade={Math.max(0.24, 0.62 - away * 0.08) * (i < active ? 0.75 : 1)}
+                    start={l.t - offset} span={(lines[i + 1]?.t ?? l.t + 6) - l.t} act={act} />
                 );
               }) : (
                 <>
@@ -1252,6 +1317,7 @@ export function LyricsView({ onClose, withControls, fullscreen, onToggleFull }: 
       {withControls && (
         <View style={{ paddingHorizontal: 24, paddingBottom: 16 }}><PlayerControls /></View>
       )}
+      {asking && <LyricsLanguage scripts={scripts} script={script} to={to} onClose={() => setAsking(false)} />}
       {share !== null && <ShareSheet t={current} line={share} onClose={() => setShare(null)} />}
     </View>
   );

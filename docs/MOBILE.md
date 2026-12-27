@@ -118,3 +118,9 @@ The same APK runs on Android TV and Google TV, 32-bit ones included, and shows u
 One list for the website, the desktop app, phones, tablets and TVs: `src/shortcuts.ts`. Press `?` in the app to see it. On Android,
 `plugins/withKeys.js` passes the keys of a connected keyboard and a TV remote's colour buttons to it, so they need a new APK; an
 over-the-air update alone does not add them.
+
+## Lyrics translation
+
+Lyrics are translated, and their weightiest words picked, by free AI models through Vercel's AI gateway. Nothing needs to be set up. For Google's
+Gemini to be asked first, add its key in Vercel → the project → Settings → Environment Variables as `GEMINI_API_KEY`, then redeploy.
+`node scripts/lyrics.mjs Hindi` tries it on the live site.

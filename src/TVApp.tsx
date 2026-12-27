@@ -23,6 +23,9 @@ import { shown, useAt } from './position';
 import { peek, useLiked, usePick } from './store';
 import { actFor, playerAct, useKeys } from './shortcuts';
 import { SCRIPT_NAMES } from './translit';
+import { TONGUES, Weights, setTongue, useMeaning, useTongue } from './meaning';
+import { SungLine } from './sung';
+import { localDoc } from './persist';
 import { d } from './tv';
 import { Focusable, listenToRemote, useRemote } from './tvfocus';
 import { AppMark, C, F, IconName, Signature, Wave, fmt, setLetters, softPair, useLong, useLyrics, useRefresh } from './ui';
@@ -426,6 +429,11 @@ function SeekBar() {
 /** A few lines next to the cover. OK opens them all. */
 function Lines({ onOpen }: { onOpen: () => void }) {
   const { data, failed, lines, active, scripts, script } = useLyrics();
+  const tongue = useTongue();
+  const [mine, setMine] = useState<string[]>([]);
+  useEffect(() => { void localDoc<Prefs>('prefs').then((p) => setMine(p?.languages ?? [])); }, []);
+  // off, English, and the languages they listen in
+  const tongues = ['', ...new Set(['English', ...mine, ...(tongue ? [tongue] : [])])].filter((x) => !x || x in TONGUES);
   if (data === undefined) return failed ? <Text style={{ color: C.faint, fontSize: d(15) }}>Couldn’t load the lyrics. Trying again…</Text> : null;
   if (!data) return <Text style={{ color: C.faint, fontSize: d(15) }}>No lyrics found for this song.</Text>;
   if (!lines.length) return <View style={{ flexDirection: 'row' }}><Button label="Read the lyrics" icon="reader-outline" onPress={onOpen} /></View>;
@@ -439,19 +447,18 @@ function Lines({ onOpen }: { onOpen: () => void }) {
         return <Text key={k} numberOfLines={2} style={{ color: on ? C.text : 'rgba(247,241,255,0.5)', fontSize: d(on ? 23 : 18), fontFamily: F.displayB }}>{l ? l.text || '♪' : ' '}</Text>;
       })}
       </Focusable>
-      {scripts.length > 1 && (
-        <View style={{ flexDirection: 'row', marginTop: d(4) }}>
-          <Button label={SCRIPT_NAMES[script]} icon="language-outline" onPress={() => { const n = scripts[(scripts.indexOf(script) + 1) % scripts.length]; setLetters(n === scripts[0] ? null : n); }} />
-        </View>
-      )}
+      <View style={{ flexDirection: 'row', gap: d(10), marginTop: d(4) }}>
+        {scripts.length > 1 && <Button label={SCRIPT_NAMES[script]} icon="text-outline" onPress={() => { const n = scripts[(scripts.indexOf(script) + 1) % scripts.length]; setLetters(n === scripts[0] ? null : n); }} />}
+        <Button label={tongue ? `Translation: ${TONGUES[tongue]}` : 'Translate'} icon="language-outline" onPress={() => setTongue(tongues[(tongues.indexOf(tongue) + 1) % tongues.length])} />
+      </View>
     </View>
   );
 }
-const LyricRow = memo(function LyricRow({ i, text, on, picked, put }: { i: number; text: string; on: boolean; picked: boolean; put: (i: number, y: number, h: number) => void }) {
+const LyricRow = memo(function LyricRow({ i, text, meaning, weights, on, picked, near, start, span, put }: { i: number; text: string; meaning?: string; weights: Weights; on: boolean; picked: boolean; near: boolean; start: number; span: number; put: (i: number, y: number, h: number) => void }) {
   return (
     <View onLayout={(e) => put(i, e.nativeEvent.layout.y, e.nativeEvent.layout.height)} style={{ flexDirection: 'row', gap: d(14), paddingHorizontal: d(12), paddingVertical: d(7), borderRadius: d(12), borderWidth: d(2), borderColor: picked ? C.text : 'transparent', backgroundColor: picked ? C.cardHover : 'transparent' }}>
       <View style={{ width: d(4), borderRadius: d(2), backgroundColor: on ? C.amber : 'transparent' }} />
-      <Text style={{ flex: 1, color: on || picked ? C.text : 'rgba(247,241,255,0.45)', fontSize: d(25), lineHeight: d(33), fontFamily: F.displayB }}>{text || '♪'}</Text>
+      <SungLine text={text} meaning={meaning} weights={weights} on={on} near={near} start={start} span={span} size={d(25)} line={d(33)} fade={picked ? 1 : 0.45} />
     </View>
   );
 });
@@ -459,8 +466,10 @@ const LyricRow = memo(function LyricRow({ i, text, on, picked, put }: { i: numbe
  * All the lyrics. Up and down pick a line, OK plays from it; left alone, the page follows the song. One button fills the page, so the
  * remote never leaves it, and the lines are moved as one picture by the system, which stays smooth on a slow TV.
  */
+const NO_WEIGHTS: Weights = [];
 function LyricsPage({ onClose }: { onClose: () => void }) {
-  const { data, failed, lines, active, offset } = useLyrics();
+  const { data, failed, lines, active, offset, written } = useLyrics();
+  const { to, weights, meaning, state, same } = useMeaning(written);
   const title = usePick((s) => s.current?.title), playing = usePick((s) => s.playing);
   const timed = lines.length > 0;
   const rows = useMemo(() => (timed ? lines.map((l) => l.text) : (data?.plain || '').split('\n')), [timed, lines, data]);
@@ -499,13 +508,14 @@ function LyricsPage({ onClose }: { onClose: () => void }) {
     <View style={{ flex: 1 }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: d(16), marginBottom: d(10) }}>
         <Text numberOfLines={1} style={{ flex: 1, color: C.text, fontSize: d(18), fontFamily: F.displayB }}>{title}</Text>
+        {timed && !!to && (state === 'loading' || state === 'failed' || same) && <Text style={{ color: C.amber, fontSize: d(12) }}>{state === 'loading' ? 'Translating…' : same ? `Already in ${TONGUES[to]}` : 'No translation right now'}</Text>}
         <Text style={{ color: C.dim, fontSize: d(12) }}>{timed ? `▲ ▼ pick a line   OK ${picked === null ? (playing ? 'pauses' : 'plays') : 'plays from it'}` : '▲ ▼ scroll'}   ◀ ▶ skip {STEP} seconds   Back closes</Text>
       </View>
       <Focusable grab label="Lyrics" onPress={ok} style={{ flex: 1, borderWidth: 0 }}>
         <View onLayout={(e) => setRoom(e.nativeEvent.layout.height)} style={{ flex: 1, overflow: 'hidden' }}>
           {data === undefined ? <Note>{failed ? 'Couldn’t load the lyrics. Trying again…' : LOADING}</Note> : !data ? <Note>No lyrics found for this song.</Note> : (
             <Animated.View style={{ position: 'absolute', top: 0, left: 0, right: 0, transform: [{ translateY: y }] }}>
-              {rows.map((text, i) => <LyricRow key={i} i={i} text={text} on={timed && i === active} picked={i === picked} put={put} />)}
+              {rows.map((text, i) => <LyricRow key={i} i={i} text={text} meaning={timed ? meaning?.[i] : undefined} weights={(timed && weights[i]) || NO_WEIGHTS} on={timed && i === active} picked={i === picked} near={timed && Math.abs(i - active) <= 1} start={timed ? lines[i].t - offset : 0} span={timed ? (lines[i + 1]?.t ?? lines[i].t + 6) - lines[i].t : 0} put={put} />)}
             </Animated.View>
           )}
         </View>

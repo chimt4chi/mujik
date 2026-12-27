@@ -25,6 +25,7 @@ import { handleOtaRoutes } from "./src/routes/ota.ts";
 import { handleSilence } from "./src/routes/silence.ts";
 import { handleShareRoutes } from "./src/routes/share.ts";
 import { handleVoiceRoutes } from "./src/routes/voice.ts";
+import { handleMeaningRoutes } from "./src/routes/meaning.ts";
 
 // ─── Service Instances ──────────────────────────────────────
 
@@ -63,6 +64,10 @@ export async function handler(req: Request): Promise<Response> {
     // Talking and humming
     const voiceResponse = await handleVoiceRoutes(req, pathname);
     if (voiceResponse) return voiceResponse;
+
+    // What lyrics mean
+    const meaningResponse = await handleMeaningRoutes(req, pathname);
+    if (meaningResponse) return meaningResponse;
 
     // Links to a song
     const shareResponse = await handleShareRoutes(pathname, searchParams, ytmusic);

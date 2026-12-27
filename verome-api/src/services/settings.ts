@@ -11,10 +11,12 @@ export type Settings = {
   /** how long a sign-in lasts */
   days: number;
   voice: boolean; voiceEach: number; humEach: number;
+  /** translations of lyrics, and their heavy words */
+  lyricsAi: boolean;
   /** silent updates for phones and TVs */
   updates: boolean;
 };
-const DEFAULTS: Settings = { password: "", passwordAt: 0, signups: true, note: "", days: 90, voice: true, voiceEach: 200, humEach: 40, updates: true };
+const DEFAULTS: Settings = { password: "", passwordAt: 0, signups: true, note: "", days: 90, voice: true, voiceEach: 200, humEach: 40, lyricsAi: true, updates: true };
 const KEEP = 30_000;
 const LIMITS: Partial<Record<keyof Settings, [number, number]>> = { days: [1, 365], voiceEach: [0, 5000], humEach: [0, 600] };
 
