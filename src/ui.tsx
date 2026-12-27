@@ -18,6 +18,7 @@ import { after } from './timers';
 import { d, isTV } from './tv';
 import { SCRIPT_NAMES, Script } from './translit';
 import { TONGUES, Weights, setTongue, useMeaning } from './meaning';
+import { LOOKS, LOOK_KEYS, setLook, useLook } from './looks';
 import { Drift, SungLine, paceOf } from './sung';
 import { artAt } from './art';
 import { Download, UserError, Credit, artistCredits, resolveArtistId, ArtistPage, Group, Playlist, SearchAll, Track, albumTracks, artistPage, artistPhoto, releaseTracks, findArtistId, playlistTracks, findCover, getLyrics, lyricScripts, lyricsIn, Lyrics, lyricsNow, findAudio, artistInfo, ArtistInfo, tasteSongs , SongStats, songStats, downloadLink, freeSongs } from './api';
@@ -1190,8 +1191,9 @@ const LyricRow = memo(function LyricRow({ i, text, meaning, weights, on, start, 
     </Pressable>
   );
 });
-/** How the lyrics are shown: their letters, and the language they are translated into. */
-function LyricsLanguage({ scripts, script, to, onClose }: { scripts: Script[]; script: Script; to: string; onClose: () => void }) {
+/** How the lyrics are shown: how they move, their letters, and the language they are translated into. */
+function LyricsOptions({ scripts, script, to, onClose }: { scripts: Script[]; script: Script; to: string; onClose: () => void }) {
+  const look = useLook();
   const head = (text: string) => <Text accessibilityRole="header" style={{ color: C.dim, fontSize: 13, fontWeight: '700', marginTop: 18, marginBottom: 8 }}>{text}</Text>;
   const chip = (key: string, label: string, on: boolean, pick: () => void) => (
     <Pressable key={key} accessibilityRole="radio" accessibilityState={{ checked: on }} accessibilityLabel={label} onPress={pick}
@@ -1205,10 +1207,12 @@ function LyricsLanguage({ scripts, script, to, onClose }: { scripts: Script[]; s
         <Enter y={24} scale={0.96} ms={300} style={{ width: '100%', maxWidth: 440, maxHeight: '100%' }}>
           <Pressable onPress={() => {}} style={{ flexShrink: 1, backgroundColor: C.panel, borderRadius: 24, paddingBottom: 22 }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingLeft: 24, paddingRight: 12, paddingTop: 14 }}>
-              <Text accessibilityRole="header" style={{ color: C.text, fontSize: 22, fontFamily: F.display }}>Lyrics language</Text>
+              <Text accessibilityRole="header" style={{ color: C.text, fontSize: 22, fontFamily: F.display }}>Lyrics options</Text>
               <IconBtn name="close" label="Close" size={22} color={C.text} onPress={onClose} />
             </View>
             <ScrollView style={{ flexGrow: 0, flexShrink: 1 }} contentContainerStyle={{ paddingHorizontal: 24 }}>
+              {head('Animation')}
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>{LOOK_KEYS.map((k) => chip(k, LOOKS[k].name, k === look, () => setLook(k)))}</View>
               {scripts.length > 1 && <>{head('Letters')}<View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>{scripts.map((x) => chip(x, SCRIPT_NAMES[x], x === script, () => setLetters(x === scripts[0] ? null : x)))}</View></>}
               {head('Translation')}
               <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
@@ -1264,10 +1268,10 @@ export function LyricsView({ onClose, withControls, fullscreen, onToggleFull }: 
     <View style={{ flex: 1, backgroundColor: C.bg, overflow: 'hidden', borderRadius: withControls ? 0 : 28 }}>
       <View style={{ position: 'absolute', top: 12, right: 12, zIndex: 2, flexDirection: 'row', alignItems: 'center', gap: 4, padding: 4, borderRadius: 999, backgroundColor: 'rgba(31,24,48,0.85)' }}>
         {(scripts.length > 1 || lines.length > 0) && (
-          <Pressable accessibilityRole="button" accessibilityLabel="Lyrics language" hitSlop={6} onPress={() => setAsking(true)}
+          <Pressable accessibilityRole="button" accessibilityLabel="Lyrics options" hitSlop={6} onPress={() => setAsking(true)}
             style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 6, height: 40, paddingHorizontal: 12, borderRadius: 999, backgroundColor: 'rgba(247,241,255,0.08)', opacity: pressed ? 0.6 : 1 })}>
-            <Icon name="language-outline" size={16} color={to ? C.amber : C.text} />
-            <Text style={{ color: to ? C.amber : C.text, fontSize: 13, fontWeight: '700' }}>{to ? TONGUES[to] : scripts.length > 1 ? SCRIPT_NAMES[script] : 'Translate'}</Text>
+            <Icon name="options-outline" size={16} color={to ? C.amber : C.text} />
+            <Text style={{ color: to ? C.amber : C.text, fontSize: 13, fontWeight: '700' }}>{to ? TONGUES[to] : scripts.length > 1 ? SCRIPT_NAMES[script] : 'Options'}</Text>
           </Pressable>
         )}
         {lines.length > 0 && (
@@ -1309,7 +1313,7 @@ export function LyricsView({ onClose, withControls, fullscreen, onToggleFull }: 
       {withControls && (
         <View style={{ paddingHorizontal: 24, paddingBottom: 16 }}><PlayerControls /></View>
       )}
-      {asking && <LyricsLanguage scripts={scripts} script={script} to={to} onClose={() => setAsking(false)} />}
+      {asking && <LyricsOptions scripts={scripts} script={script} to={to} onClose={() => setAsking(false)} />}
       {share !== null && <ShareSheet t={current} line={share} onClose={() => setShare(null)} />}
     </View>
   );

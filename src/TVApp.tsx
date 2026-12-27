@@ -24,6 +24,7 @@ import { peek, useLiked, usePick } from './store';
 import { actFor, playerAct, useKeys } from './shortcuts';
 import { SCRIPT_NAMES } from './translit';
 import { TONGUES, Weights, setTongue, useMeaning, useTongue } from './meaning';
+import { LOOKS, LOOK_KEYS, setLook, useLook } from './looks';
 import { SungLine, paceOf } from './sung';
 import { localDoc } from './persist';
 import { d } from './tv';
@@ -343,18 +344,19 @@ function Account({ go }: { go: Go }) {
   const { auth } = useAuth();
   const { devices } = useConnect();
   const [msg, setMsg] = useState(''), [bug, setBug] = useState(false);
-  const videos = useVideosOn();
+  const videos = useVideosOn(), look = useLook();
   return (
     <View style={{ flex: 1, gap: d(10) }}>
-      <Text style={st.title}>Account</Text>
+      <Text style={st.title}>Settings</Text>
       <Text style={{ color: C.text, fontSize: d(18), fontWeight: '700' }}>{userLabel(auth?.user)}</Text>
       <Text style={{ color: C.dim, fontSize: d(13) }}>Mujik {appVersion} · {updateLabel()}</Text>
       <Text style={{ color: C.dim, fontSize: d(13), maxWidth: d(560), lineHeight: d(19) }}>
         {devices.length ? `Also signed in: ${devices.map((x) => x.name).join(', ')}. Open the devices list there to control this TV.` : 'Sign in with the same account on your phone to use it as the remote: pick songs there and play them on this TV.'}
       </Text>
-      <View style={{ flexDirection: 'row', gap: d(10), marginTop: d(8) }}>
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: d(10), marginTop: d(8) }}>
         <Button grab label="Edit tastes" icon="options-outline" onPress={go.tastes} />
         <Button label={`Videos: ${videos ? 'on' : 'off'}`} icon="videocam-outline" onPress={() => setVideosOn(!videos)} />
+        <Button label={`Lyrics animation: ${LOOKS[look].name}`} icon="text-outline" onPress={() => setLook(LOOK_KEYS[(LOOK_KEYS.indexOf(look) + 1) % LOOK_KEYS.length])} />
         <Button label="Check for updates" icon="cloud-download-outline" onPress={() => { setMsg('Checking…'); void checkNow().then(setMsg); }} />
         <Button label="Report a bug" icon="flag-outline" onPress={() => setBug(!bug)} />
         <Button label="Sign out" icon="log-out-outline" onPress={() => { void signOut(); }} />
@@ -664,7 +666,7 @@ function Video() {
 }
 
 /* ---------- Frame ---------- */
-const TABS: [Tab, string, IconName][] = [['home', 'Home', 'home-outline'], ['search', 'Search', 'search'], ['liked', 'Liked', 'heart-outline'], ['playlists', 'Playlists', 'albums-outline'], ['account', 'Account', 'options-outline']];
+const TABS: [Tab, string, IconName][] = [['home', 'Home', 'home-outline'], ['search', 'Search', 'search'], ['liked', 'Liked', 'heart-outline'], ['playlists', 'Playlists', 'albums-outline'], ['account', 'Settings', 'settings-outline']];
 const Rail = memo(function Rail({ tab, setTab, player }: { tab: Tab; setTab: (t: Tab) => void; player: () => void }) {
   const t = usePick((s) => s.current), playing = usePick((s) => s.playing);
   return (

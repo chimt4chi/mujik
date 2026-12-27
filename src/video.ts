@@ -11,7 +11,7 @@ let open = false;
 export const setVideoOpen = (v: boolean) => { if (v !== open) { open = v; tell(); } };
 export const useVideoOpen = () => useSyncExternalStore(subscribe, () => open, () => open);
 
-/** Whether this device offers videos at all: a switch in the menu, off until the listener turns it on. */
+/** Whether this device offers videos at all: a switch in the settings, off until the listener turns it on. */
 const OFFERED = 'mujik.videos';
 let offered = false;
 export const setVideosOn = (v: boolean) => {

@@ -55,7 +55,7 @@ async function update(apk: Apk, notify: (m: string) => void) {
     if (shown?.apk.build === apk.build) show(loading);
   };
   if (apk.browser) show(null); else step(0);
-  try { await install(apk, step); } catch { await Linking.openURL(apk.url).catch(() => notify('The update could not be downloaded. Try again from the account menu.')); }
+  try { await install(apk, step); } catch { await Linking.openURL(apk.url).catch(() => notify('The update could not be downloaded. Check for updates again to retry.')); }
   loading = null;
   if (shown?.apk.build === apk.build) show(null);
 }
@@ -77,14 +77,14 @@ async function restartNow(notify: (m: string) => void) {
   try { await restart(() => Updates.reloadAsync()); } catch { tell(null); notify('The update starts by itself the next time you open Mujik.'); }
 }
 
-/** Which build of the app is running, for the account menu. */
+/** Which build of the app is running, for the settings. */
 export function updateLabel(): string {
   if (!Updates.isEnabled) return 'development build';
   const app = Platform.OS !== 'android' ? '' : installedBuild() ? `build ${installedBuild()} · ` : 'old build · ';
   return app + (Updates.updateId ? `update ${Updates.updateId.slice(0, 8)}` : 'built-in version');
 }
 
-/** Manual check from the account menu: downloads a new update and says what happened. It never restarts the app by itself. */
+/** Manual check from the settings: downloads a new update and says what happened. It never restarts the app by itself. */
 export async function checkNow(): Promise<string> {
   if (__DEV__ || !Updates.isEnabled) return 'Updates only work in the installed app.';
   try {

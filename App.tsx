@@ -1,10 +1,10 @@
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Keyboard, LayoutChangeEvent, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Keyboard, LayoutChangeEvent, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
-import { AutoUpdate, checkNow, updateLabel } from './src/updates';
+import { AutoUpdate } from './src/updates';
 import { Login } from './src/Login';
-import { signOut, useAuth, userLabel } from './src/auth';
+import { useAuth, userLabel } from './src/auth';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useFonts } from 'expo-font';
@@ -18,7 +18,8 @@ import { pushBack } from './src/back';
 import { actFor, playerAct, press, useKeys } from './src/shortcuts';
 import { Door, useDoor } from './src/door';
 import { SentSong } from './src/SentSong';
-import { Legal, openLegal } from './src/Legal';
+import { Legal } from './src/Legal';
+import { Settings } from './src/Settings';
 import { ShortcutsHelp } from './src/ShortcutsHelp';
 import { VoiceScreen } from './src/VoiceScreen';
 import { HEARS } from './src/ears';
@@ -27,7 +28,7 @@ import { MenuItem, SideMenu } from './src/SideMenu';
 import { touched } from './src/attention';
 import { after } from './src/timers';
 import { VideoScreen } from './src/VideoScreen';
-import { setPlayerOpen, setVideoOpen, setVideosOn, useVideoOpen, useVideosOn } from './src/video';
+import { setPlayerOpen, setVideoOpen, useVideoOpen } from './src/video';
 import { greeting, useBecause, useForYou, useOften, useTasteShelves } from './src/home';
 import { isTV } from './src/tv';
 import { TVLogin, TVShell } from './src/TVApp';
@@ -35,7 +36,7 @@ import { Track, UserError, albumTracks, artistCredits, resolveArtistId, artistPa
 import { StoreProvider, peek, usePick, useStore } from './src/store';
 import { ConnectProvider, RemoteBar } from './src/connect';
 import { YouTubeHost } from './src/YouTubeHost';
-import { Art, Browser, DownloadsHead, IconBtn, LyricsModal, LyricsView, NewPlaylistBox, QueuePanel, C, F, duskPair, softPair, Card, EmptyState, GreenPlay, IconName, Page, PlayBar, Pill, QuickPick, Shelf, tint, Toggle, useWide, AppMark, Signature } from './src/ui';
+import { Art, Browser, DownloadsHead, IconBtn, LyricsModal, LyricsView, NewPlaylistBox, QueuePanel, C, F, duskPair, softPair, Card, EmptyState, GreenPlay, IconName, Page, PlayBar, Pill, QuickPick, Shelf, tint, useWide, AppMark } from './src/ui';
 import { MiniPlayer, PlayerSheet } from './src/player';
 import { useSaved } from './src/saved';
 import { ReportBug, Safe } from './src/ReportBug';
@@ -52,7 +53,7 @@ import { screen, startAnalytics, track } from './src/analytics';
 const searchInput = React.createRef<React.ComponentRef<typeof TextInput>>();
 const homePage = React.createRef<React.ComponentRef<typeof ScrollView>>();
 
-type Tab = 'home' | 'search' | 'library';
+type Tab = 'home' | 'search' | 'library' | 'settings';
 type Lib = 'stats' | 'favorites' | 'queue' | 'playlists' | 'downloads';
 type Nav = { tab: Tab; lib: Lib; /** asks the search page for songs that may be downloaded; a new number each time */ free?: number };
 type Kind = 'all' | 'audius' | 'recording' | 'artist' | 'release-group';
@@ -384,7 +385,7 @@ function usePlaces() {
   return [at, put] as const;
 }
 
-function Sidebar({ nav, go, onShortcuts, onBug, onGet }: { nav: Nav; go: (n: Partial<Nav>) => void; onShortcuts: () => void; onBug: () => void; onGet: () => void; collapsed?: boolean; onToggle?: () => void }) {
+function Sidebar({ nav, go }: { nav: Nav; go: (n: Partial<Nav>) => void }) {
   const items: { label: string; icon: IconName; on: boolean; press: () => void }[] = [
     { label: 'Home', icon: 'home-outline', on: nav.tab === 'home', press: () => go({ tab: 'home' }) },
     { label: 'Search', icon: 'search-outline', on: nav.tab === 'search', press: () => go({ tab: 'search' }) },
@@ -392,21 +393,21 @@ function Sidebar({ nav, go, onShortcuts, onBug, onGet }: { nav: Nav; go: (n: Par
     { label: 'Playlists', icon: 'albums-outline', on: nav.tab === 'library' && nav.lib === 'playlists', press: () => go({ tab: 'library', lib: 'playlists' }) },
     { label: 'Downloads', icon: 'download-outline', on: nav.tab === 'library' && nav.lib === 'downloads', press: () => go({ tab: 'library', lib: 'downloads' }) },
     { label: 'Stats', icon: 'stats-chart-outline', on: nav.tab === 'library' && nav.lib === 'stats', press: () => go({ tab: 'library', lib: 'stats' }) },
+    { label: 'Settings', icon: 'settings-outline', on: nav.tab === 'settings', press: () => go({ tab: 'settings' }) },
   ];
   const [at, put] = usePlaces();
+  const low = useWindowDimensions().height < 700; // no room for the names too
   return (
     <View style={{ width: 88, alignItems: 'center', paddingTop: 12, gap: 6 }}>
-      <AppMark size={48} style={{ marginBottom: 20 }} />
+      <AppMark size={low ? 36 : 48} style={{ marginBottom: low ? 6 : 20 }} />
       <Glide at={at[items.find((it) => it.on)?.label ?? '']} style={{ borderRadius: 22, backgroundColor: C.cardHover }} />
       {items.map((it) => (
         <Press key={it.label} depth={0.92} accessibilityLabel={it.label} onPress={it.press} onLayout={put(it.label)}
-          style={({ hovered }) => ({ width: 66, paddingTop: 11, paddingBottom: 8, borderRadius: 22, alignItems: 'center', gap: 4, backgroundColor: hovered && !it.on ? 'rgba(247,241,255,0.06)' : 'transparent' })}>
+          style={({ hovered }) => ({ ...(it.label === 'Settings' && { marginTop: 'auto', marginBottom: 12 }), width: 66, paddingTop: 11, paddingBottom: 8, borderRadius: 22, alignItems: 'center', gap: 4, backgroundColor: hovered && !it.on ? 'rgba(247,241,255,0.06)' : 'transparent' })}>
           <Icon name={it.icon} size={24} color={it.on ? C.amber : C.dim} />
-          <Text style={{ color: it.on ? C.amber : C.dim, fontSize: 11, fontWeight: '700' }}>{it.label}</Text>
+          {!low && <Text style={{ color: it.on ? C.amber : C.dim, fontSize: 11, fontWeight: '700' }}>{it.label}</Text>}
         </Press>
       ))}
-      <View style={{ flex: 1 }} />
-      <AccountButton onShortcuts={onShortcuts} onBug={onBug} onGet={onGet} />
     </View>
   );
 }
@@ -418,108 +419,31 @@ function Screen({ children, style }: { children: React.ReactNode; style?: object
 }
 
 /** Phone: the menu button and the logo. */
-function TopBar({ nav, go, onEditTastes, onShortcuts, onBug, onGet }: { nav: Nav; go: (n: Partial<Nav>) => void; onEditTastes: () => void; onShortcuts: () => void; onBug: () => void; onGet: () => void }) {
+function TopBar({ nav, go, onGet }: { nav: Nav; go: (n: Partial<Nav>) => void; onGet: () => void }) {
   const { auth } = useAuth();
-  const { notify, favs } = useStore('notify', 'favs');
+  const favs = usePick((s) => s.favs);
   const saved = useSaved();
-  const videos = useVideosOn();
   const [open, setOpen] = useState(false);
-  const [checking, setChecking] = useState(false);
   const page = (label: string, icon: IconName, lib: Lib, note?: string): MenuItem => ({ label, icon, note, on: nav.tab === 'library' && nav.lib === lib, press: () => go({ tab: 'library', lib }) });
-  const check = async () => { setChecking(true); const m = await checkNow(); setChecking(false); setOpen(false); notify(m); };
   return (
     <View style={st.topBar}>
       <IconBtn name="menu-outline" label="Menu" size={26} color={C.text} onPress={() => setOpen(true)} />
       <Logo />
       <View style={{ flex: 1 }} />
       <GetAppPill onPress={onGet} />
-      <SideMenu visible={open} onClose={() => setOpen(false)} name={userLabel(auth?.user)} version={`${appVersion} · ${updateLabel()}`}
+      <SideMenu visible={open} onClose={() => setOpen(false)} name={userLabel(auth?.user)} version={appVersion}
         items={[
           page('Liked songs', 'heart-outline', 'favorites', favs.length ? String(favs.length) : undefined),
           page('Playlists', 'albums-outline', 'playlists'),
           page('Downloads', 'download-outline', 'downloads', saved.length ? String(saved.length) : undefined),
           page('Queue', 'list', 'queue'),
           page('Your stats', 'stats-chart-outline', 'stats'),
-          { label: 'Edit tastes', icon: 'options-outline', press: onEditTastes },
-          { label: 'Music videos', icon: 'videocam-outline', toggle: videos, stay: true, press: () => setVideosOn(!videos) },
-          { label: 'Shortcuts', icon: 'flash-outline', press: onShortcuts },
-          { label: 'Report a bug', icon: 'flag-outline', press: onBug },
-          { label: 'Disclaimer', icon: 'information-circle-outline', press: openLegal },
         ]}
-        foot={[
-          ...(Platform.OS === 'web' ? [{ label: 'Get the app', icon: 'cloud-download-outline' as const, press: onGet }] : []),
-          ...(Platform.OS !== 'web' ? [{ label: checking ? 'Checking…' : 'Check for updates', icon: 'cloud-download-outline' as const, stay: true, press: () => { if (!checking) void check(); } }] : []),
-          { label: 'Sign out', icon: 'log-out-outline', press: () => { void signOut(); } },
-        ]} />
+        foot={[{ label: 'Settings', icon: 'settings-outline', on: nav.tab === 'settings', press: () => go({ tab: 'settings' }) }]} />
     </View>
   );
 }
 
-/** Desktop: the account, at the foot of the left rail. */
-function AccountButton({ onShortcuts, onBug, onGet }: { onShortcuts: () => void; onBug: () => void; onGet: () => void }) {
-  const insets = useSafeAreaInsets();
-  const { auth } = useAuth();
-  const [open, setOpen] = useState(false);
-  const who = userLabel(auth?.user);
-  const { notify } = useStore('notify');
-  const videos = useVideosOn();
-  const [checking, setChecking] = useState(false);
-  return (
-    <View style={{ alignItems: 'center', paddingBottom: 12 }}>
-      <Pressable onPress={() => setOpen(true)} accessibilityLabel="Account" style={{ alignItems: 'center', gap: 6 }}>
-        <View style={st.avatar}><Text style={{ color: '#1A0F14', fontWeight: '800' }}>{(who[0] || 'M').toUpperCase()}</Text></View>
-        <Text numberOfLines={1} style={{ color: C.dim, fontSize: 11, fontWeight: '700', maxWidth: 80 }}>{who}</Text>
-      </Pressable>
-      <Modal visible={open} transparent animationType="fade" onRequestClose={() => setOpen(false)}>
-        <Pressable onPress={() => setOpen(false)} style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.4)', alignItems: 'flex-start', justifyContent: 'flex-end', padding: 12, paddingTop: insets.top + 12 }}>
-          <Enter y={18} scale={0.95} ms={280}>
-          <Pressable onPress={() => {}} style={{ width: 280, backgroundColor: '#2B2142', borderRadius: 24, overflow: 'hidden' }}>
-            <View style={{ padding: 16, borderBottomWidth: 1, borderBottomColor: 'rgba(255,255,255,0.1)' }}>
-              <Text style={{ color: C.dim, fontSize: 12 }}>Signed in as</Text>
-              <Text numberOfLines={1} style={{ color: C.text, fontSize: 15, fontWeight: '700', marginTop: 2 }}>{who}</Text>
-              <Text style={{ color: C.dim, fontSize: 11, marginTop: 6 }}>Mujik {appVersion} · {updateLabel()}</Text>
-            </View>
-            {Platform.OS === 'web' && (
-              <Pressable onPress={() => { setOpen(false); onGet(); }} style={({ hovered }: any) => [{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 16 }, hovered && { backgroundColor: 'rgba(255,255,255,0.08)' }]}>
-                <Icon name="cloud-download-outline" size={20} color={C.dim} />
-                <Text style={{ color: C.text, fontSize: 15, fontWeight: '600' }}>Get the app</Text>
-              </Pressable>
-            )}
-            {Platform.OS !== 'web' && (
-              <Pressable disabled={checking} onPress={async () => { setChecking(true); const m = await checkNow(); setChecking(false); setOpen(false); notify(m); }} style={({ hovered }: any) => [{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 16 }, hovered && { backgroundColor: 'rgba(255,255,255,0.08)' }]}>
-                <Icon name="cloud-download-outline" size={20} color={C.dim} />
-                <Text style={{ color: C.text, fontSize: 15, fontWeight: '600' }}>{checking ? 'Checking…' : 'Check for updates'}</Text>
-              </Pressable>
-            )}
-            <Pressable accessibilityRole="switch" aria-checked={videos} accessibilityLabel="Music videos" onPress={() => setVideosOn(!videos)} style={({ hovered }: any) => [{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingVertical: 12 }, hovered && { backgroundColor: 'rgba(255,255,255,0.08)' }]}>
-              <Icon name="videocam-outline" size={20} color={C.dim} />
-              <Text style={{ flex: 1, color: C.text, fontSize: 15, fontWeight: '600' }}>Music videos</Text>
-              <Toggle on={videos} />
-            </Pressable>
-            <Pressable onPress={() => { setOpen(false); onShortcuts(); }} style={({ hovered }: any) => [{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 16 }, hovered && { backgroundColor: 'rgba(255,255,255,0.08)' }]}>
-              <Icon name="keypad-outline" size={20} color={C.dim} />
-              <Text style={{ color: C.text, fontSize: 15, fontWeight: '600' }}>Keyboard shortcuts</Text>
-            </Pressable>
-            <Pressable onPress={() => { setOpen(false); onBug(); }} style={({ hovered }: any) => [{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 16 }, hovered && { backgroundColor: 'rgba(255,255,255,0.08)' }]}>
-              <Icon name="flag-outline" size={20} color={C.dim} />
-              <Text style={{ color: C.text, fontSize: 15, fontWeight: '600' }}>Report a bug</Text>
-            </Pressable>
-            <Pressable onPress={() => { setOpen(false); openLegal(); }} style={({ hovered }: any) => [{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 16 }, hovered && { backgroundColor: 'rgba(255,255,255,0.08)' }]}>
-              <Icon name="information-circle-outline" size={20} color={C.dim} />
-              <Text style={{ color: C.text, fontSize: 15, fontWeight: '600' }}>Disclaimer</Text>
-            </Pressable>
-            <Pressable onPress={() => { setOpen(false); void signOut(); }} style={({ hovered }: any) => [{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 16 }, hovered && { backgroundColor: 'rgba(255,255,255,0.08)' }]}>
-              <Icon name="log-out-outline" size={20} color={C.dim} />
-              <Text style={{ color: C.text, fontSize: 15, fontWeight: '600' }}>Sign out</Text>
-            </Pressable>
-            <Signature style={{ paddingVertical: 12, borderTopWidth: 1, borderTopColor: 'rgba(255,255,255,0.1)' }} />
-          </Pressable>
-          </Enter>
-        </Pressable>
-      </Modal>
-    </View>
-  );
-}
 function BottomTabs({ nav, go }: { nav: Nav; go: (n: Partial<Nav>) => void }) {
   const tabs: [Tab, string, IconName, IconName][] = [
     ['home', 'Home', 'home-outline', 'home'], ['search', 'Search', 'search-outline', 'search'], ['library', 'Library', 'library-outline', 'library'],
@@ -655,12 +579,13 @@ function Shell() {
   const main = (
     <View style={[st.main, !wide && { borderRadius: 0 }]}>
       <Glow />
-      {!wide && <TopBar nav={nav} go={go} onEditTastes={onEditTastes} onShortcuts={() => setHelp(true)} onBug={() => setBug(true)} onGet={onGet} />}
+      {!wide && <TopBar nav={nav} go={go} onGet={onGet} />}
       <View style={{ flex: 1 }}>
         {/* keep tabs mounted so results survive tab switches */}
         <Pane on={nav.tab === 'home'}><HomeTab go={go} prefs={prefs ?? NO_PREFS} onEdit={onEditTastes} onGet={onGet} /></Pane>
         <Pane on={nav.tab === 'search'}><SearchTab free={nav.free} /></Pane>
         <Pane on={nav.tab === 'library'}><LibraryTab lib={nav.lib} go={go} /></Pane>
+        {nav.tab === 'settings' && <Enter y={16} ms={300} style={{ flex: 1 }}><Settings version={appVersion} wide={wide} notify={(m) => peek().notify(m)} onEditTastes={onEditTastes} onShortcuts={() => setHelp(true)} onBug={() => setBug(true)} onGet={onGet} /></Enter>}
       </View>
       <Show on={lyricsOpen && wide && !lyricsFull} y={36} ms={380} style={[StyleSheet.absoluteFill, { zIndex: 5 }]}><LyricsView onClose={() => setLyricsOpen(false)} fullscreen={false} onToggleFull={toggleFull} /></Show>
       {/* only fades: the video is put where this page says it is */}
@@ -686,7 +611,7 @@ function Shell() {
       {wide ? (
         <View style={{ flex: 1, padding: 8, gap: 8 }}>
           <View style={{ flex: 1, flexDirection: 'row', gap: 8, minHeight: 0 }}>
-            <Sidebar nav={nav} go={go} onShortcuts={() => setHelp(true)} onBug={() => setBug(true)} onGet={onGet} />
+            <Sidebar nav={nav} go={go} />
             {main}
             <Show on={queueOpen} x={60} style={{ flexDirection: 'row' }}><QueuePanel /></Show>
           </View>
