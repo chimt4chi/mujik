@@ -108,6 +108,24 @@ const SCHEMA = [
      n INTEGER NOT NULL,
      PRIMARY KEY (day, user_id, what)
    )`,
+  // The owner's dashboard: what was changed there for everybody and for one account, and which browsers may open it (hashes only).
+  `CREATE TABLE IF NOT EXISTS settings (
+     key TEXT PRIMARY KEY,
+     value TEXT NOT NULL,
+     updated_at INTEGER NOT NULL
+   )`,
+  `CREATE TABLE IF NOT EXISTS account_rules (
+     user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+     blocked_at INTEGER,
+     own_password INTEGER NOT NULL DEFAULT 0
+   )`,
+  `CREATE TABLE IF NOT EXISTS admin_keys (
+     hash TEXT PRIMARY KEY,
+     kind TEXT NOT NULL,
+     name TEXT NOT NULL,
+     created_at INTEGER NOT NULL,
+     expires_at INTEGER NOT NULL
+   )`,
 ];
 
 /* ---------- Turso over HTTP (/v2/pipeline) ---------- */

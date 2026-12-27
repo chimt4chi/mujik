@@ -45,6 +45,17 @@ export function useAuth(): { auth: Auth | null; ready: boolean } {
 /** Email address or phone number shown for a user. */
 export const userLabel = (u: AuthUser | null | undefined) => u?.email || u?.phone || '';
 
+/** What the sign-in page says about the password, and whether somebody new can sign in; the owner decides that on the server. */
+export function useSignInInfo(): { note: string; signups: boolean } {
+  const [info, setInfo] = useState({ note: '', signups: true });
+  useEffect(() => {
+    let on = true;
+    fetch(`${API_BASE}/api/auth/info`).then((r) => r.json()).then((d) => { if (on && typeof d?.note === 'string') setInfo({ note: d.note, signups: d.signups !== false }); }).catch(() => {});
+    return () => { on = false; };
+  }, []);
+  return info;
+}
+
 /** Signs in (creating the account the first time). Throws an Error whose message is meant for the listener. */
 export async function signIn(identifier: string, password: string): Promise<void> {
   let r: Response;

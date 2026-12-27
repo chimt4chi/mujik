@@ -8,7 +8,7 @@ import { Animated, Easing, FlatList, Image, Platform, StyleSheet, Text, View } f
 import { LinearGradient } from 'expo-linear-gradient';
 import { StatusBar } from 'expo-status-bar';
 import { Group, SearchAll, Track, albumTracks, artistPage, audiusTrending, findCover, resolveArtistId, searchAll, suggest, trending } from './api';
-import { signIn, signOut, useAuth, userLabel } from './auth';
+import { signIn, useSignInInfo, signOut, useAuth, userLabel } from './auth';
 import { pushBack } from './back';
 import { useConnect } from './connect';
 import { Shelves, greeting, useBecause, useForYou, useOften, useTasteShelves } from './home';
@@ -782,6 +782,7 @@ export function TVShell() {
 export function TVLogin() {
   const [id, setId] = useState(''), [pw, setPw] = useState(''), [field, setField] = useState<'id' | 'pw'>('id');
   const [busy, setBusy] = useState(false), [err, setErr] = useState('');
+  const { note } = useSignInInfo();
   useEffect(() => listenToRemote(), []);
   const submit = async () => {
     if (busy || !id.trim() || !pw) return;
@@ -803,7 +804,7 @@ export function TVLogin() {
         <Text style={{ color: C.dim, fontSize: d(14), lineHeight: d(20) }}>Use the same account as on your phone, and your songs and playlists are here too.</Text>
         {row('id', 'EMAIL OR PHONE NUMBER', id, 'you@example.com')}
         {row('pw', 'PASSWORD', pw.replace(/./g, '•'), 'Password')}
-        <Text style={{ color: C.faint, fontSize: d(12) }}>For now every account uses the password 123456.</Text>
+        <Text style={{ color: C.faint, fontSize: d(12), minHeight: d(17) }}>{note}</Text>
         {!!err && <Text style={{ color: '#ff6b6b', fontSize: d(14) }}>{err}</Text>}
         <View style={{ flexDirection: 'row' }}><Button label={busy ? 'Signing in…' : 'Continue'} on={!!id.trim() && !!pw} onPress={() => { void submit(); }} /></View>
         <Signature style={{ alignSelf: 'flex-start', marginTop: d(10) }} />

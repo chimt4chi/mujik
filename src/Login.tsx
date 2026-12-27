@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { ScrollView, Text, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Loader } from './loading';
-import { signIn } from './auth';
+import { signIn, useSignInInfo } from './auth';
 import { askedForApp } from './GetApp';
 import { SHORT, openLegal } from './Legal';
 import { Enter, Press } from './motion';
@@ -15,6 +15,7 @@ export function Login() {
   const [pw, setPw] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
+  const info = useSignInInfo();
   const sent = useSent(), song = !askedForApp() && sent?.title ? sent : null; // came for a song that somebody shared
   const submit = async () => {
     if (busy) return;
@@ -40,14 +41,14 @@ export function Login() {
           </View>
         )}
         <Text style={{ color: C.text, fontSize: 30, fontFamily: F.display, letterSpacing: -0.8 }}>{askedForApp() ? 'Sign in to get the app' : song ? 'Sign in to listen' : 'Sign in'}</Text>
-        <Text style={{ color: C.dim, fontSize: 14, lineHeight: 20, marginBottom: 12 }}>{askedForApp() ? 'Then pick your phone, computer or TV.' : 'Your playlists, liked songs and history are saved to your account.'} New here? Just sign in and your account is created.</Text>
+        <Text style={{ color: C.dim, fontSize: 14, lineHeight: 20, marginBottom: 12 }}>{askedForApp() ? 'Then pick your phone, computer or TV.' : 'Your playlists, liked songs and history are saved to your account.'}{info.signups ? ' New here? Just sign in and your account is created.' : ''}</Text>
         <Text style={{ color: C.dim, fontSize: 11, fontWeight: '800', letterSpacing: 1.4, marginTop: 4 }}>EMAIL OR PHONE NUMBER</Text>
         <Field value={id} onChangeText={setId} placeholder="you@example.com or +91 98765 43210"
           autoCapitalize="none" autoCorrect={false} keyboardType="email-address" textContentType="username" onSubmitEditing={submit} />
         <Text style={{ color: C.dim, fontSize: 11, fontWeight: '800', letterSpacing: 1.4, marginTop: 10 }}>PASSWORD</Text>
         <Field value={pw} onChangeText={setPw} placeholder="Password" secureTextEntry autoCapitalize="none"
           textContentType="password" onSubmitEditing={submit} />
-        <Text style={{ color: C.faint, fontSize: 12, marginTop: 4 }}>For now every account uses the password 123456.</Text>
+        <Text style={{ color: C.faint, fontSize: 12, lineHeight: 17, minHeight: 17, marginTop: 4 }}>{info.note}</Text>
         {!!err && <Text style={{ color: '#ff6b6b', fontSize: 14, marginTop: 8 }}>{err}</Text>}
         <Press onPress={submit} disabled={busy || !id.trim() || !pw}
           style={{ marginTop: 16, backgroundColor: C.green, borderRadius: 18, height: 52, justifyContent: 'center', alignItems: 'center', opacity: busy || !id.trim() || !pw ? 0.5 : 1 }}>

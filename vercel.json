@@ -16,6 +16,13 @@
       "maxDuration": 30
     }
   },
+  "redirects": [
+    {
+      "source": "/admin",
+      "destination": "/api/admin",
+      "permanent": false
+    }
+  ],
   "rewrites": [
     {
       "source": "/api/:path*",

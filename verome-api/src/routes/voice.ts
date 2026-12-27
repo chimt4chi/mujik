@@ -14,13 +14,13 @@ const MAX_SOUND = 2_000_000, SOUND = /^audio\/(wav|x-wav|wave|mp4|m4a|x-m4a|aac)
 
 export async function handleVoiceRoutes(req: Request, pathname: string): Promise<Response | null> {
   if (pathname !== "/api/voice" && !pathname.startsWith("/api/voice/")) return null;
-  if (pathname === "/api/voice") return json(able(req), 200, keepFor(300));
+  if (pathname === "/api/voice") return json(await able(req), 200, keepFor(300));
   const what = ({ "/api/voice/ask": "talk", "/api/voice/words": "words", "/api/voice/hum": "hum" } as Record<string, Use>)[pathname];
   if (!what) return json({ error: "Route not found", path: pathname }, 404);
   if (req.method !== "POST") return error("Use POST", 405);
   const user = await userFromRequest(req);
   if (!user) return error("Please sign in again.", 401);
-  if (!able(req)[what]) return json({ off: true });
+  if (!(await able(req))[what]) return json({ off: true });
 
   if (what === "talk") {
     const text = await req.text();

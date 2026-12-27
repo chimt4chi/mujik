@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-const API = (process.env.MUJIK_API || 'https://mujik-tau.vercel.app').replace(/\/+$/, '');
+export const API = (process.env.MUJIK_API || 'https://mujik-tau.vercel.app').replace(/\/+$/, '');
 export const KEY = process.env.MUJIK_BUGS_KEY || path.join(os.homedir(), '.mujik', 'bugs-key.json');
 export const EC = { name: 'ECDSA', namedCurve: 'P-256' };
 export const stop = (msg) => { console.error(msg); process.exit(1); };

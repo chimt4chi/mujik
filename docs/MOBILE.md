@@ -13,9 +13,15 @@ Everything runs through GitHub, Vercel and a database. No Expo account or EAS is
 
 ## Accounts
 
-Sign in with an email address or a phone number. Nothing is verified; the account is created the first time. For now every
-account's password is `123456` (change it for the whole app with `MUJIK_DEFAULT_PASSWORD`). Each listener's data is stored
+Sign in with an email address or a phone number. Nothing is verified; the account is created the first time. Every
+account starts with the shared password `123456` until the owner changes it in the dashboard. Each listener's data is stored
 separately in the database, with a copy kept on the device so the app opens offline.
+
+## The owner's dashboard
+
+`node scripts/admin.mjs` opens it on the computer that has the owner's key (`~/.mujik/bugs-key.json`, the one for `npm run bugs`): who is
+connected and what plays, blocking, signing out and passwords, settings, bug reports and downloads. The browser stays signed in at
+`/admin` for 30 days, and "Open on another device" lets a phone in. No Mujik account can open it, because accounts share a password.
 
 ## One-time setup
 

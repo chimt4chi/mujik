@@ -12,6 +12,7 @@
 import { env } from "../db/index.ts";
 import { json, keepFor } from "../helpers/response.ts";
 import { appFiles } from "../services/downloads.ts";
+import { settings } from "../services/settings.ts";
 
 const repo = () => env("OTA_REPO") || (env("VERCEL_GIT_REPO_OWNER") && env("VERCEL_GIT_REPO_SLUG") ? `${env("VERCEL_GIT_REPO_OWNER")}/${env("VERCEL_GIT_REPO_SLUG")}` : "chimt4chi/mujik");
 const rawBase = () => (env("OTA_RAW_BASE") || `https://raw.githubusercontent.com/${repo()}/ota`).replace(/\/+$/, "");
@@ -48,6 +49,9 @@ export async function handleOtaRoutes(req: Request, pathname: string, searchPara
   if (platform !== "android" && platform !== "ios") return new Response("Updates are published for Android and iOS", { status: 404 });
   // the runtime version is used in a URL: accept plain version strings only
   if (!runtime || !/^[0-9A-Za-z._-]{1,64}$/.test(runtime)) return new Response("Missing or invalid runtime version", { status: 400 });
+
+  // the owner can hold updates back; without a database they go on
+  if (!(await settings().then((s) => s.updates, () => true))) return noUpdate();
 
   let manifest: { id?: string } | null = null;
   try {

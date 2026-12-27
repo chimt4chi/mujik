@@ -1,6 +1,7 @@
 /**
  * Account routes
  *   POST /api/auth/login        { identifier, password } -> { token, user }   (creates the account on first use)
+ *   GET  /api/auth/info         -> { note, signups }   what the sign-in page says
  *   POST /api/auth/logout
  *   GET  /api/auth/me
  *   GET  /api/me/data           every saved document of the signed-in user
@@ -16,6 +17,7 @@ import { error, json } from "../helpers/response.ts";
 import { getDb } from "../db/index.ts";
 import { login, logout, userFromRequest } from "../services/auth.ts";
 import { command, report } from "../services/devices.ts";
+import { settings, signInNote } from "../services/settings.ts";
 import { merge } from "../services/logs.ts";
 import { addReport, closeReports, listReports, myReports, signedByOwner } from "../services/bugs.ts";
 import { addDownload, listDownloads } from "../services/downloads.ts";
@@ -45,6 +47,7 @@ export async function handleAccountRoutes(req: Request, pathname: string): Promi
       if (!ids.length || (status !== "fixed" && status !== "dismissed" && status !== "open")) return error("Missing ids or status");
       return json({ closed: await closeReports(ids, status, String(b.version ?? "")) });
     }
+    if (pathname === "/api/auth/info") { const s = await settings(); return json({ note: signInNote(s), signups: s.signups }); }
     if (pathname === "/api/auth/login") {
       if (req.method !== "POST") return error("Use POST", 405);
       const b = await body(req);

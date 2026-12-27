@@ -20,6 +20,7 @@ import { handleStream, handleProxy, handleMusicFind } from "./src/routes/stream.
 import { handleInfoRoutes } from "./src/routes/info.ts";
 import { handleFeedRoutes } from "./src/routes/feed.ts";
 import { handleAccountRoutes } from "./src/routes/account.ts";
+import { handleAdminRoutes } from "./src/routes/admin.ts";
 import { handleOtaRoutes } from "./src/routes/ota.ts";
 import { handleSilence } from "./src/routes/silence.ts";
 import { handleShareRoutes } from "./src/routes/share.ts";
@@ -54,6 +55,10 @@ export async function handler(req: Request): Promise<Response> {
     // Accounts (sign-in, per-user data)
     const accountResponse = await handleAccountRoutes(req, pathname);
     if (accountResponse) return accountResponse;
+
+    // The owner's dashboard
+    const adminResponse = await handleAdminRoutes(req, url);
+    if (adminResponse) return adminResponse;
 
     // Talking and humming
     const voiceResponse = await handleVoiceRoutes(req, pathname);

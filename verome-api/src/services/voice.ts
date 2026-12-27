@@ -7,6 +7,7 @@
  * - Naming a hummed tune: ACRCloud, with the owner's own account: ACRCLOUD_HOST, ACRCLOUD_ACCESS_KEY and ACRCLOUD_ACCESS_SECRET.
  */
 import { env, getDb } from "../db/index.ts";
+import { settings } from "./settings.ts";
 
 const GATEWAY = "https://ai-gateway.vercel.sh";
 /** Free, asked one after the other. The second cannot leave out its thinking, only shorten it. */
@@ -21,19 +22,18 @@ const acr = () => {
   const host = (env("ACRCLOUD_HOST") || "").trim().replace(/^https?:\/\//, "").replace(/\/.*$/, ""), key = (env("ACRCLOUD_ACCESS_KEY") || "").trim(), secret = (env("ACRCLOUD_ACCESS_SECRET") || "").trim();
   return host && key && secret ? { host, key, secret } : null;
 };
-export const able = (req: Request) => ({ talk: !!keyOf(req), words: !!keyOf(req), hum: !!acr() });
+export const able = async (req: Request) => { const on = (await settings()).voice, key = on && !!keyOf(req); return { talk: key, words: key, hum: on && !!acr() }; };
 
 /* ---------- Limits: the free allowances are shared by everyone ---------- */
 export type Use = "talk" | "words" | "hum";
-const EACH: Record<Use, number> = { talk: 200, words: 200, hum: 40 };
 const ALL: Record<Use, number> = { talk: 5000, words: 5000, hum: 600 };
 
 /** Counts one more use today. False: this listener, or everybody together, has had enough. */
 export async function mayUse(userId: string, what: Use): Promise<boolean> {
-  const day = Math.floor(Date.now() / 86_400_000), db = await getDb();
+  const day = Math.floor(Date.now() / 86_400_000), db = await getDb(), s = await settings();
   const count = "INSERT INTO voice_uses (day, user_id, what, n) VALUES (?, ?, ?, 1) ON CONFLICT(day, user_id, what) DO UPDATE SET n = n + 1 RETURNING n";
   const [mine, all] = await db.batch([[count, [day, userId, what]], [count, [day, "", what]], ["DELETE FROM voice_uses WHERE day < ?", [day - 1]]]);
-  return Number(mine[0]?.n) <= EACH[what] && Number(all[0]?.n) <= ALL[what];
+  return Number(mine[0]?.n) <= (what === "hum" ? s.humEach : s.voiceEach) && Number(all[0]?.n) <= ALL[what];
 }
 
 /* ---------- What the listener means ---------- */
