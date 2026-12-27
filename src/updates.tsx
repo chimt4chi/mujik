@@ -1,10 +1,15 @@
-/** Over-the-air updates (native): looked for when the app opens or comes back to the front, and fetched without a word. */
+/**
+ * Over-the-air updates (native): looked for when the app opens or comes back to the front, and fetched without a word.
+ * A silent one says nothing and runs from the next start. A normal one, which the owner wants listeners to know about, opens a window
+ * with what is new and a button to restart. Which it is comes with the update (updates.json, scripts/build-ota.mjs).
+ */
 import React, { useEffect, useRef, useSyncExternalStore } from 'react';
 import { AppState, Linking, Platform } from 'react-native';
 import { requireOptionalNativeModule } from 'expo';
 import * as Updates from 'expo-updates';
-import { newsSince } from './changelog';
+import { isAfter, newsSince } from './changelog';
 import { newestRelease } from './release';
+import { restart } from './restart';
 import { useStore } from './store';
 import { UpdateModal } from './UpdateModal';
 
@@ -55,6 +60,23 @@ async function update(apk: Apk, notify: (m: string) => void) {
   if (shown?.apk.build === apk.build) show(null);
 }
 
+/* ---------- An update that has arrived over the air ---------- */
+const running = require('../version.json').version as string;
+type Arrived = { id: string; version: string; news: string[]; restarts: boolean };
+let arrived: Arrived | null = null;
+const tell = (a: Arrived | null) => { arrived = a; watching.forEach((f) => f()); };
+/** What listeners are told about this update, or null when it is a silent one. */
+function announced(manifest: unknown): Arrived | null {
+  const m = manifest as { id?: string; extra?: { mujik?: { version?: string; announce?: string; changes?: string } } } | undefined, about = m?.extra?.mujik;
+  // also when the update they missed was a normal one and only the newest is silent
+  if (!about?.version || !about.announce || !isAfter(about.announce, running)) return null;
+  return { id: m?.id ?? about.version, version: about.version, news: newsSince(about.changes ?? '', running), restarts: false };
+}
+async function restartNow(notify: (m: string) => void) {
+  if (arrived) tell({ ...arrived, restarts: true });
+  try { await restart(() => Updates.reloadAsync()); } catch { tell(null); notify('The update starts by itself the next time you open Mujik.'); }
+}
+
 /** Which build of the app is running, for the account menu. */
 export function updateLabel(): string {
   if (!Updates.isEnabled) return 'development build';
@@ -62,7 +84,7 @@ export function updateLabel(): string {
   return app + (Updates.updateId ? `update ${Updates.updateId.slice(0, 8)}` : 'built-in version');
 }
 
-/** Manual check from the account menu: downloads and restarts into a new update, and says what happened. */
+/** Manual check from the account menu: downloads a new update and says what happened. It never restarts the app by itself. */
 export async function checkNow(): Promise<string> {
   if (__DEV__ || !Updates.isEnabled) return 'Updates only work in the installed app.';
   try {
@@ -72,8 +94,9 @@ export async function checkNow(): Promise<string> {
     const r = await Updates.checkForUpdateAsync();
     if (!r.isAvailable) return sure ? 'You are on the latest version.' : 'Could not find out if there is a new app. Try again in a while.';
     await Updates.fetchUpdateAsync();
-    await Updates.reloadAsync();
-    return 'Updated.';
+    const news = announced(r.manifest);
+    if (news) { tell(news); return ''; } // the window says it
+    return 'The newest version is ready. It starts by itself the next time you open Mujik.';
   } catch {
     return 'Could not check for updates. Try again when you are online.';
   }
@@ -83,17 +106,18 @@ export async function checkNow(): Promise<string> {
 const AWAY_MS = 15 * 60_000;
 
 /**
- * An update that has arrived runs from the app's next start, or when the listener comes back after a while and nothing is playing.
- * Nobody is told, and the app never restarts under anyone's fingers. Only a new APK is asked about, since Android has to be.
+ * An update that has arrived runs from the app's next start, a silent one also when the listener comes back after a while and nothing is playing.
+ * The app never restarts under anyone's fingers, and the song stays where it was. Only a normal update and a new APK are asked about.
  */
 export function AutoUpdate() {
   const { playing, notify } = useStore('playing', 'notify');
   const live = useRef(playing);
   useEffect(() => { live.current = playing; });
   const asked = useSyncExternalStore((f) => { watching.add(f); return () => { watching.delete(f); }; }, () => shown);
+  const news = useSyncExternalStore((f) => { watching.add(f); return () => { watching.delete(f); }; }, () => arrived);
   useEffect(() => {
     if (__DEV__ || !Updates.isEnabled) return;
-    let busy = false, offered = 0, ready = false, left = 0;
+    let busy = false, offered = 0, told = '', ready = false, left = 0;
     const check = async () => {
       if (busy) return;
       busy = true;
@@ -106,7 +130,12 @@ export function AutoUpdate() {
           return;
         }
         const r = await Updates.checkForUpdateAsync();
-        if (r.isAvailable) { await Updates.fetchUpdateAsync(); ready = true; }
+        if (r.isAvailable) {
+          await Updates.fetchUpdateAsync();
+          const news = announced(r.manifest);
+          ready = !news; // a normal one only restarts when the listener says so
+          if (news && told !== news.id) { told = news.id; tell(news); } // once per run
+        }
       } catch { /* offline or no update: try again next time */ }
       busy = false;
     };
@@ -116,10 +145,11 @@ export function AutoUpdate() {
       if (st !== 'active') return;
       const away = left ? Date.now() - left : 0;
       left = 0;
-      if (ready && away >= AWAY_MS && !live.current) Updates.reloadAsync().catch(() => {});
+      if (ready && away >= AWAY_MS && !live.current) restart(() => Updates.reloadAsync()).catch(() => {});
       else void check();
     });
     return () => sub.remove();
   }, []);
+  if (!asked && news) return <UpdateModal restarts={news.restarts} version={news.version} mb={0} news={news.news} progress={null} onLater={() => { if (!news.restarts) tell(null); }} onUpdate={() => { void restartNow(notify); }} />;
   return asked && <UpdateModal version={asked.apk.version} mb={asked.apk.mb} news={asked.apk.news} progress={asked.progress} onLater={() => show(null)} onUpdate={() => { void update(asked.apk, notify); }} />;
 }

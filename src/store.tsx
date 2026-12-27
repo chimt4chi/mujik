@@ -16,6 +16,7 @@ import { extendListen, getHistory, loadHistory, recordListen } from './stats';
 import { loadTaste, recordSkip, setLiked, suggestSongs } from './taste';
 import { loadDoc, saveDoc, flushDocs } from './persist';
 import { loadPlaylists } from './playlists';
+import { beforeRestart, wasPlaying } from './restart';
 import { shareSound } from './sound';
 
 
@@ -815,11 +816,19 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     if (!q.length || i < 0) return;
     lastSave.current = Date.now();
     const pos = resumeRef.current ? resumeRef.current.pos : posRef.current;
-    saveDoc('session', { queue: q.slice(0, 200), index: i, pos, volume: volRef.current, shuffle: shuffleRef.current, repeat: repeatRef.current });
+    saveDoc('session', { queue: q.slice(0, 200), index: i, pos, volume: volRef.current, shuffle: shuffleRef.current, repeat: repeatRef.current, at: Date.now() });
   }, []);
   /** Page closing: save the spot and send everything that is still waiting. */
   const saveNow = useCallback(() => { save(); void flushDocs(); }, [save]);
   useEffect(() => { save(); }, [queue, index, shuffle, repeat, volume, save]);
+  // The app restarts into an update: the song goes on where it was.
+  useEffect(() => { beforeRestart(() => { save(); return { playing: wantRef.current && !resumeRef.current }; }); }, [save]);
+  const looked = useRef(false);
+  useEffect(() => {
+    if (!resume || looked.current) return;
+    looked.current = true;
+    void wasPlaying().then((yes) => { if (yes && resumeRef.current) void playAt(indexRef.current, resumeRef.current.pos); });
+  }, [resume, playAt]);
   useEffect(() => { if (sounding && Date.now() - lastSave.current > 3000) save(); }, [position, sounding, save]);
   useEffect(() => {
     if (typeof window === 'undefined' || !window.addEventListener) return;

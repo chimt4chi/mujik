@@ -44,6 +44,8 @@ Docs: https://docs.expo.dev/eas/index.md
 
 A change that listeners notice gets a line under `## Next` at the top of `CHANGELOG.md`, in their words. The commit hook puts the version number there, and the app shows the lines before it installs a new APK.
 
+An over-the-air update is **silent** (nobody is told, it runs from the app's next start) or **normal** (a window says what is new and offers a restart). Before pushing a change that reaches the apps, ask the owner which one it is. For a normal one, set `"announce": "next"` in `updates.json` in the same commit; the hook puts the version number there. For a silent one, leave that file alone.
+
 To build the apps for every system at once, add a line to `.github/build-all`. Android phones and TVs then ask to install the new version, so only do it when the owner wants that.
 
 The website's "Get the app" window (`src/GetApp.web.tsx`, address `/get`) offers the files of the newest releases by itself. `node scripts/downloads.mjs` shows the owner which accounts downloaded what. That list is personal data: never put it in the project.

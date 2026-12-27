@@ -24,6 +24,15 @@ const run = (cmd, args) => execFileSync(cmd, args, { encoding: 'utf8', stdio: ['
 run('npx', ['expo', 'export', '--platform', 'android', '--platform', 'ios', '--output-dir', tmp]);
 const expoConfig = JSON.parse(run('npx', ['expo', 'config', '--type', 'public', '--json']));
 
+// For src/updates.tsx: `announce` is the newest version that listeners are told about; those after it are silent. With what is new in
+// the latest 15 versions, for the window that tells them.
+const mujik = {
+  version: JSON.parse(readFileSync('version.json', 'utf8')).version,
+  announce: JSON.parse(readFileSync('updates.json', 'utf8')).announce,
+  changes: readFileSync('CHANGELOG.md', 'utf8').split(/^(?=## )/m).slice(1, 16).join(''),
+};
+if (!/^\d+\.\d+\.\d+$/.test(mujik.announce)) throw new Error('updates.json: "announce" must be a version number');
+
 const files = JSON.parse(readFileSync(join(tmp, 'metadata.json'), 'utf8')).fileMetadata;
 
 const b64url = (buf) => createHash('sha256').update(buf).digest('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
@@ -47,7 +56,7 @@ function manifestFor(platform) {
     launchAsset: asset(meta.bundle, null),
     assets: (meta.assets || []).map((a) => asset(a.path, a.ext)),
     metadata: {},
-    extra: { expoClient: expoConfig },
+    extra: { expoClient: expoConfig, mujik },
   };
 }
 const manifests = { android: manifestFor('android'), ios: manifestFor('ios') };

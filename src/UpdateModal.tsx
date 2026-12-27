@@ -1,4 +1,4 @@
-/** Asks before a new APK is installed, says what is new in it, and shows how far its download is. The same window on phones and TVs. */
+/** Asks before a new APK is installed or the app restarts into an update, says what is new, and shows how far the download of an APK is. The same window on phones and TVs. */
 import React from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { Enter, Press } from './motion';
@@ -37,8 +37,8 @@ function News({ news }: { news: string[] }) {
   return isTV ? <View style={look}>{list}</View> : <ScrollView style={[look, { flexGrow: 0, maxHeight: height * 0.4 }]}>{list}</ScrollView>;
 }
 
-export function UpdateModal({ version, mb, news, progress, onLater, onUpdate }: { version: string; mb: number; news: string[]; /** 0 to 1 while it is on its way */ progress: number | null; onLater: () => void; onUpdate: () => void }) {
-  const percent = Math.round((progress ?? 0) * 100);
+export function UpdateModal({ restarts, version, mb, news, progress, onLater, onUpdate }: { /** the update is here, and only needs a restart: false before it, true while it happens */ restarts?: boolean; version: string; mb: number; news: string[]; /** 0 to 1 while it is on its way */ progress: number | null; onLater: () => void; onUpdate: () => void }) {
+  const percent = Math.round((progress ?? 0) * 100), apk = restarts === undefined;
   return (
     <Modal visible transparent statusBarTranslucent navigationBarTranslucent animationType="fade" onRequestClose={onLater}>
       <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: z(20), backgroundColor: 'rgba(8,5,14,0.72)' }}>
@@ -50,7 +50,7 @@ export function UpdateModal({ version, mb, news, progress, onLater, onUpdate }: 
             <Text style={{ color: C.amber, fontSize: z(13), fontWeight: '800', marginTop: z(4) }}>{[version && `Version ${version}`, mb > 0 && `${mb} MB`].filter(Boolean).join('  ·  ')}</Text>
             {news.length > 0 && <News news={news} />}
             {progress === null
-              ? <Text style={{ color: C.dim, fontSize: z(13), lineHeight: z(19), textAlign: 'center', marginTop: z(14) }}>Android asks you once more before it installs. You stay signed in.</Text>
+              ? <Text style={{ color: C.dim, fontSize: z(13), lineHeight: z(19), textAlign: 'center', marginTop: z(14) }}>{apk ? 'Android asks you once more before it installs. You stay signed in.' : 'Mujik restarts for a moment, and your song goes on where it was.'}</Text>
               : (
                 <View accessibilityRole="progressbar" aria-valuenow={percent} style={{ alignSelf: 'stretch', gap: z(8), marginTop: z(18) }}>
                   <View style={{ height: z(8), borderRadius: z(4), overflow: 'hidden', backgroundColor: '#4A3D6B' }}>
@@ -61,7 +61,7 @@ export function UpdateModal({ version, mb, news, progress, onLater, onUpdate }: 
               )}
             <View style={{ flexDirection: 'row', alignSelf: 'stretch', gap: z(10), marginTop: z(18) }}>
               {progress === null
-                ? <><Choice label="Later" onPress={onLater} /><Choice main label="Update" onPress={onUpdate} /></>
+                ? <><Choice label="Later" onPress={onLater} /><Choice main label={apk ? 'Update' : restarts ? 'Restarting…' : 'Restart now'} onPress={() => { if (!restarts) onUpdate(); }} /></>
                 : <Choice label="Hide" onPress={onLater} />}
             </View>
           </View>

@@ -44,6 +44,11 @@ export function clearDoc(key: DocKey, value: unknown): void {
   void push(key, value, true).catch(() => {});
 }
 
+/** The player's state says when it was saved: the device's own is newer when the app closed before it was sent. */
+const newer = (key: DocKey, mine: any, theirs: any) => key === 'session' && (Number(mine?.at) || 0) > (Number(theirs?.at) || 0);
+/** The latest change is on this device once this is done. */
+let written: Promise<void> = Promise.resolve();
+
 /** The copy on this device, for what must be on screen at once. */
 export const localDoc = <T>(key: DocKey): Promise<T | null> => readLocal(localKey(key));
 
@@ -54,6 +59,7 @@ export async function loadDoc<T>(key: DocKey): Promise<T | null> {
     const r = await authFetch(`/api/me/data/${key}`);
     if (r.ok) {
       const { value } = await r.json();
+      if (local && newer(key, local, value)) { void push(key, local).catch(() => {}); return local; }
       if (value !== null && value !== undefined) { AsyncStorage.setItem(localKey(key), JSON.stringify(value)).catch(() => {}); return value as T; }
       // Nothing on the server yet: first sign-in. Adopt what this device already had (this user's copy, else the pre-accounts one).
       let seed = local;
@@ -66,7 +72,7 @@ export async function loadDoc<T>(key: DocKey): Promise<T | null> {
 }
 
 export function saveDoc(key: DocKey, value: unknown): void {
-  AsyncStorage.setItem(localKey(key), JSON.stringify(value)).catch(() => {});
+  written = AsyncStorage.setItem(localKey(key), JSON.stringify(value)).catch(() => {});
   if (!getAuth()) return;
   const old = pending.get(key);
   if (old) { old.value = value; return; }
@@ -81,7 +87,7 @@ export const hasPending = (key: DocKey) => pending.has(key);
 export async function flushDocs(): Promise<void> {
   const items = [...pending.entries()];
   pending.clear();
-  await Promise.all(items.map(([k, p]) => { clearTimeout(p.timer); return push(k, p.value).catch(() => {}); }));
+  await Promise.all([written, ...items.map(([k, p]) => { clearTimeout(p.timer); return push(k, p.value).catch(() => {}); })]);
 }
 onBeforeSignOut(flushDocs);
 if (typeof window !== 'undefined' && window.addEventListener) {
