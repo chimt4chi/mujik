@@ -3,6 +3,9 @@
 Written for listeners: the update window in the app shows these lines (src/changelog.ts). New lines go under a heading `## Next`,
 which gets its version number when it is committed (scripts/bump-version.mjs). Short sentences, the most interesting one first.
 
+## 1.1.84
+- New “Disclaimer” in the menu: what Mujik is for, and whom the music belongs to.
+
 ## 1.1.83
 - Talk to Mujik: tap the microphone in Search and ask for a song, an artist or a mood.
 - Don’t know the title? Say or sing a few words from the song.

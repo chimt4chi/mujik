@@ -18,6 +18,7 @@ import { pushBack } from './src/back';
 import { actFor, playerAct, press, useKeys } from './src/shortcuts';
 import { Door, useDoor } from './src/door';
 import { SentSong } from './src/SentSong';
+import { Legal, openLegal } from './src/Legal';
 import { ShortcutsHelp } from './src/ShortcutsHelp';
 import { VoiceScreen } from './src/VoiceScreen';
 import { HEARS } from './src/ears';
@@ -443,6 +444,7 @@ function TopBar({ nav, go, onEditTastes, onShortcuts, onBug, onGet }: { nav: Nav
           { label: 'Music videos', icon: 'videocam-outline', toggle: videos, stay: true, press: () => setVideosOn(!videos) },
           { label: 'Shortcuts', icon: 'flash-outline', press: onShortcuts },
           { label: 'Report a bug', icon: 'flag-outline', press: onBug },
+          { label: 'Disclaimer', icon: 'information-circle-outline', press: openLegal },
         ]}
         foot={[
           ...(Platform.OS === 'web' ? [{ label: 'Get the app', icon: 'cloud-download-outline' as const, press: onGet }] : []),
@@ -501,6 +503,10 @@ function AccountButton({ onShortcuts, onBug, onGet }: { onShortcuts: () => void;
             <Pressable onPress={() => { setOpen(false); onBug(); }} style={({ hovered }: any) => [{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 16 }, hovered && { backgroundColor: 'rgba(255,255,255,0.08)' }]}>
               <Icon name="flag-outline" size={20} color={C.dim} />
               <Text style={{ color: C.text, fontSize: 15, fontWeight: '600' }}>Report a bug</Text>
+            </Pressable>
+            <Pressable onPress={() => { setOpen(false); openLegal(); }} style={({ hovered }: any) => [{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 16 }, hovered && { backgroundColor: 'rgba(255,255,255,0.08)' }]}>
+              <Icon name="information-circle-outline" size={20} color={C.dim} />
+              <Text style={{ color: C.text, fontSize: 15, fontWeight: '600' }}>Disclaimer</Text>
             </Pressable>
             <Pressable onPress={() => { setOpen(false); void signOut(); }} style={({ hovered }: any) => [{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 16 }, hovered && { backgroundColor: 'rgba(255,255,255,0.08)' }]}>
               <Icon name="log-out-outline" size={20} color={C.dim} />
@@ -721,7 +727,7 @@ export default function App() {
   const [fontsReady] = useFonts({ BricolageGrotesque_700Bold, BricolageGrotesque_800ExtraBold });
   if (!fontsReady) return <View style={{ flex: 1, backgroundColor: C.bg }} />;
   // The player goes first so the screens are drawn over it: Android doesn't reliably fade a WebView, and YouTube's messages can show through.
-  return <SafeAreaProvider onTouchStart={touched}><Safe><AuthGate /></Safe><YouTubeHost /><Intro /></SafeAreaProvider>;
+  return <SafeAreaProvider onTouchStart={touched}><Safe><AuthGate /><Legal /></Safe><YouTubeHost /><Intro /></SafeAreaProvider>;
 }
 
 const st = StyleSheet.create({

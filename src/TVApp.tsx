@@ -12,6 +12,7 @@ import { signIn, signOut, useAuth, userLabel } from './auth';
 import { pushBack } from './back';
 import { useConnect } from './connect';
 import { Shelves, greeting, useBecause, useForYou, useOften, useTasteShelves } from './home';
+import { DISCLAIMER, SHORT } from './Legal';
 import { Icon } from './icon';
 import { Loader } from './loading';
 import { Enter, Zoom } from './motion';
@@ -369,6 +370,7 @@ function Account({ go }: { go: Go }) {
         On a keyboard: Space plays, Ctrl ◀ ▶ changes the song, Shift ◀ ▶ skips 10 seconds, F likes, L lyrics, {videos ? 'V video, ' : ''}Q queue, / search.
       </Text>
       <View style={{ flex: 1 }} />
+      {!bug && <Text style={{ color: C.dim, fontSize: d(11), lineHeight: d(16), maxWidth: d(760) }}>{DISCLAIMER.map(([, text]) => text).join(' ')}</Text>}
       <Signature style={{ alignSelf: 'flex-start' }} />
     </View>
   );
@@ -805,6 +807,7 @@ export function TVLogin() {
         {!!err && <Text style={{ color: '#ff6b6b', fontSize: d(14) }}>{err}</Text>}
         <View style={{ flexDirection: 'row' }}><Button label={busy ? 'Signing in…' : 'Continue'} on={!!id.trim() && !!pw} onPress={() => { void submit(); }} /></View>
         <Signature style={{ alignSelf: 'flex-start', marginTop: d(10) }} />
+        <Text style={{ color: C.dim, fontSize: d(11), lineHeight: d(16) }}>{SHORT}</Text>
       </View>
     </View>
   );

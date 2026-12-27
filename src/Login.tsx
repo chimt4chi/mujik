@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
-import { Text, View } from 'react-native';
+import { ScrollView, Text, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Loader } from './loading';
 import { signIn } from './auth';
 import { askedForApp } from './GetApp';
+import { SHORT, openLegal } from './Legal';
 import { Enter, Press } from './motion';
 import { useSent } from './sent';
 import { AppMark, Art, C, F, Field, Signature } from './ui';
@@ -21,8 +22,9 @@ export function Login() {
     try { await signIn(id, pw); } catch (e: any) { setErr(e?.message || 'Couldn’t sign in.'); setBusy(false); }
   };
   return (
-    <View style={{ flex: 1, backgroundColor: C.bg, alignItems: 'center', justifyContent: 'center', padding: 20 }}>
+    <View style={{ flex: 1, backgroundColor: C.bg }}>
       <LinearGradient pointerEvents="none" colors={['rgba(122,59,255,0.28)', 'rgba(21,16,30,0)', 'rgba(255,107,91,0.2)']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }} />
+      <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false} contentContainerStyle={{ flexGrow: 1, alignItems: 'center', justifyContent: 'center', padding: 20 }}>
       <Enter y={28} ms={560} style={{ width: '100%', maxWidth: 420, backgroundColor: C.panel, borderRadius: 32, padding: 32, gap: 8, borderWidth: 1, borderColor: 'rgba(247,241,255,0.08)' }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 14 }}>
           <AppMark size={48} />
@@ -52,7 +54,13 @@ export function Login() {
           {busy ? <Loader size={18} color="#1A0F14" /> : <Text style={{ color: '#1A0F14', fontWeight: '800', fontSize: 15 }}>Continue</Text>}
         </Press>
       </Enter>
-      <Enter y={0} delay={350} ms={600}><Signature style={{ marginTop: 22 }} /></Enter>
+      <Enter y={0} delay={350} ms={600}>
+        <Signature style={{ marginTop: 22 }} />
+        <Text style={{ color: C.dim, fontSize: 12, lineHeight: 18, textAlign: 'center', marginTop: 14, maxWidth: 420 }}>
+          {SHORT} <Text accessibilityRole="button" onPress={openLegal} style={{ color: C.text, fontWeight: '700', textDecorationLine: 'underline' }}>Read the disclaimer</Text>
+        </Text>
+      </Enter>
+      </ScrollView>
     </View>
   );
 }
