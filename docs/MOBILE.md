@@ -121,6 +121,11 @@ over-the-air update alone does not add them.
 
 ## Lyrics translation
 
-Lyrics are translated, and their weightiest words picked, by free AI models through Vercel's AI gateway. Nothing needs to be set up. For Google's
-Gemini to be asked first, add its key in Vercel → the project → Settings → Environment Variables as `GEMINI_API_KEY`, then redeploy.
-`node scripts/lyrics.mjs Hindi` tries it on the live site.
+Lyrics are translated, and their weightiest words picked, by an AI model. It needs one of these, set up by the owner:
+
+- **A Gemini key** (asked first): create one at [Google AI Studio](https://aistudio.google.com/apikey), add it in Vercel → the project →
+  Settings → Environment Variables as `GEMINI_API_KEY`, then redeploy.
+- **Vercel's AI gateway**, whose free models only answer once the Vercel account has a credit card on file. Voice search asks the same models.
+
+`node scripts/lyrics.mjs Hindi` tries it on the live site and says what is wrong. Without either, lyrics show as they are, and a short list
+in `src/meaning.ts` decides which words stand out.
