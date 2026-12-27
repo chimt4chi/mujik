@@ -3,7 +3,7 @@ import { Image, Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { isTV } from './tv';
 import { Script, canConvert, convertLine, lettersOf } from './translit';
-import { TimedLine, readTimed } from './wordtimes';
+import { TimedLine, readTimed, sameTiming, wordingApart } from './wordtimes';
 export type YTVideo = {
   id: string; title: string; channel: string; secs: number; views?: number;
   /** YouTube vouches for the channel */ verified?: boolean; /** the start of the description */ about?: string;
@@ -719,19 +719,19 @@ const lyricsCache = new Map<string, Promise<LrcCand[]>>();
 /** Those that are here, by song: they can be shown without waiting for anything. */
 const lyricsHere = new Map<string, LrcCand[]>();
 /** The lyrics of the latest songs stay on the device, each under a name of its own. */
-const WORDS = 'mujik.timed', WORDS_KEPT = 60;
-/** Those from before the times of single words were kept (1.1.95). */
-const dropOld = () => AsyncStorage.getAllKeys().then((all) => AsyncStorage.multiRemove(all.filter((k) => k === 'mujik.words' || k.startsWith('mujik.words.')))).catch(() => {});
+const WORDS = 'mujik.timed2', WORDS_KEPT = 60;
+/** Those from versions that did not know, or found fewer of, the times of single words (1.1.96). */
+const dropOld = () => AsyncStorage.getAllKeys().then((all) => AsyncStorage.multiRemove(all.filter((k) => /^mujik\.(words|timed)(\.|$)/.test(k)))).catch(() => {});
 let kept: Promise<string[]> | undefined;
 const keptWords = () => (kept ??= AsyncStorage.getItem(WORDS).then((v) => JSON.parse(v || '[]') as string[]).catch(() => []));
-async function keepWords(id: string, cands: LrcCand[]) {
+async function keepWords(id: string, cands: LrcCand[], anew = false) {
   const ids = await keptWords();
-  if (ids[0] === id) return;
+  if (ids[0] === id && !anew) return;
   if (!ids.length) void dropOld();
   const all = [id, ...ids.filter((x) => x !== id)];
   kept = Promise.resolve(all.slice(0, WORDS_KEPT));
   await Promise.all(all.slice(WORDS_KEPT).map((x) => AsyncStorage.removeItem(`${WORDS}.${x}`)));
-  await AsyncStorage.setItem(`${WORDS}.${id}`, JSON.stringify(cands.filter((c) => c.syncedLyrics).slice(0, 6)));
+  await AsyncStorage.setItem(`${WORDS}.${id}`, JSON.stringify(cands.filter((c) => c.syncedLyrics).sort((a, b) => Number(!!b.timed) - Number(!!a.timed)).slice(0, 6)));
   await AsyncStorage.setItem(WORDS, JSON.stringify(all.slice(0, WORDS_KEPT)));
 }
 const wordsOf = async (id: string): Promise<LrcCand[] | null> => ((await keptWords()).includes(id) ? AsyncStorage.getItem(`${WORDS}.${id}`).then((v) => (v ? JSON.parse(v) : null)).catch(() => null) : null);
@@ -776,16 +776,20 @@ async function lrclib(params: Record<string, string>): Promise<LrcCand[]> {
 }
 /** Every version of the song, asked for directly. Film songs are filed under the composer, a singer or both. */
 async function lrclibAll(title: string, artists: string[], secs: number): Promise<LrcCand[]> {
-  const found: LrcCand[] = [];
+  const found: LrcCand[] = [], fits = (c: LrcCand) => !!c.syncedLyrics && Math.abs((c.duration || 0) - secs) <= 2;
+  // those with word times may be filed under somebody else
+  const byTitle = lrclib({ track_name: bareTitle(title) }).catch((): LrcCand[] => []);
   for (const artist of artists) {
     try { found.push(...await lrclib({ track_name: title, artist_name: artist })); } catch (e) { if (found.length) break; throw e; }
-    if (found.some((c) => c.syncedLyrics && Math.abs((c.duration || 0) - secs) <= 2)) break;
+    if (found.some(fits)) break;
   }
+  const known = found.filter(fits);
+  if (known.length && !known.some((c) => c.timed)) found.push(...(await byTitle).filter((c) => c.timed && fits(c) && known.some((k) => sameTiming(k.syncedLyrics, c.syncedLyrics))));
   return found.length ? found : lrclib({ q: `${bareTitle(title)} ${artists[0]}` });
 }
 /** The same by way of our own server, which keeps the answers it has been given. */
 async function ownLyrics(title: string, artists: string[], secs: number): Promise<LrcCand[]> {
-  const r = await verome('/api/lyrics', { title, artist: artists[0], ...(artists[1] ? { others: artists.slice(1).join('|') } : {}), ...(secs > 0 ? { duration: Math.round(secs) } : {}), timed: 1 }, 16_000); // `timed`: not an answer kept from before there were any
+  const r = await verome('/api/lyrics', { title, artist: artists[0], ...(artists[1] ? { others: artists.slice(1).join('|') } : {}), ...(secs > 0 ? { duration: Math.round(secs) } : {}), timed: 2 }, 16_000); // `timed`: not an answer kept from before there were as many
   if (Array.isArray(r?.results)) return r.results;
   if (!r?.success) throw new Error('Lyrics unavailable');
   return [r];
@@ -810,11 +814,8 @@ function typical(cands: LrcCand[]): { c: LrcCand; lines: LyricLine[] } | undefin
   const off = (l: LyricLine[]) => marks(l).reduce((sum, t, k) => sum + Math.abs(t - mid[k]), 0);
   const best = [...all].sort((a, b) => off(a.lines) - off(b.lines))[0];
   if (!best || best.lines.some((l) => l.words)) return best;
-  // One that says when each word is sung is worth more, as long as its lines start when those do.
-  const key = (x: string) => x.toLowerCase().replace(/[^\p{L}\p{N}]/gu, ''), starts = new Map<string, number[]>();
-  for (const l of best.lines) if (l.text) starts.set(key(l.text), [...(starts.get(key(l.text)) ?? []), l.t]);
-  const apart = (lines: LyricLine[]) => { const gaps = lines.flatMap((l) => (starts.get(key(l.text)) ?? []).map((t) => Math.abs(t - l.t)).sort((a, b) => a - b).slice(0, 1)); return gaps.length * 3 >= best.lines.length ? median(gaps) : Infinity; };
-  return all.filter((x) => x.lines.some((l) => l.words)).map((x) => ({ x, by: apart(x.lines) })).filter(({ by }) => by <= 0.6).sort((a, b) => a.by - b.by)[0]?.x ?? best;
+  // One that says when each word is sung is worth more, as long as it has the same words at about the same moments.
+  return all.filter((x) => x.lines.some((l) => l.words)).map((x) => ({ x, by: wordingApart(best.c.syncedLyrics, x.c.syncedLyrics) })).filter(({ by }) => by < Infinity).sort((a, b) => a.by - b.by)[0]?.x ?? best;
 }
 
 /**
@@ -825,7 +826,12 @@ function typical(cands: LrcCand[]): { c: LrcCand; lines: LyricLine[] } | undefin
 export async function getLyrics(t: Track, playing = 0): Promise<Lyrics | null> {
   let hit = lyricsCache.get(t.id);
   if (!hit) {
-    hit = wordsOf(t.id).then((c) => c?.length ? c : askLyrics(t, playing)).then((c) => {
+    hit = wordsOf(t.id).then((c) => {
+      if (!c?.length) return askLyrics(t, playing);
+      // somebody may have timed its words since: for the next time it is played
+      if (!c.some((x) => x.timed)) after(8000, () => { askLyrics(t, playing).then((x) => (x.some((y) => y.timed) ? keepWords(t.id, x, true) : undefined)).catch(() => {}); });
+      return c;
+    }).then((c) => {
       lyricsHere.set(t.id, c);
       if (c.some((x) => x.syncedLyrics)) void keepWords(t.id, c).catch(() => {});
       return c;
@@ -860,6 +866,12 @@ function pickLyrics(cands: LrcCand[], t: Track, playing: number): Lyrics | null 
   // Uploads of the same length still disagree, and some are badly timed: take the one the others agree with.
   let timed = byGap.filter((c) => c.syncedLyrics && gap(c) <= 2);
   if (!timed.length) timed = byGap.filter((c) => c.syncedLyrics && gap(c) <= 6).slice(0, 1);
+  const withWords = timed.filter((c) => c.timed).map(timedLines);
+  // Another version of this recording may know when the words are sung: spelt differently, or written in other letters.
+  const borrow = (lines: LyricLine[]) => (!withWords.length || lines.some((l) => l.words) ? lines : lines.map((l) => {
+    const n = l.text.split(/\s+/).length, from = l.text && withWords.flatMap((x) => x.filter((y) => y.words?.length === n && Math.abs(y.t - l.t) <= 0.5)).sort((a, b) => Math.abs(a.t - l.t) - Math.abs(b.t - l.t))[0];
+    return from ? { ...l, words: from.words, ends: from.ends } : l;
+  }));
   const synced = typical(timed);
   if (synced) {
     const textScript = (c: LrcCand) => lettersOf(c.plainLyrics || c.syncedLyrics!.replace(/\[.*?\]/g, ''));
@@ -867,9 +879,9 @@ function pickLyrics(cands: LrcCand[], t: Track, playing: number): Lyrics | null 
     for (const x of ['latin', 'deva'] as Script[]) {
       const alike = x === script ? undefined : typical(timed.filter((c) => textScript(c) === x));
       // about as many lines, or it is another edit of the song (or a few words of it)
-      if (alike && Math.abs(alike.lines.length - synced.lines.length) <= synced.lines.length * 0.25) { typed[x] = alike.lines; others.push(cands.indexOf(alike.c)); }
+      if (alike && Math.abs(alike.lines.length - synced.lines.length) <= synced.lines.length * 0.25) { typed[x] = borrow(alike.lines); others.push(cands.indexOf(alike.c)); }
     }
-    return same([cands.indexOf(synced.c), ...others].join(), () => ({ synced: synced.lines, plain: (synced.c.plainLyrics || synced.lines.map((l) => l.text).join('\n')).trim(), seconds: synced.c.duration, script, typed }));
+    return same([cands.indexOf(synced.c), ...others, withWords.length].join(), () => ({ synced: borrow(synced.lines), plain: (synced.c.plainLyrics || synced.lines.map((l) => l.text).join('\n')).trim(), seconds: synced.c.duration, script, typed }));
   }
   const plain = byGap.find((c) => c.plainLyrics?.trim() || c.syncedLyrics);
   if (!plain) return null;

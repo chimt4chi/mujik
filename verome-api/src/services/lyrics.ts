@@ -4,7 +4,9 @@
  * when that is too often, so we wait and ask again. "Busy" is an error here, never "this song has no lyrics".
  */
 
-export type Row = { trackName?: string; artistName?: string; albumName?: string; duration?: number; plainLyrics?: string | null; syncedLyrics?: string | null; /** the same with word times, see src/wordtimes.ts */ lyricsfile?: string | null };
+import { sameTiming } from "../../../src/wordtimes.ts";
+
+export type Row = { trackName?: string; artistName?: string; albumName?: string; duration?: number; plainLyrics?: string | null; syncedLyrics?: string | null; /** the same with word times, see src/wordtimes.ts */ lyricsfile?: string | null; hasWordSync?: boolean };
 export type Song = { title: string; artists: string[] };
 
 const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -56,6 +58,24 @@ function samePeople(a: string[], b: string[]): boolean {
 const foreign = (x: string) => /[\u0370-\u1fff\u3040-\ud7ff]/.test(x);
 
 /**
+ * Versions that say when each word is sung are often filed under other people than the ones the song is known by (the composer of a film
+ * song), so they are looked for by title, and then by the people named on the versions of this very recording.
+ */
+async function withWords(found: Row[], byTitle: Promise<Row[]>, title: string, asked: string[], duration: number): Promise<Row[]> {
+  const fits = (r: Row) => Math.abs((r.duration || 0) - duration) <= 2, known = found.filter((r) => r.syncedLyrics && fits(r));
+  if (!known.length || known.some((r) => r.hasWordSync)) return found;
+  const same = (rows: Row[]) => rows.filter((r) => fits(r) && known.some((k) => sameTiming(k.syncedLyrics, r.syncedLyrics)));
+  const more = same(await byTitle);
+  if (!more.some((r) => r.hasWordSync)) {
+    const had = new Set(asked.map(loose)), times = new Map<string, number>();
+    for (const n of [...known, ...more].flatMap((r) => namesIn((r.artistName || "").split(/,\s*/)))) if (!had.has(loose(n))) times.set(n, (times.get(n) ?? 0) + 1);
+    const others = [...times].sort((a, b) => b[1] - a[1]).slice(0, 2).map(([n]) => n);
+    more.push(...(await Promise.all(others.map((n) => ask({ track_name: title, artist_name: n }, Date.now() + 4000).then(same).catch(() => [])))).flat());
+  }
+  return [...found, ...more.filter((r) => r.hasWordSync)];
+}
+
+/**
  * Every version of the song that has a text; they differ in length and timing. Film songs are filed under the composer, a singer
  * or both, so each credited artist is tried until one has a synced version that fits the length.
  * `lookUp` finds the song in YouTube Music's catalogue, for its usual name in Latin letters.
@@ -94,8 +114,9 @@ export async function findLyrics(title: string, credits: string[], duration = 0,
     const found = song ? await search(song.title, namesIn(song.artists)) : [];
     return found.length ? found : search(title, names);
   }
+  const byTitle = duration ? ask({ track_name: bare(title) }, Date.now() + 5000).catch(() => []) : Promise.resolve([]); // must not hold up the lyrics
   const found = await search(title, names);
-  if (found.length) return found;
+  if (found.length) return duration ? withWords(found, byTitle, bare(title), names.slice(0, 1), duration) : found;
   const song = await usual();
   return song ? search(song.title, namesIn(song.artists)) : [];
 }

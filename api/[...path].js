@@ -1899,76 +1899,6 @@ async function handleMusicFind(searchParams, ytmusic2) {
   return match ? json({ success: true, data: match }) : json({ success: false, error: "Song not found" }, 404);
 }
 
-// verome-api/src/services/lyrics.ts
-var pause = (ms) => new Promise((r) => setTimeout(r, ms));
-async function ask(params, until) {
-  for (; ; ) {
-    const response = await fetch(`https://lrclib.net/api/search?${new URLSearchParams(params)}`, {
-      headers: { "User-Agent": "MusicApp v1.1" },
-      signal: AbortSignal.timeout(Math.max(1e3, until - Date.now()))
-    });
-    if (response.ok) {
-      const rows = await response.json();
-      return (Array.isArray(rows) ? rows : []).filter((r) => r.syncedLyrics || r.plainLyrics?.trim());
-    }
-    const wait = (Number(response.headers.get("retry-after")) || 1) * 1e3 * (1 + Math.random() * 0.3);
-    if (response.status !== 429 || Date.now() + wait > until - 1500) throw new Error(`LRCLib ${response.status}`);
-    await pause(wait);
-  }
-}
-var namesIn = (credits) => [...new Set(credits.flatMap((x) => x.split(/\s*[|｜;,•·]\s*|\s+(?:&|\/|x|×|feat\.?|ft\.?|featuring)\s+/i)).map((x) => x.trim()))].filter((x) => x && !/^(undefined|unknown( artist)?|various( artists?)?|chorus)$/i.test(x));
-var bare = (title) => title.replace(/\s*[([|｜].*$|\s+[-–]\s.*$/, "").trim() || title;
-var loose = (x) => x.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^\p{L}\p{M}\p{N}]/gu, "").replace(/ee/g, "i").replace(/oo/g, "u").replace(/w/g, "v").replace(/(.)\1+/g, "$1");
-function nearly(a, b) {
-  if (Math.abs(a.length - b.length) > 1) return false;
-  let i = 0, j = 0;
-  while (i < a.length && a[i] === b[i]) i++;
-  while (j < Math.min(a.length, b.length) - i && a[a.length - 1 - j] === b[b.length - 1 - j]) j++;
-  return Math.max(a.length, b.length) - i - j <= 1;
-}
-var COMMON = new Set(["singh", "kumar", "khan", "sharma", "music", "band", "the", "and"].map(loose));
-var words = (names) => names.flatMap((n) => n.split(/[\s.\-_&,;/]+/)).map(loose).filter((w) => w.length > 3 && !COMMON.has(w));
-function samePeople(a, b) {
-  if (a.some((x) => b.some((y) => loose(x) === loose(y)))) return true;
-  const other = words(b);
-  return words(a).some((x) => other.some((y) => nearly(x, y)));
-}
-var foreign = (x) => /[\u0370-\u1fff\u3040-\ud7ff]/.test(x);
-async function findLyrics(title, credits, duration = 0, lookUp) {
-  const until = Date.now() + 14e3;
-  const fits = (r, by) => !!duration && Math.abs((r.duration || 0) - duration) <= by;
-  async function search(title2, names2) {
-    const found2 = [];
-    for (const name of names2.slice(0, 3)) {
-      try {
-        found2.push(...await ask({ track_name: title2, artist_name: name }, until));
-      } catch (err) {
-        if (found2.length) return found2;
-        throw err;
-      }
-      if (found2.some((r) => r.syncedLyrics && (!duration || fits(r, 2)))) return found2;
-    }
-    if (found2.length) return found2;
-    const short = bare(title2), key = loose(short);
-    const alike = (r) => loose(bare(r.trackName || "")) === key && (samePeople(names2, namesIn([r.artistName || ""])) || key.length >= 10 && fits(r, 2));
-    const same = (await ask({ track_name: short }, until)).filter(alike);
-    if (same.length || !names2.length) return same;
-    const word = names2[0].split(/\s+/).find((w) => words([w]).length) || names2[0];
-    return (await ask({ q: `${short} ${word}` }, until)).filter((r) => loose(r.trackName || "").includes(key) && samePeople(names2, namesIn([r.artistName || ""])));
-  }
-  const names = namesIn(credits);
-  const usual = () => lookUp?.({ title, artists: names }, duration).then((s) => s && (loose(s.title) !== loose(title) || !samePeople(s.artists, names)) ? s : null).catch(() => null);
-  if (foreign(title + names.join())) {
-    const song2 = await usual();
-    const found2 = song2 ? await search(song2.title, namesIn(song2.artists)) : [];
-    return found2.length ? found2 : search(title, names);
-  }
-  const found = await search(title, names);
-  if (found.length) return found;
-  const song = await usual();
-  return song ? search(song.title, namesIn(song.artists)) : [];
-}
-
 // src/wordtimes.ts
 var read = (x) => {
   const s = x.trim();
@@ -2027,6 +1957,118 @@ function readTimed(file) {
   }
   close();
   return any ? out2 : void 0;
+}
+var startsOf = (lrc) => lrc.split(/\r?\n/).flatMap((row) => {
+  const m = /^\s*\[(\d+):(\d+(?:\.\d+)?)\]\s*\S/.exec(row);
+  return m ? [Number(m[1]) * 60 + Number(m[2])] : [];
+});
+var spelt = (lrc) => lrc.replace(/\[[^\]]*\]/g, " ").normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().split(/[^\p{L}\p{M}\p{N}]+/u).map((x) => x.replace(/ee/g, "i").replace(/oo/g, "u").replace(/w/g, "v").replace(/(.)\1+/g, "$1")).filter(Boolean);
+function wordingApart(a, b) {
+  const x = startsOf(a ?? ""), y = startsOf(b ?? ""), p = spelt(a ?? ""), q = spelt(b ?? "");
+  if (x.length < 6 || y.length < 6) return Infinity;
+  const left = /* @__PURE__ */ new Map();
+  for (const v of p) left.set(v, (left.get(v) ?? 0) + 1);
+  let both = 0;
+  for (const v of q) {
+    const n = left.get(v) ?? 0;
+    if (n) {
+      both++;
+      left.set(v, n - 1);
+    }
+  }
+  if (2 * both / (p.length + q.length) < 0.7) return Infinity;
+  const [few, many] = x.length <= y.length ? [x, y] : [y, x];
+  const gaps = few.map((t) => Math.min(...many.map((u) => Math.abs(u - t)))).sort((m, n) => m - n), gap = gaps[gaps.length >> 1];
+  return gap <= 0.75 ? gap : Infinity;
+}
+function sameTiming(a, b) {
+  const x = startsOf(a ?? ""), y = startsOf(b ?? "");
+  const share = (p, q) => p.filter((t) => q.some((u) => Math.abs(t - u) <= 0.5)).length / p.length;
+  return x.length > 5 && y.length > 5 && Math.min(share(x, y), share(y, x)) >= 0.7 || wordingApart(a, b) < Infinity;
+}
+
+// verome-api/src/services/lyrics.ts
+var pause = (ms) => new Promise((r) => setTimeout(r, ms));
+async function ask(params, until) {
+  for (; ; ) {
+    const response = await fetch(`https://lrclib.net/api/search?${new URLSearchParams(params)}`, {
+      headers: { "User-Agent": "MusicApp v1.1" },
+      signal: AbortSignal.timeout(Math.max(1e3, until - Date.now()))
+    });
+    if (response.ok) {
+      const rows = await response.json();
+      return (Array.isArray(rows) ? rows : []).filter((r) => r.syncedLyrics || r.plainLyrics?.trim());
+    }
+    const wait = (Number(response.headers.get("retry-after")) || 1) * 1e3 * (1 + Math.random() * 0.3);
+    if (response.status !== 429 || Date.now() + wait > until - 1500) throw new Error(`LRCLib ${response.status}`);
+    await pause(wait);
+  }
+}
+var namesIn = (credits) => [...new Set(credits.flatMap((x) => x.split(/\s*[|｜;,•·]\s*|\s+(?:&|\/|x|×|feat\.?|ft\.?|featuring)\s+/i)).map((x) => x.trim()))].filter((x) => x && !/^(undefined|unknown( artist)?|various( artists?)?|chorus)$/i.test(x));
+var bare = (title) => title.replace(/\s*[([|｜].*$|\s+[-–]\s.*$/, "").trim() || title;
+var loose = (x) => x.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^\p{L}\p{M}\p{N}]/gu, "").replace(/ee/g, "i").replace(/oo/g, "u").replace(/w/g, "v").replace(/(.)\1+/g, "$1");
+function nearly(a, b) {
+  if (Math.abs(a.length - b.length) > 1) return false;
+  let i = 0, j = 0;
+  while (i < a.length && a[i] === b[i]) i++;
+  while (j < Math.min(a.length, b.length) - i && a[a.length - 1 - j] === b[b.length - 1 - j]) j++;
+  return Math.max(a.length, b.length) - i - j <= 1;
+}
+var COMMON = new Set(["singh", "kumar", "khan", "sharma", "music", "band", "the", "and"].map(loose));
+var words = (names) => names.flatMap((n) => n.split(/[\s.\-_&,;/]+/)).map(loose).filter((w) => w.length > 3 && !COMMON.has(w));
+function samePeople(a, b) {
+  if (a.some((x) => b.some((y) => loose(x) === loose(y)))) return true;
+  const other = words(b);
+  return words(a).some((x) => other.some((y) => nearly(x, y)));
+}
+var foreign = (x) => /[\u0370-\u1fff\u3040-\ud7ff]/.test(x);
+async function withWords(found, byTitle, title, asked, duration) {
+  const fits = (r) => Math.abs((r.duration || 0) - duration) <= 2, known3 = found.filter((r) => r.syncedLyrics && fits(r));
+  if (!known3.length || known3.some((r) => r.hasWordSync)) return found;
+  const same = (rows) => rows.filter((r) => fits(r) && known3.some((k) => sameTiming(k.syncedLyrics, r.syncedLyrics)));
+  const more = same(await byTitle);
+  if (!more.some((r) => r.hasWordSync)) {
+    const had = new Set(asked.map(loose)), times = /* @__PURE__ */ new Map();
+    for (const n of [...known3, ...more].flatMap((r) => namesIn((r.artistName || "").split(/,\s*/)))) if (!had.has(loose(n))) times.set(n, (times.get(n) ?? 0) + 1);
+    const others = [...times].sort((a, b) => b[1] - a[1]).slice(0, 2).map(([n]) => n);
+    more.push(...(await Promise.all(others.map((n) => ask({ track_name: title, artist_name: n }, Date.now() + 4e3).then(same).catch(() => [])))).flat());
+  }
+  return [...found, ...more.filter((r) => r.hasWordSync)];
+}
+async function findLyrics(title, credits, duration = 0, lookUp) {
+  const until = Date.now() + 14e3;
+  const fits = (r, by) => !!duration && Math.abs((r.duration || 0) - duration) <= by;
+  async function search(title2, names2) {
+    const found2 = [];
+    for (const name of names2.slice(0, 3)) {
+      try {
+        found2.push(...await ask({ track_name: title2, artist_name: name }, until));
+      } catch (err) {
+        if (found2.length) return found2;
+        throw err;
+      }
+      if (found2.some((r) => r.syncedLyrics && (!duration || fits(r, 2)))) return found2;
+    }
+    if (found2.length) return found2;
+    const short = bare(title2), key = loose(short);
+    const alike = (r) => loose(bare(r.trackName || "")) === key && (samePeople(names2, namesIn([r.artistName || ""])) || key.length >= 10 && fits(r, 2));
+    const same = (await ask({ track_name: short }, until)).filter(alike);
+    if (same.length || !names2.length) return same;
+    const word = names2[0].split(/\s+/).find((w) => words([w]).length) || names2[0];
+    return (await ask({ q: `${short} ${word}` }, until)).filter((r) => loose(r.trackName || "").includes(key) && samePeople(names2, namesIn([r.artistName || ""])));
+  }
+  const names = namesIn(credits);
+  const usual = () => lookUp?.({ title, artists: names }, duration).then((s) => s && (loose(s.title) !== loose(title) || !samePeople(s.artists, names)) ? s : null).catch(() => null);
+  if (foreign(title + names.join())) {
+    const song2 = await usual();
+    const found2 = song2 ? await search(song2.title, namesIn(song2.artists)) : [];
+    return found2.length ? found2 : search(title, names);
+  }
+  const byTitle = duration ? ask({ track_name: bare(title) }, Date.now() + 5e3).catch(() => []) : Promise.resolve([]);
+  const found = await search(title, names);
+  if (found.length) return duration ? withWords(found, byTitle, bare(title), names.slice(0, 1), duration) : found;
+  const song = await usual();
+  return song ? search(song.title, namesIn(song.artists)) : [];
 }
 
 // verome-api/src/routes/info.ts

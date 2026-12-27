@@ -50,3 +50,30 @@ export function readTimed(file?: string | null): TimedLine[] | undefined {
   close();
   return any ? out : undefined;
 }
+
+const startsOf = (lrc: string) => lrc.split(/\r?\n/).flatMap((row) => { const m = /^\s*\[(\d+):(\d+(?:\.\d+)?)\]\s*\S/.exec(row); return m ? [Number(m[1]) * 60 + Number(m[2])] : []; });
+/** The words however they are spelt: "Uff Teri Adaa" = "Uff teri ada". */
+const spelt = (lrc: string) => lrc.replace(/\[[^\]]*\]/g, ' ').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().split(/[^\p{L}\p{M}\p{N}]+/u)
+  .map((x) => x.replace(/ee/g, 'i').replace(/oo/g, 'u').replace(/w/g, 'v').replace(/(.)\1+/g, '$1')).filter(Boolean);
+/** Two versions with (nearly) the same words, whose lines usually start together: how far apart, in seconds. Infinity when they are not. */
+export function wordingApart(a?: string | null, b?: string | null): number {
+  const x = startsOf(a ?? ''), y = startsOf(b ?? ''), p = spelt(a ?? ''), q = spelt(b ?? '');
+  if (x.length < 6 || y.length < 6) return Infinity;
+  const left = new Map<string, number>();
+  for (const v of p) left.set(v, (left.get(v) ?? 0) + 1);
+  let both = 0;
+  for (const v of q) { const n = left.get(v) ?? 0; if (n) { both++; left.set(v, n - 1); } }
+  if ((2 * both) / (p.length + q.length) < 0.7) return Infinity;
+  const [few, many] = x.length <= y.length ? [x, y] : [y, x]; // some break one line into two
+  const gaps = few.map((t) => Math.min(...many.map((u) => Math.abs(u - t)))).sort((m, n) => m - n), gap = gaps[gaps.length >> 1];
+  return gap <= 0.75 ? gap : Infinity;
+}
+/**
+ * Whether two versions are timed for the same recording: nearly all of their lines start together, whatever letters they are written in, or
+ * their words are the same and most lines start about together (people break lines in different places). Tells songs apart that share a name.
+ */
+export function sameTiming(a?: string | null, b?: string | null): boolean {
+  const x = startsOf(a ?? ''), y = startsOf(b ?? '');
+  const share = (p: number[], q: number[]) => p.filter((t) => q.some((u) => Math.abs(t - u) <= 0.5)).length / p.length;
+  return (x.length > 5 && y.length > 5 && Math.min(share(x, y), share(y, x)) >= 0.7) || wordingApart(a, b) < Infinity;
+}

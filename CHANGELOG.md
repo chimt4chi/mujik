@@ -3,6 +3,9 @@
 Written for listeners: the update window in the app shows these lines (src/changelog.ts). New lines go under a heading `## Next`,
 which gets its version number when it is committed (scripts/bump-version.mjs). Short sentences, the most interesting one first.
 
+## 1.1.97
+- Many more Hindi and Punjabi songs now light up word by word as they are sung.
+
 ## 1.1.96
 - Lyrics follow the singer word by word, for every song whose words have been timed.
 - The Sync buttons in the lyrics move in smaller steps.
