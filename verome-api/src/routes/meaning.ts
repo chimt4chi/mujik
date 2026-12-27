@@ -24,6 +24,6 @@ export async function handleMeaningRoutes(req: Request, pathname: string): Promi
   const there = await known(lines, to);
   if (there) return json({ notes: there });
   if (!(await mayUse(who, "lines"))) return json({ busy: true });
-  const notes = await explain(req, lines, to);
-  return json(notes ? { notes, ...(notes.includes(null) ? { part: true } : {}) } : { down: true });
+  const why: string[] = [], notes = await explain(req, lines, to, why);
+  return json({ ...(notes ? { notes, ...(notes.includes(null) ? { part: true } : {}) } : { down: true }), ...(who === "owner" && why.length ? { why } : {}) });
 }

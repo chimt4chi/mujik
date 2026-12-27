@@ -5352,8 +5352,12 @@ function ways(req) {
     ...key ? MODELS.map(({ ms: _, ...body2 }) => ({ url: `${GATEWAY}/v1/chat/completions`, key, body: body2, ms: 16e3 })) : []
   ];
 }
-async function answers(all, rules, song, from, to, until) {
+async function answers(all, rules, song, from, to, until, why) {
   let best = /* @__PURE__ */ new Map();
+  const wrong = (model, what) => {
+    why.push(`${model}: ${what}`);
+    console.error("Lyrics model:", model, what);
+  };
   for (const { url, key, body: body2, ms } of all) {
     const left = until - Date.now();
     if (left < 2500) break;
@@ -5367,7 +5371,7 @@ async function answers(all, rules, song, from, to, until) {
 Answer the numbers ${from} to ${to}.` }] })
       });
       if (!r.ok) {
-        console.error("Lyrics model:", body2.model, r.status, (await r.text()).slice(0, 200));
+        wrong(body2.model, `${r.status} ${(await r.text()).slice(0, 300)}`);
         continue;
       }
       const got = /* @__PURE__ */ new Map();
@@ -5377,9 +5381,9 @@ Answer the numbers ${from} to ${to}.` }] })
       }
       if (got.size > best.size) best = got;
       if (best.size >= (to - from + 1) * 0.9) break;
-      console.error("Lyrics model:", body2.model, `answered ${got.size} of ${to - from + 1} lines`);
+      wrong(body2.model, `answered ${got.size} of ${to - from + 1} lines`);
     } catch (e) {
-      console.error("Lyrics model:", body2.model, String(e).slice(0, 200));
+      wrong(body2.model, String(e).slice(0, 200));
     }
   }
   return best;
@@ -5405,10 +5409,10 @@ async function known2(lines, to) {
     return null;
   }
 }
-async function explain(req, lines, to) {
+async function explain(req, lines, to, why = []) {
   const all = ways(req), until = Date.now() + TIME, song = lines.map((l, i) => `${i + 1}|${l}`).join("\n");
   const size = to ? 20 : 45, parts = Array.from({ length: Math.ceil(lines.length / size) }, (_, k) => k * size);
-  const got = new Map((await Promise.all(parts.map((k) => answers(all, to ? meaningRules(to) : WEIGHT_RULES, song, k + 1, Math.min(lines.length, k + size), until)))).flatMap((m) => [...m]));
+  const got = new Map((await Promise.all(parts.map((k) => answers(all, to ? meaningRules(to) : WEIGHT_RULES, song, k + 1, Math.min(lines.length, k + size), until, why)))).flatMap((m) => [...m]));
   if (!got.size) return null;
   const out2 = lines.map((line, i) => {
     const said = got.get(i + 1);
@@ -5445,8 +5449,8 @@ async function handleMeaningRoutes(req, pathname) {
   const there = await known2(lines, to);
   if (there) return json({ notes: there });
   if (!await mayUse(who, "lines")) return json({ busy: true });
-  const notes = await explain(req, lines, to);
-  return json(notes ? { notes, ...notes.includes(null) ? { part: true } : {} } : { down: true });
+  const why = [], notes = await explain(req, lines, to, why);
+  return json({ ...notes ? { notes, ...notes.includes(null) ? { part: true } : {} } : { down: true }, ...who === "owner" && why.length ? { why } : {} });
 }
 
 // verome-api/handler.ts

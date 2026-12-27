@@ -45,8 +45,9 @@ function ways(req: Request): Way[] {
 }
 
 /** Lines `from` to `to` (counted from 1) answered by the first model that answers nearly all of them. */
-async function answers(all: Way[], rules: string, song: string, from: number, to: number, until: number): Promise<Map<number, string>> {
+async function answers(all: Way[], rules: string, song: string, from: number, to: number, until: number, why: string[]): Promise<Map<number, string>> {
   let best = new Map<number, string>();
+  const wrong = (model: unknown, what: string) => { why.push(`${model}: ${what}`); console.error("Lyrics model:", model, what); };
   for (const { url, key, body, ms } of all) {
     const left = until - Date.now();
     if (left < 2500) break;
@@ -56,7 +57,7 @@ async function answers(all: Way[], rules: string, song: string, from: number, to
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
         body: JSON.stringify({ ...body, temperature: 0.2, max_tokens: 4000, messages: [{ role: "system", content: rules }, { role: "user", content: `${song}\n\nAnswer the numbers ${from} to ${to}.` }] }),
       });
-      if (!r.ok) { console.error("Lyrics model:", body.model, r.status, (await r.text()).slice(0, 200)); continue; }
+      if (!r.ok) { wrong(body.model, `${r.status} ${(await r.text()).slice(0, 300)}`); continue; }
       const got = new Map<number, string>();
       for (const row of String((await r.json())?.choices?.[0]?.message?.content ?? "").split("\n")) {
         const m = row.match(/^\s*(\d+)\s*\|(.*)$/), n = Number(m?.[1]);
@@ -64,8 +65,8 @@ async function answers(all: Way[], rules: string, song: string, from: number, to
       }
       if (got.size > best.size) best = got;
       if (best.size >= (to - from + 1) * 0.9) break;
-      console.error("Lyrics model:", body.model, `answered ${got.size} of ${to - from + 1} lines`);
-    } catch (e) { console.error("Lyrics model:", body.model, String(e).slice(0, 200)); }
+      wrong(body.model, `answered ${got.size} of ${to - from + 1} lines`);
+    } catch (e) { wrong(body.model, String(e).slice(0, 200)); }
   }
   return best;
 }
@@ -89,11 +90,11 @@ export async function known(lines: string[], to: string): Promise<(Meaning | Wei
   const rows = await (await getDb()).run("SELECT value FROM line_notes WHERE key = ?", [await keyFor(lines, to)]);
   try { return rows.length ? JSON.parse(String(rows[0].value)) : null; } catch { return null; }
 }
-/** `to` "" asks for the heavy words. null: nobody answered. Only a complete answer is kept. */
-export async function explain(req: Request, lines: string[], to: string): Promise<(Meaning | Weight)[] | null> {
+/** `to` "" asks for the heavy words. null: nobody answered. Only a complete answer is kept. `why` gets what went wrong on the way. */
+export async function explain(req: Request, lines: string[], to: string, why: string[] = []): Promise<(Meaning | Weight)[] | null> {
   const all = ways(req), until = Date.now() + TIME, song = lines.map((l, i) => `${i + 1}|${l}`).join("\n");
   const size = to ? 20 : 45, parts = Array.from({ length: Math.ceil(lines.length / size) }, (_, k) => k * size);
-  const got = new Map((await Promise.all(parts.map((k) => answers(all, to ? meaningRules(to) : WEIGHT_RULES, song, k + 1, Math.min(lines.length, k + size), until)))).flatMap((m) => [...m]));
+  const got = new Map((await Promise.all(parts.map((k) => answers(all, to ? meaningRules(to) : WEIGHT_RULES, song, k + 1, Math.min(lines.length, k + size), until, why)))).flatMap((m) => [...m]));
   if (!got.size) return null;
   const out = lines.map((line, i): Meaning | Weight => {
     const said = got.get(i + 1);
