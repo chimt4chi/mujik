@@ -39,8 +39,8 @@ type Way = { url: string; key: string; body: Record<string, unknown>; ms: number
 function ways(req: Request): Way[] {
   const gemini = env("GEMINI_API_KEY"), key = keyOf(req);
   return [
-    ...(gemini ? [{ url: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", key: gemini.trim(), body: { model: env("GEMINI_MODEL") || "gemini-flash-lite-latest" }, ms: 12_000 }] : []),
-    ...(key ? MODELS.map(({ ms: _, ...body }) => ({ url: `${GATEWAY}/v1/chat/completions`, key, body, ms: 16_000 })) : []),
+    ...(gemini ? [{ url: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", key: gemini.trim(), body: { model: env("GEMINI_MODEL") || "gemini-3.5-flash-lite" }, ms: 12_000 }] : []),
+    ...(key ? MODELS.map(({ ms: _, ...body }) => ({ url: `${GATEWAY}/v1/chat/completions`, key, body: { ...body, temperature: 0.2 }, ms: 16_000 })) : []),
   ];
 }
 
@@ -55,7 +55,7 @@ async function answers(all: Way[], rules: string, song: string, from: number, to
       const r = await fetch(url, {
         method: "POST", signal: AbortSignal.timeout(Math.min(ms, left)),
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
-        body: JSON.stringify({ ...body, temperature: 0.2, max_tokens: 4000, messages: [{ role: "system", content: rules }, { role: "user", content: `${song}\n\nAnswer the numbers ${from} to ${to}.` }] }),
+        body: JSON.stringify({ ...body, max_tokens: 6000, messages: [{ role: "system", content: rules }, { role: "user", content: `${song}\n\nAnswer the numbers ${from} to ${to}.` }] }),
       });
       if (!r.ok) { wrong(body.model, `${r.status} ${(await r.text()).slice(0, 300)}`); continue; }
       const got = new Map<number, string>();
@@ -93,7 +93,8 @@ export async function known(lines: string[], to: string): Promise<(Meaning | Wei
 /** `to` "" asks for the heavy words. null: nobody answered. Only a complete answer is kept. `why` gets what went wrong on the way. */
 export async function explain(req: Request, lines: string[], to: string, why: string[] = []): Promise<(Meaning | Weight)[] | null> {
   const all = ways(req), until = Date.now() + TIME, song = lines.map((l, i) => `${i + 1}|${l}`).join("\n");
-  const size = to ? 20 : 45, parts = Array.from({ length: Math.ceil(lines.length / size) }, (_, k) => k * size);
+  const size = (to ? 20 : 45) * (env("GEMINI_API_KEY") ? 2 : 1), // Gemini is quick, and its free allowance counts requests
+    parts = Array.from({ length: Math.ceil(lines.length / size) }, (_, k) => k * size);
   const got = new Map((await Promise.all(parts.map((k) => answers(all, to ? meaningRules(to) : WEIGHT_RULES, song, k + 1, Math.min(lines.length, k + size), until, why)))).flatMap((m) => [...m]));
   if (!got.size) return null;
   const out = lines.map((line, i): Meaning | Weight => {

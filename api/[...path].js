@@ -5348,8 +5348,8 @@ Copy the words exactly as they stand in the line, at most two per line. 2 is for
 function ways(req) {
   const gemini = env("GEMINI_API_KEY"), key = keyOf(req);
   return [
-    ...gemini ? [{ url: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", key: gemini.trim(), body: { model: env("GEMINI_MODEL") || "gemini-flash-lite-latest" }, ms: 12e3 }] : [],
-    ...key ? MODELS.map(({ ms: _, ...body2 }) => ({ url: `${GATEWAY}/v1/chat/completions`, key, body: body2, ms: 16e3 })) : []
+    ...gemini ? [{ url: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", key: gemini.trim(), body: { model: env("GEMINI_MODEL") || "gemini-3.5-flash-lite" }, ms: 12e3 }] : [],
+    ...key ? MODELS.map(({ ms: _, ...body2 }) => ({ url: `${GATEWAY}/v1/chat/completions`, key, body: { ...body2, temperature: 0.2 }, ms: 16e3 })) : []
   ];
 }
 async function answers(all, rules, song, from, to, until, why) {
@@ -5366,7 +5366,7 @@ async function answers(all, rules, song, from, to, until, why) {
         method: "POST",
         signal: AbortSignal.timeout(Math.min(ms, left)),
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
-        body: JSON.stringify({ ...body2, temperature: 0.2, max_tokens: 4e3, messages: [{ role: "system", content: rules }, { role: "user", content: `${song}
+        body: JSON.stringify({ ...body2, max_tokens: 6e3, messages: [{ role: "system", content: rules }, { role: "user", content: `${song}
 
 Answer the numbers ${from} to ${to}.` }] })
       });
@@ -5411,7 +5411,7 @@ async function known2(lines, to) {
 }
 async function explain(req, lines, to, why = []) {
   const all = ways(req), until = Date.now() + TIME, song = lines.map((l, i) => `${i + 1}|${l}`).join("\n");
-  const size = to ? 20 : 45, parts = Array.from({ length: Math.ceil(lines.length / size) }, (_, k) => k * size);
+  const size = (to ? 20 : 45) * (env("GEMINI_API_KEY") ? 2 : 1), parts = Array.from({ length: Math.ceil(lines.length / size) }, (_, k) => k * size);
   const got = new Map((await Promise.all(parts.map((k) => answers(all, to ? meaningRules(to) : WEIGHT_RULES, song, k + 1, Math.min(lines.length, k + size), until, why)))).flatMap((m) => [...m]));
   if (!got.size) return null;
   const out2 = lines.map((line, i) => {
