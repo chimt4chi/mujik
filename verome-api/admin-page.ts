@@ -40,12 +40,12 @@ dialog{background:var(--panel);color:var(--text);border:1px solid var(--line);bo
 dialog form{display:grid;gap:14px}dialog label:not(.set){display:grid;gap:6px}dialog .acts{margin-top:4px}
 .code{width:232px;height:232px;margin:0 auto;background:#fff;border-radius:16px;padding:14px;display:block}
 #say{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--text);color:#15101E;padding:11px 18px;border-radius:14px;font-weight:700;max-width:calc(100vw - 32px)}
-#door{min-height:100vh;display:grid;place-items:center;padding:20px}#door .card{max-width:440px;text-align:center;justify-items:center;padding:34px}#door img{width:64px;border-radius:18px}
+#door{min-height:100vh;display:grid;place-items:center;padding:20px}#door .card{max-width:440px;text-align:center;justify-items:center;padding:34px}#enter{display:grid;gap:12px;width:100%}.bad{color:#FF9C90}#door img{width:64px;border-radius:18px}
 code{background:var(--bg);padding:3px 8px;border-radius:8px}
 @media(max-width:820px){.tiles{grid-template-columns:repeat(6,1fr);gap:8px;margin:16px 0}.tile{grid-column:span 2;padding:12px 14px}.tile:nth-child(-n+2){grid-column:span 3}.tile .n{font-size:26px}.tile .n+*{display:none}.item{flex-wrap:wrap}.item .grow{flex:1 1 180px}.who{width:100%}.acts{justify-content:flex-start}.bar input{width:100%}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 </style></head><body>
-<main id="door" hidden><div class="card"><img src="/icon-192.png" alt=""><h1>Mujik dashboard</h1><p id="why" class="dim"></p></div></main>
+<main id="door" hidden><div class="card"><img src="/icon-192.png" alt=""><h1>Mujik dashboard</h1><p id="why" class="dim"></p><form id="enter"><input type="text" name="username" value="mujik-admin" autocomplete="username" hidden><input id="key" type="password" autocomplete="current-password" aria-label="Admin password" placeholder="Admin password" maxlength="200" required><button class="go">Open</button><p id="wrong" class="bad" role="alert"></p></form></div></main>
 <div class="wrap" id="app" hidden>
 <header><img src="/icon-192.png" alt=""><h1>Dashboard</h1><span id="fresh" class="tag" role="status">Loading</span><button id="phone">Open on another device</button><button id="leave">Sign out</button></header>
 <section class="tiles" id="tiles" aria-label="Numbers"></section>
@@ -70,7 +70,15 @@ function ago(at) { if (!at) return 'never'; var m = Math.round((Date.now() - at)
 var clock = function (s) { s = Math.max(0, Math.floor(s)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
 
 function shut(why) { $('app').hidden = true; $('door').hidden = false; if ($('box').open) $('box').close(); $('why').textContent = ''; clearTimeout(timer);
-  $('why').append(why || 'Only the owner can open this page.', el('br'), el('br'), 'On the computer with the owner’s key, run ', el('code', { textContent: 'node scripts/admin.mjs' }), ' in the project folder.'); }
+  $('why').textContent = why || 'Only the owner can open this page.'; $('key').value = ''; $('wrong').textContent = ''; $('key').focus(); }
+$('enter').addEventListener('submit', async function (e) {
+  e.preventDefault(); var go = $('enter').querySelector('button'); go.disabled = true; $('wrong').textContent = '';
+  try { await ask('enter', { password: $('key').value }); $('key').value = ''; tabs(); show(); } catch (x) { $('wrong').textContent = x.message; $('key').select(); }
+  go.disabled = false;
+});
+function choose(first) { ask4({ title: first ? 'Choose your admin password' : 'Change the admin password', text: 'With it you can open this dashboard on any device. Use at least 10 characters, and not a password you use elsewhere. Other browsers are signed out.', button: 'Save password', done: 'Admin password saved',
+  fields: [['password', 'Admin password', 'password', '', { minLength: 10, maxLength: 200, required: true, autocomplete: 'new-password' }], ['again', 'Once more', 'password', '', { maxLength: 200, required: true, autocomplete: 'new-password' }]],
+  act: function (v) { if (v.password !== v.again) throw new Error('The two are not the same.'); return ask('secret', { password: v.password }); } }); }
 async function ask(what, body) {
   var r;
   try { r = await fetch('/api/admin/' + what, body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Mujik-Admin': '1' }, body: JSON.stringify(body) }); }
@@ -162,7 +170,7 @@ function drawSettings(d) {
       toggle('voice', 'Voice assistant', 'Off: the voice screen loses the assistant and humming. Takes up to 5 minutes.'),
       number('voiceEach', 'Voice questions a day', 'For each listener. 0 to 5000.', 0, 5000),
       number('humEach', 'Hummed songs a day', 'For each listener. 0 to 600.', 0, 600)]),
-    div('card', [el('h2', { textContent: 'Who can open this dashboard' }), el('p', { className: 'dim small', textContent: 'Each browser stays signed in for 30 days.' })].concat(d.browsers.map(function (b) {
+    div('card', [el('h2', { textContent: 'Who can open this dashboard' }), el('p', { className: 'dim small', textContent: 'Each browser stays signed in for 30 days.' }), div('set', [div('', [el('b', { textContent: 'Admin password' }), div('dim small', d.secret ? 'Opens this dashboard on any device.' : 'Not chosen yet.')]), el('button', { className: d.secret ? '' : 'go', textContent: d.secret ? 'Change' : 'Choose', on: function () { choose(!d.secret); } })])].concat(d.browsers.map(function (b) {
       return div('set', [div('', [el('b', { textContent: b.name + (b.me ? ' (this one)' : '') }), div('dim small', 'Since ' + ago(b.at))]), b.me ? null : el('button', { className: 'bad', textContent: 'Remove', on: function () { ask('end', { id: b.id }).then(function () { say('Removed'); show(); }).catch(oops); } })]); })))]));
 }
 
@@ -217,7 +225,8 @@ $('leave').onclick = function () { ask('end', {}).then(function () { shut('You a
 (async function () {
   var code = location.hash.slice(1); tabs();
   if (code) { history.replaceState(null, '', location.pathname); try { await ask('open', { code: code }); } catch (e) { try { await ask('live'); } catch (x) { return shut(e.message); } } }
-  show();
+  await show(); if (!code || $('app').hidden) return;
+  ask('settings').then(function (d) { if (!d.secret) choose(true); }).catch(function () {});
 })();
 })();
 </script></body></html>`;

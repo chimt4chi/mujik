@@ -1,10 +1,10 @@
 /**
- * The owner's dashboard. All accounts can share one password, so no account can be the admin's: the way in is the private key on
- * the owner's computer (`node scripts/admin.mjs`). It signs for a link that works once and for five minutes, and the browser that opens it gets
- * a cookie of its own. From there a link for one more device can be made. The database only has hashes of links and cookies.
+ * The owner's dashboard. All accounts can share one password, so no account can be the admin's: it has a password of its own. That is
+ * chosen in the dashboard, which the private key on the owner's computer opens the first time, or when it was forgotten
+ * (`node scripts/admin.mjs` makes a link that works once, for five minutes). A browser that got in has a cookie. Only hashes are stored.
  */
 import { getDb } from "../db/index.ts";
-import { defaultPassword, hashPassword, randomHex, sha256 } from "./auth.ts";
+import { defaultPassword, hashPassword, randomHex, sha256, verifyPassword } from "./auth.ts";
 import { saveSettings, settings } from "./settings.ts";
 
 const DAY = 86_400_000, LINK_MS = 5 * 60_000;
@@ -26,10 +26,39 @@ export async function openLink(code: string, name: string): Promise<string | nul
   if (!/^[0-9a-f]{64}$/.test(code)) return null;
   const db = await getDb(), now = Date.now();
   const used = await db.run("DELETE FROM admin_keys WHERE hash = ? AND kind = 'link' AND expires_at > ? RETURNING hash", [await sha256(code), now]);
-  if (!used.length) return null;
-  const token = randomHex(32);
-  await db.run("INSERT INTO admin_keys (hash, kind, name, created_at, expires_at) VALUES (?, 'browser', ?, ?, ?)", [await sha256(token), name, now, now + ADMIN_DAYS * DAY]);
+  return used.length ? letIn(name) : null;
+}
+async function letIn(name: string): Promise<string> {
+  const token = randomHex(32), now = Date.now();
+  await (await getDb()).run("INSERT INTO admin_keys (hash, kind, name, created_at, expires_at) VALUES (?, 'browser', ?, ?, ?)", [await sha256(token), name, now, now + ADMIN_DAYS * DAY]);
   return token;
+}
+const secret = async () => { const r = await (await getDb()).run("SELECT value FROM settings WHERE key = 'admin'"); return r.length ? String(r[0].value) : ""; };
+export const hasSecret = async () => !!(await secret());
+export const goodSecret = (p: unknown): p is string => typeof p === "string" && p.length >= 10 && p.length <= 200;
+/** A new admin password. Every other browser has to use it. */
+export async function setSecret(password: string, me: string): Promise<void> {
+  await (await getDb()).batch([
+    ["INSERT INTO settings (key, value, updated_at) VALUES ('admin', ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at", [await hashPassword(password), Date.now()]],
+    ["DELETE FROM admin_keys WHERE hash <> ?", [me]],
+  ]);
+}
+/** Guessing is slow: so many wrong passwords in a quarter of an hour from one connection, and from everybody together. */
+const TRY_MS = 15 * 60_000, TRIES = 5, ALL_TRIES = 60;
+export async function enter(password: string, from: string, name: string): Promise<{ token: string } | { error: string; status: number }> {
+  const db = await getDb(), now = Date.now(), who = "try " + (await sha256(from)).slice(0, 32);
+  // counted before it is checked, so that many at the same time count too
+  const [, , [n]] = await db.batch([
+    ["DELETE FROM admin_keys WHERE expires_at < ?", [now]],
+    ["INSERT INTO admin_keys (hash, kind, name, created_at, expires_at) VALUES (?, 'try', ?, ?, ?)", [randomHex(32), who, now, now + TRY_MS]],
+    ["SELECT COUNT(*) AS everybody, COALESCE(SUM(name = ?), 0) AS mine FROM admin_keys WHERE kind = 'try'", [who]],
+  ]);
+  if (Number(n.mine) > TRIES || Number(n.everybody) > ALL_TRIES) return { error: "Too many tries. Wait 15 minutes.", status: 429 };
+  const hash = await secret();
+  if (!hash) return { error: "No admin password has been chosen yet.", status: 403 };
+  if (!(await verifyPassword(password, hash))) return { error: "Wrong password.", status: 403 };
+  await db.run("DELETE FROM admin_keys WHERE kind = 'try' AND name = ?", [who]);
+  return { token: await letIn(name) };
 }
 /** The stored hash of the browser that asks; null for everybody else. */
 export async function adminOf(req: Request): Promise<string | null> {

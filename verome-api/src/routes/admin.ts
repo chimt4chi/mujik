@@ -4,6 +4,8 @@
  * GET  /api/admin            the page; it holds no data
  * POST /api/admin/link       signed with the owner's key, or from a browser that is in → { code, qr }
  * POST /api/admin/open       { code } → the cookie
+ * POST /api/admin/enter      { password } → the cookie
+ * POST /api/admin/secret     { password }                        a new admin password
  * GET  /api/admin/live|people|reports|downloads|settings
  * POST /api/admin/settings   { … }                               what services/settings.ts knows
  * POST /api/admin/password   { password, everyone, signOut }     the shared password
@@ -14,7 +16,7 @@
  */
 import qr from "qrcode-generator";
 import { page } from "../../admin-page.ts";
-import { ADMIN_DAYS, adminOf, browsers, change, type Deed, endBrowser, goodPassword, live, newLink, openLink, people, sharePassword, signOutAll } from "../services/admin.ts";
+import { ADMIN_DAYS, adminOf, browsers, change, type Deed, endBrowser, enter, goodPassword, goodSecret, hasSecret, live, newLink, openLink, people, setSecret, sharePassword, signOutAll } from "../services/admin.ts";
 import { randomHex } from "../services/auth.ts";
 import { closeReports, listReports, signedByOwner } from "../services/bugs.ts";
 import { listDownloads } from "../services/downloads.ts";
@@ -59,6 +61,12 @@ export async function handleAdminRoutes(req: Request, url: URL): Promise<Respons
       const token = await openLink(String(b.code ?? ""), browserName(req.headers.get("user-agent") ?? ""));
       return token ? answer({ ok: true }, 200, cookie(token, ADMIN_DAYS * 86_400)) : no("This link was used already or is older than five minutes.", 403);
     }
+    if (at === "enter" && post) {
+      if (typeof b.password !== "string" || !b.password || b.password.length > 200) return no("Enter the admin password.");
+      const from = req.headers.get("x-real-ip") ?? req.headers.get("x-forwarded-for")?.split(",")[0].trim() ?? "";
+      const r = await enter(b.password, from, browserName(req.headers.get("user-agent") ?? ""));
+      return "token" in r ? answer({ ok: true }, 200, cookie(r.token, ADMIN_DAYS * 86_400)) : no(r.error, r.status);
+    }
     const me = await adminOf(req);
     if (!me) return no("Not allowed", 401);
 
@@ -67,7 +75,7 @@ export async function handleAdminRoutes(req: Request, url: URL): Promise<Respons
       if (at === "people") return answer({ people: await people() });
       if (at === "reports") return answer({ reports: await listReports("all") });
       if (at === "downloads") return answer(await listDownloads());
-      if (at === "settings") return answer({ settings: shown(await settings(true)), browsers: await browsers(me) });
+      if (at === "settings") return answer({ settings: shown(await settings(true)), browsers: await browsers(me), secret: await hasSecret() });
       return no("Not found", 404);
     }
     if (at === "link") {
@@ -75,6 +83,11 @@ export async function handleAdminRoutes(req: Request, url: URL): Promise<Respons
       q.addData(link); q.make();
       const n = q.getModuleCount();
       return answer({ link, qr: Array.from({ length: n }, (_, y) => Array.from({ length: n }, (_, x) => (q.isDark(y, x) ? 1 : 0)).join("")).join("") });
+    }
+    if (at === "secret") {
+      if (!goodSecret(b.password)) return no("Use at least 10 characters.");
+      await setSecret(b.password, me);
+      return answer({ ok: true });
     }
     if (at === "end") {
       await endBrowser(typeof b.id === "string" ? b.id : me.slice(0, 16));

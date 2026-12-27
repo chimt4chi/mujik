@@ -19,9 +19,10 @@ separately in the database, with a copy kept on the device so the app opens offl
 
 ## The owner's dashboard
 
-`node scripts/admin.mjs` opens it on the computer that has the owner's key (`~/.mujik/bugs-key.json`, the one for `npm run bugs`): who is
-connected and what plays, blocking, signing out and passwords, settings, bug reports and downloads. The browser stays signed in at
-`/admin` for 30 days, and "Open on another device" lets a phone in. No Mujik account can open it, because accounts share a password.
+`/admin` on the website, with the admin password: who is connected and what plays, blocking, signing out and passwords, settings, bug
+reports and downloads. A browser stays signed in for 30 days. To choose that password the first time, or when it is forgotten, run
+`node scripts/admin.mjs` on the computer that has the owner's key (`~/.mujik/bugs-key.json`, the one for `npm run bugs`). No Mujik
+account can open the dashboard, because accounts share a password.
 
 ## One-time setup
 

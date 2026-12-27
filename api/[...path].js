@@ -4511,12 +4511,12 @@ dialog{background:var(--panel);color:var(--text);border:1px solid var(--line);bo
 dialog form{display:grid;gap:14px}dialog label:not(.set){display:grid;gap:6px}dialog .acts{margin-top:4px}
 .code{width:232px;height:232px;margin:0 auto;background:#fff;border-radius:16px;padding:14px;display:block}
 #say{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--text);color:#15101E;padding:11px 18px;border-radius:14px;font-weight:700;max-width:calc(100vw - 32px)}
-#door{min-height:100vh;display:grid;place-items:center;padding:20px}#door .card{max-width:440px;text-align:center;justify-items:center;padding:34px}#door img{width:64px;border-radius:18px}
+#door{min-height:100vh;display:grid;place-items:center;padding:20px}#door .card{max-width:440px;text-align:center;justify-items:center;padding:34px}#enter{display:grid;gap:12px;width:100%}.bad{color:#FF9C90}#door img{width:64px;border-radius:18px}
 code{background:var(--bg);padding:3px 8px;border-radius:8px}
 @media(max-width:820px){.tiles{grid-template-columns:repeat(6,1fr);gap:8px;margin:16px 0}.tile{grid-column:span 2;padding:12px 14px}.tile:nth-child(-n+2){grid-column:span 3}.tile .n{font-size:26px}.tile .n+*{display:none}.item{flex-wrap:wrap}.item .grow{flex:1 1 180px}.who{width:100%}.acts{justify-content:flex-start}.bar input{width:100%}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 </style></head><body>
-<main id="door" hidden><div class="card"><img src="/icon-192.png" alt=""><h1>Mujik dashboard</h1><p id="why" class="dim"></p></div></main>
+<main id="door" hidden><div class="card"><img src="/icon-192.png" alt=""><h1>Mujik dashboard</h1><p id="why" class="dim"></p><form id="enter"><input type="text" name="username" value="mujik-admin" autocomplete="username" hidden><input id="key" type="password" autocomplete="current-password" aria-label="Admin password" placeholder="Admin password" maxlength="200" required><button class="go">Open</button><p id="wrong" class="bad" role="alert"></p></form></div></main>
 <div class="wrap" id="app" hidden>
 <header><img src="/icon-192.png" alt=""><h1>Dashboard</h1><span id="fresh" class="tag" role="status">Loading</span><button id="phone">Open on another device</button><button id="leave">Sign out</button></header>
 <section class="tiles" id="tiles" aria-label="Numbers"></section>
@@ -4541,7 +4541,15 @@ function ago(at) { if (!at) return 'never'; var m = Math.round((Date.now() - at)
 var clock = function (s) { s = Math.max(0, Math.floor(s)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
 
 function shut(why) { $('app').hidden = true; $('door').hidden = false; if ($('box').open) $('box').close(); $('why').textContent = ''; clearTimeout(timer);
-  $('why').append(why || 'Only the owner can open this page.', el('br'), el('br'), 'On the computer with the owner’s key, run ', el('code', { textContent: 'node scripts/admin.mjs' }), ' in the project folder.'); }
+  $('why').textContent = why || 'Only the owner can open this page.'; $('key').value = ''; $('wrong').textContent = ''; $('key').focus(); }
+$('enter').addEventListener('submit', async function (e) {
+  e.preventDefault(); var go = $('enter').querySelector('button'); go.disabled = true; $('wrong').textContent = '';
+  try { await ask('enter', { password: $('key').value }); $('key').value = ''; tabs(); show(); } catch (x) { $('wrong').textContent = x.message; $('key').select(); }
+  go.disabled = false;
+});
+function choose(first) { ask4({ title: first ? 'Choose your admin password' : 'Change the admin password', text: 'With it you can open this dashboard on any device. Use at least 10 characters, and not a password you use elsewhere. Other browsers are signed out.', button: 'Save password', done: 'Admin password saved',
+  fields: [['password', 'Admin password', 'password', '', { minLength: 10, maxLength: 200, required: true, autocomplete: 'new-password' }], ['again', 'Once more', 'password', '', { maxLength: 200, required: true, autocomplete: 'new-password' }]],
+  act: function (v) { if (v.password !== v.again) throw new Error('The two are not the same.'); return ask('secret', { password: v.password }); } }); }
 async function ask(what, body) {
   var r;
   try { r = await fetch('/api/admin/' + what, body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Mujik-Admin': '1' }, body: JSON.stringify(body) }); }
@@ -4633,7 +4641,7 @@ function drawSettings(d) {
       toggle('voice', 'Voice assistant', 'Off: the voice screen loses the assistant and humming. Takes up to 5 minutes.'),
       number('voiceEach', 'Voice questions a day', 'For each listener. 0 to 5000.', 0, 5000),
       number('humEach', 'Hummed songs a day', 'For each listener. 0 to 600.', 0, 600)]),
-    div('card', [el('h2', { textContent: 'Who can open this dashboard' }), el('p', { className: 'dim small', textContent: 'Each browser stays signed in for 30 days.' })].concat(d.browsers.map(function (b) {
+    div('card', [el('h2', { textContent: 'Who can open this dashboard' }), el('p', { className: 'dim small', textContent: 'Each browser stays signed in for 30 days.' }), div('set', [div('', [el('b', { textContent: 'Admin password' }), div('dim small', d.secret ? 'Opens this dashboard on any device.' : 'Not chosen yet.')]), el('button', { className: d.secret ? '' : 'go', textContent: d.secret ? 'Change' : 'Choose', on: function () { choose(!d.secret); } })])].concat(d.browsers.map(function (b) {
       return div('set', [div('', [el('b', { textContent: b.name + (b.me ? ' (this one)' : '') }), div('dim small', 'Since ' + ago(b.at))]), b.me ? null : el('button', { className: 'bad', textContent: 'Remove', on: function () { ask('end', { id: b.id }).then(function () { say('Removed'); show(); }).catch(oops); } })]); })))]));
 }
 
@@ -4688,7 +4696,8 @@ $('leave').onclick = function () { ask('end', {}).then(function () { shut('You a
 (async function () {
   var code = location.hash.slice(1); tabs();
   if (code) { history.replaceState(null, '', location.pathname); try { await ask('open', { code: code }); } catch (e) { try { await ask('live'); } catch (x) { return shut(e.message); } } }
-  show();
+  await show(); if (!code || $('app').hidden) return;
+  ask('settings').then(function (d) { if (!d.secret) choose(true); }).catch(function () {});
 })();
 })();
 </script></body></html>`;
@@ -4711,10 +4720,41 @@ async function openLink(code, name) {
   if (!/^[0-9a-f]{64}$/.test(code)) return null;
   const db = await getDb(), now = Date.now();
   const used = await db.run("DELETE FROM admin_keys WHERE hash = ? AND kind = 'link' AND expires_at > ? RETURNING hash", [await sha256(code), now]);
-  if (!used.length) return null;
-  const token = randomHex(32);
-  await db.run("INSERT INTO admin_keys (hash, kind, name, created_at, expires_at) VALUES (?, 'browser', ?, ?, ?)", [await sha256(token), name, now, now + ADMIN_DAYS * DAY3]);
+  return used.length ? letIn(name) : null;
+}
+async function letIn(name) {
+  const token = randomHex(32), now = Date.now();
+  await (await getDb()).run("INSERT INTO admin_keys (hash, kind, name, created_at, expires_at) VALUES (?, 'browser', ?, ?, ?)", [await sha256(token), name, now, now + ADMIN_DAYS * DAY3]);
   return token;
+}
+var secret = async () => {
+  const r = await (await getDb()).run("SELECT value FROM settings WHERE key = 'admin'");
+  return r.length ? String(r[0].value) : "";
+};
+var hasSecret = async () => !!await secret();
+var goodSecret = (p) => typeof p === "string" && p.length >= 10 && p.length <= 200;
+async function setSecret(password, me) {
+  await (await getDb()).batch([
+    ["INSERT INTO settings (key, value, updated_at) VALUES ('admin', ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at", [await hashPassword(password), Date.now()]],
+    ["DELETE FROM admin_keys WHERE hash <> ?", [me]]
+  ]);
+}
+var TRY_MS = 15 * 6e4;
+var TRIES = 5;
+var ALL_TRIES = 60;
+async function enter(password, from, name) {
+  const db = await getDb(), now = Date.now(), who = "try " + (await sha256(from)).slice(0, 32);
+  const [, , [n]] = await db.batch([
+    ["DELETE FROM admin_keys WHERE expires_at < ?", [now]],
+    ["INSERT INTO admin_keys (hash, kind, name, created_at, expires_at) VALUES (?, 'try', ?, ?, ?)", [randomHex(32), who, now, now + TRY_MS]],
+    ["SELECT COUNT(*) AS everybody, COALESCE(SUM(name = ?), 0) AS mine FROM admin_keys WHERE kind = 'try'", [who]]
+  ]);
+  if (Number(n.mine) > TRIES || Number(n.everybody) > ALL_TRIES) return { error: "Too many tries. Wait 15 minutes.", status: 429 };
+  const hash = await secret();
+  if (!hash) return { error: "No admin password has been chosen yet.", status: 403 };
+  if (!await verifyPassword(password, hash)) return { error: "Wrong password.", status: 403 };
+  await db.run("DELETE FROM admin_keys WHERE kind = 'try' AND name = ?", [who]);
+  return { token: await letIn(name) };
 }
 async function adminOf(req) {
   const token = /(?:^|;\s*)mujik_admin=([0-9a-f]{64})(?:;|$)/.exec(req.headers.get("cookie") ?? "")?.[1];
@@ -4858,6 +4898,12 @@ async function handleAdminRoutes(req, url) {
       const token = await openLink(String(b.code ?? ""), browserName(req.headers.get("user-agent") ?? ""));
       return token ? answer({ ok: true }, 200, cookie(token, ADMIN_DAYS * 86400)) : no("This link was used already or is older than five minutes.", 403);
     }
+    if (at === "enter" && post) {
+      if (typeof b.password !== "string" || !b.password || b.password.length > 200) return no("Enter the admin password.");
+      const from = req.headers.get("x-real-ip") ?? req.headers.get("x-forwarded-for")?.split(",")[0].trim() ?? "";
+      const r = await enter(b.password, from, browserName(req.headers.get("user-agent") ?? ""));
+      return "token" in r ? answer({ ok: true }, 200, cookie(r.token, ADMIN_DAYS * 86400)) : no(r.error, r.status);
+    }
     const me = await adminOf(req);
     if (!me) return no("Not allowed", 401);
     if (!post) {
@@ -4865,7 +4911,7 @@ async function handleAdminRoutes(req, url) {
       if (at === "people") return answer({ people: await people2() });
       if (at === "reports") return answer({ reports: await listReports("all") });
       if (at === "downloads") return answer(await listDownloads());
-      if (at === "settings") return answer({ settings: shown(await settings(true)), browsers: await browsers(me) });
+      if (at === "settings") return answer({ settings: shown(await settings(true)), browsers: await browsers(me), secret: await hasSecret() });
       return no("Not found", 404);
     }
     if (at === "link") {
@@ -4874,6 +4920,11 @@ async function handleAdminRoutes(req, url) {
       q.make();
       const n = q.getModuleCount();
       return answer({ link, qr: Array.from({ length: n }, (_, y) => Array.from({ length: n }, (_2, x) => q.isDark(y, x) ? 1 : 0).join("")).join("") });
+    }
+    if (at === "secret") {
+      if (!goodSecret(b.password)) return no("Use at least 10 characters.");
+      await setSecret(b.password, me);
+      return answer({ ok: true });
     }
     if (at === "end") {
       await endBrowser(typeof b.id === "string" ? b.id : me.slice(0, 16));
@@ -5050,8 +5101,8 @@ var MODELS = [
 var LISTENER = "fish-audio/transcribe-2-pro";
 var keyOf = (req) => env("AI_GATEWAY_API_KEY") || req.headers.get("x-vercel-oidc-token") || env("VERCEL_OIDC_TOKEN") || "";
 var acr = () => {
-  const host = (env("ACRCLOUD_HOST") || "").trim().replace(/^https?:\/\//, "").replace(/\/.*$/, ""), key = (env("ACRCLOUD_ACCESS_KEY") || "").trim(), secret = (env("ACRCLOUD_ACCESS_SECRET") || "").trim();
-  return host && key && secret ? { host, key, secret } : null;
+  const host = (env("ACRCLOUD_HOST") || "").trim().replace(/^https?:\/\//, "").replace(/\/.*$/, ""), key = (env("ACRCLOUD_ACCESS_KEY") || "").trim(), secret2 = (env("ACRCLOUD_ACCESS_SECRET") || "").trim();
+  return host && key && secret2 ? { host, key, secret: secret2 } : null;
 };
 var able = async (req) => {
   const on = (await settings()).voice, key = on && !!keyOf(req);

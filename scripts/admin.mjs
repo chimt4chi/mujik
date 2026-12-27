@@ -1,4 +1,4 @@
-/** Opens the owner's dashboard: `node scripts/admin.mjs`. The key in your home folder signs for a link that works once, for five minutes. */
+/** Opens the owner's dashboard without its password, to choose one or when it was forgotten: `node scripts/admin.mjs`. The key in your home folder signs for a link that works once, for five minutes. */
 import { spawn } from 'node:child_process';
 import { API, call } from './owner.mjs';
 
