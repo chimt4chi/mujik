@@ -1,81 +1,155 @@
 /**
- * A line of lyrics. The one being sung turns bright as a whole and a slow wave runs through its words, from the first to the last; the
- * others wait equally dim and still. Every word is a box of its own that only moves, so nothing wraps anew or changes size. The words that
- * carry the weight have a soft light around them while their line is sung.
+ * A line of lyrics. While it is sung, its letters light up from the first to the last, and a small wave runs through the word that is being
+ * sung; the words before it stay bright and the ones after it wait dim, both still. Lyrics only say when a line starts, so the moment of
+ * each word is worked out from its length, the time until the next line and how fast this song is sung.
+ * Every word is a box of its own that never changes size, so nothing wraps anew. The words that carry the weight have a soft light.
  */
 import React, { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Easing, Platform, StyleSheet, Text, View } from 'react-native';
 import { Weights, wordsOf } from './meaning';
 import { calm } from './motion';
+import { shown } from './position';
 import { usePick } from './store';
 import { after } from './timers';
 
 const WEB = Platform.OS === 'web';
 const TEXT = '#FFFFFF', FONT = 'BricolageGrotesque_700Bold';
-/** How bright a line is while it waits, and how long it takes to light up and to go dim again. */
+/** How bright words are that wait, and how long a line takes to light up and to go dim again. */
 const DIM = 0.4, IN = 320, OUT = 480;
-/** One up and down of a word, how much later the next word follows, and how high it goes (of the letters' size). */
-const WAVE = 2400, NEXT = 170, HIGH = 0.17;
+/** The way of one letter while the wave passes: up, a little below its place, and back. How high (of the letters' size). */
+const HOP = [0, -0.3, -0.72, -0.97, -1, -0.8, -0.42, -0.05, 0.18, 0.16, 0], HIGH = 0.19;
+/** The part of its way in which a letter lights up. */
+const LIT = 0.4;
 /** Written from right to left. */
 const leftwards = (x: string) => /[\u0590-\u08ff]/.test(x);
 const PACKED = /[\u3040-\u30ff\u3400-\u9fff]/; // written without spaces
+/** Letters that stand by themselves. In other scripts they are joined, so there the word moves as one. */
+const APART = /^[\u0021-\u058f\u10a0-\u10ff\u1e00-\u206f\uac00-\ud7a3]{2,16}$/;
 
-type Piece = { x: string; /** no space after it */ tight: boolean; heavy: 0 | 1 | 2 };
-type Row = { pieces: Piece[]; size: number; line: number; on: boolean };
-const styleOf = ({ size, line, on }: Row, { x, tight, heavy }: Piece): object => ({
-  fontSize: size, lineHeight: line, fontFamily: FONT, letterSpacing: size * -0.017, color: TEXT, flexShrink: 1, [leftwards(x) ? 'marginLeft' : 'marginRight']: tight ? 0 : size * 0.25,
-  // the light fades with its line; fading it by itself would paint the text anew for every frame
+/** `at`, `takes`: seconds into the line, and how long it is sung. */
+type Piece = { x: string; letters: string[]; /** no space after it */ tight: boolean; heavy: 0 | 1 | 2; at: number; takes: number };
+type Row = { pieces: Piece[]; size: number; line: number; on: boolean; rest: number };
+
+const unitsOf = (text: string) => wordsOf(text).reduce((n, w) => n + (PACKED.test(w) ? [...w].length * 3 : w.length + 2), 0);
+/** How fast a song is sung: seconds for each letter in its usual line. A line before a pause must not crawl until the next one. */
+export function paceOf(lines: { t: number; text: string }[]): number {
+  const all = lines.flatMap((l, i) => { const n = unitsOf(l.text), next = lines[i + 1]; return n && next && next.t > l.t ? [(next.t - l.t) / n] : []; }).sort((a, b) => a - b);
+  return all.length ? Math.min(0.3, all[all.length >> 1]) : 0.11;
+}
+function piecesOf(text: string, weights: Weights, span: number, pace: number): Piece[] {
+  const heavies = new Map(weights);
+  const parts = wordsOf(text || '♪').flatMap((w, i) => {
+    const heavy: Piece['heavy'] = heavies.get(i) ?? 0;
+    return PACKED.test(w) ? [...w].map((x, k, all) => ({ x, letters: [x], tight: k < all.length - 1, heavy })) : [{ x: w, letters: APART.test(w) ? w.normalize('NFC').match(/[^\u0300-\u036f][\u0300-\u036f]*/g) ?? [w] : [w], tight: false, heavy }];
+  });
+  // a heavy word is held a little longer
+  const long = parts.map((p) => (PACKED.test(p.x) ? 3 : p.x.length + 2) * (1 + p.heavy * 0.2)), all = long.reduce((a, b) => a + b, 0);
+  const time = Math.max(0.4, Math.min(span * 0.94, all * pace * 1.25));
+  let at = 0;
+  return parts.map((p, i) => { const takes = (long[i] / all) * time, piece = { ...p, at, takes }; at += takes; return piece; });
+}
+/** When letter `k` of a word starts to move, and how long the wave takes to pass it: it is over when the next word begins. */
+const waveOf = ({ letters, at, takes }: Piece, k: number) => ({ from: at + (k / letters.length) * takes * 0.62, ms: Math.min(1, Math.max(0.28, takes * 0.5)) });
+
+const gapOf = (size: number, { x, tight }: Piece) => ({ [leftwards(x) ? 'marginLeft' : 'marginRight']: tight ? 0 : size * 0.25 });
+const styleOf = ({ size, line, on }: Row, { heavy }: Piece): object => ({
+  fontSize: size, lineHeight: line, fontFamily: FONT, letterSpacing: size * -0.017, color: TEXT, flexShrink: 1,
+  // the light fades with its word; fading it by itself would paint the text anew for every frame
   ...(!heavy ? {} : WEB ? { textShadow: `0 0 ${heavy * 11}px rgba(255,255,255,${on ? 0.3 + heavy * 0.15 : 0})`, transition: `text-shadow 0s ${on ? 0 : OUT}ms` }
     : on ? { textShadowColor: `rgba(255,255,255,${0.3 + heavy * 0.15})`, textShadowRadius: heavy * 8, textShadowOffset: { width: 0, height: 0 } } : {}),
 });
 const rowOf = (pieces: Piece[]) => [st.words, leftwards(pieces[0]?.x ?? '') && ({ flexDirection: 'row-reverse' } as const)];
 
-/** Browser: it moves the words by itself. They wait where they are while the song is paused, and settle when the line is over. */
-function WebWave(row: Row) {
-  const { pieces, size, on } = row, box = useRef<React.ComponentRef<typeof View>>(null), runs = useRef<Animation[]>([]);
+/** Calls back whenever the song and the line's own clock may differ: at the start, when it stops or goes on, and after a jump. */
+function useClock(on: boolean, start: number, set: (into: number, running: boolean) => void) {
   const playing = usePick((s) => s.playing);
   useEffect(() => {
-    if (!on || calm()) return;
-    const els = [...((box.current as unknown as HTMLElement | null)?.children ?? [])] as HTMLElement[], y = size * HIGH;
-    runs.current = els.map((el, i) => el.animate(
-      [{ transform: 'none', easing: 'ease-out' }, { transform: `translateY(${-y}px)`, easing: 'ease-in-out' }, { transform: `translateY(${y * 0.6}px)`, easing: 'ease-in' }, { transform: 'none' }],
-      { duration: WAVE, delay: i * NEXT, iterations: Infinity }));
-    return () => {
-      const at = els.map((el) => getComputedStyle(el).transform);
+    if (!on) return;
+    let from = shown.get() - start, at = Date.now();
+    set(from, playing);
+    return shown.on(() => {
+      const now = shown.get() - start, thought = playing ? from + (Date.now() - at) / 1000 : from;
+      if (Math.abs(now - thought) < 0.4) return;
+      from = now; at = Date.now();
+      set(from, playing);
+    });
+  }, [on, start, set, playing]);
+}
+
+/** A word in letters. The whole word lies unseen below them, so it takes the same room as at rest. */
+function Word({ row, piece, letter }: { row: Row; piece: Piece; letter: (k: number, look: object) => React.ReactNode }) {
+  const look = styleOf(row, piece), gap = gapOf(row.size, piece);
+  if (piece.letters.length < 2) return letter(0, { ...look, ...gap });
+  return (
+    <View style={[{ flexShrink: 1 }, gap]}>
+      <Text style={[look, { opacity: 0 }]}>{piece.x}</Text>
+      <View style={st.letters}>{piece.letters.map((_, k) => letter(k, { ...look, flexShrink: 0 }))}</View>
+    </View>
+  );
+}
+
+/** Browser: the letters are animations that it plays, holds and winds by itself. */
+function WebSung({ start, ...row }: Row & { start: number }) {
+  const { pieces, size, on, rest } = row, els = useRef<HTMLElement[]>([]), runs = useRef<Animation[]>([]);
+  const waves = useMemo(() => pieces.flatMap((p) => p.letters.map((_, k) => waveOf(p, k))), [pieces]);
+  const set = useMemo(() => (into: number, running: boolean) => {
+    if (!runs.current.length) {
+      const high = calm() ? 0 : size * HIGH;
+      runs.current = waves.map(({ from, ms }, i) => els.current[i].animate(
+        HOP.map((y, k) => ({ opacity: Math.min(1, rest + ((1 - rest) * k) / (HOP.length - 1) / LIT), transform: `translateY(${y * high}px)` })), { delay: from * 1000, duration: ms * 1000, fill: 'both' }));
+    }
+    runs.current.forEach((a) => { a.currentTime = into * 1000; if (running) a.play(); else a.pause(); });
+  }, [waves, size, rest]);
+  useClock(on, start, set);
+  useEffect(() => {
+    if (!on) return;
+    const all = els.current;
+    return () => { // from wherever they are back to rest
+      const were = runs.current.map((_, i) => { const now = getComputedStyle(all[i]); return { opacity: now.opacity, transform: now.transform }; });
       runs.current.forEach((a) => a.cancel());
       runs.current = [];
-      els.forEach((el, i) => { if (at[i] !== 'none') el.animate([{ transform: at[i] }, { transform: 'none' }], { duration: OUT, easing: 'ease-out' }); });
+      were.forEach((w, i) => all[i].animate([w, { opacity: rest, transform: 'none' }], { duration: OUT, easing: 'ease-out' }));
     };
-  }, [on, size, pieces]);
-  useEffect(() => { runs.current.forEach((a) => { if (playing) a.play(); else a.pause(); }); }, [playing, on, size, pieces]);
-  return <View ref={box} style={rowOf(pieces)}>{pieces.map((p, i) => <Text key={i} style={styleOf(row, p)}>{p.x}</Text>)}</View>;
+  }, [on, waves, size, rest]);
+  const first = useMemo(() => pieces.map((_, i) => pieces.slice(0, i).reduce((n, p) => n + p.letters.length, 0)), [pieces]);
+  return (
+    <View style={rowOf(pieces)}>
+      {pieces.map((p, i) => <Word key={i} row={row} piece={p} letter={(k, look) => <Text key={k} ref={(el) => { if (el) els.current[first[i] + k] = el as unknown as HTMLElement; }} style={[look, { opacity: rest }]}>{p.letters[k]}</Text>} />)}
+    </View>
+  );
 }
 
-/** Phone and TV: one clock for the line, which the system runs, and every word a little behind the one before. */
-const STEPS = Array.from({ length: 17 }, (_, k) => k / 16);
-function NativeWave(row: Row) {
-  const { pieces, size, on } = row, playing = usePick((s) => s.playing);
-  const [t] = useState(() => new Animated.Value(0)), [high] = useState(() => new Animated.Value(0));
-  useEffect(() => {
-    const loop = Animated.loop(Animated.timing(t, { toValue: 1, duration: WAVE, easing: Easing.linear, useNativeDriver: true, isInteraction: false }));
-    loop.start();
-    return () => loop.stop();
-  }, [t]);
-  const up = on && playing;
-  useEffect(() => { Animated.timing(high, { toValue: up ? 1 : 0, duration: up ? 700 : OUT, easing: Easing.out(Easing.quad), useNativeDriver: true, isInteraction: false }).start(); }, [up, high]);
-  const moves = useMemo(() => pieces.map((_, i) => Animated.multiply(high, t.interpolate({ inputRange: STEPS, outputRange: STEPS.map((k) => -Math.sin((k - (i * NEXT) / WAVE) * 2 * Math.PI) * size * HIGH * 0.85) }))), [pieces, size, high, t]);
-  return <View style={rowOf(pieces)}>{pieces.map((p, i) => <Animated.Text key={i} style={[styleOf(row, p), { transform: [{ translateY: moves[i] }] }]}>{p.x}</Animated.Text>)}</View>;
+/** Phone and TV: one clock for the line, which the system runs, and every letter is drawn from it. */
+function NativeSung({ start, ...row }: Row & { start: number }) {
+  const { pieces, size, on, rest } = row, last = pieces[pieces.length - 1], end = last.at + last.takes + 1;
+  const [t] = useState(() => new Animated.Value(shown.get() - start)), [lit] = useState(() => new Animated.Value(1));
+  const set = useMemo(() => (into: number, running: boolean) => {
+    t.stopAnimation();
+    t.setValue(Math.min(end, into));
+    if (running && into < end) Animated.timing(t, { toValue: end, duration: (end - into) * 1000, easing: Easing.linear, useNativeDriver: true, isInteraction: false }).start();
+  }, [t, end]);
+  useClock(on, start, set);
+  useEffect(() => { Animated.timing(lit, { toValue: on ? 1 : 0, duration: on ? 0 : OUT, easing: Easing.out(Easing.quad), useNativeDriver: true, isInteraction: false }).start(); }, [on, lit]);
+  const moves = useMemo(() => {
+    const high = calm() ? 0 : size * HIGH;
+    return pieces.map((p) => p.letters.map((_, k) => {
+      const { from, ms } = waveOf(p, k), soft = { extrapolate: 'clamp' as const };
+      return {
+        opacity: Animated.multiply(lit, t.interpolate({ inputRange: [from, from + ms * LIT], outputRange: [0, 1], ...soft })).interpolate({ inputRange: [0, 1], outputRange: [rest, 1] }),
+        transform: [{ translateY: Animated.multiply(lit, t.interpolate({ inputRange: HOP.map((_y, n) => from + (ms * n) / (HOP.length - 1)), outputRange: HOP.map((y) => y * high), ...soft })) }],
+      };
+    }));
+  }, [pieces, size, rest, t, lit]);
+  return <View style={rowOf(pieces)}>{pieces.map((p, i) => <Word key={i} row={row} piece={p} letter={(k, look) => <Animated.Text key={k} style={[look, moves[i][k]]}>{p.letters[k]}</Animated.Text>} />)}</View>;
 }
 /** The same words at rest: they wrap in the same places, so nothing jumps when their turn comes. */
-const Still = (row: Row) => <View style={rowOf(row.pieces)}>{row.pieces.map((p, i) => <Text key={i} style={styleOf(row, p)}>{p.x}</Text>)}</View>;
+const Still = (row: Row) => <View style={[rowOf(row.pieces), { opacity: row.rest }]}>{row.pieces.map((p, i) => <Text key={i} style={[styleOf(row, p), gapOf(row.size, p)]}>{p.x}</Text>)}</View>;
 
-export const SungLine = memo(function SungLine({ text, meaning, weights, on, size, line, rest = DIM }: {
-  text: string; meaning?: string; weights: Weights; on: boolean; size: number; line: number; /** how bright it is while another line is sung */ rest?: number;
+export const SungLine = memo(function SungLine({ text, meaning, weights, on, start, span, pace, size, line, rest = DIM }: {
+  text: string; meaning?: string; weights: Weights; on: boolean; /** the song's second it starts at */ start: number; /** seconds until the next line */ span: number; /** see paceOf */ pace: number;
+  size: number; line: number; /** how bright it is while another line is sung */ rest?: number;
 }) {
-  const pieces = useMemo(() => {
-    const at = new Map(weights);
-    return wordsOf(text || '♪').flatMap((w, i): Piece[] => { const heavy = at.get(i) ?? 0; return PACKED.test(w) ? [...w].map((x, k, all) => ({ x, tight: k < all.length - 1, heavy })) : [{ x: w, tight: false, heavy }]; });
-  }, [text, weights]);
+  const pieces = useMemo(() => piecesOf(text, weights, span, pace), [text, weights, span, pace]);
   const [seen] = useState(() => new Animated.Value(on ? 1 : rest)), [was, setWas] = useState(on), [ending, setEnding] = useState(false);
   if (was !== on) { setWas(on); setEnding(!on); }
   useEffect(() => {
@@ -85,12 +159,16 @@ export const SungLine = memo(function SungLine({ text, meaning, weights, on, siz
   useEffect(() => {
     if (ending) return after(OUT + 60, () => setEnding(false));
   }, [ending]);
-  const Words = WEB ? WebWave : (on || ending) && !calm() ? NativeWave : Still;
+  const row = { pieces, size, line, on }, Sung = WEB ? WebSung : NativeSung;
   return (
-    <Animated.View style={[{ flex: 1 }, (WEB ? { opacity: on ? 1 : rest, transition: `opacity ${calm() ? 0 : on ? IN : OUT}ms ease-out` } : { opacity: seen }) as object]}>
-      <Words pieces={pieces} size={size} line={line} on={on} />
-      {!!meaning && <Text style={{ color: '#D9D0EC', fontSize: size * 0.6, lineHeight: size * 0.84, fontWeight: '600', marginTop: 2, ...(leftwards(text) ? { textAlign: 'right' } : {}) }}>{meaning}</Text>}
-    </Animated.View>
+    <View style={{ flex: 1 }}>
+      {/* a line picked with the remote starts as dim as any other, or its progress could not be seen */}
+      {on || ending ? <Sung {...row} rest={DIM} start={start} /> : <Still {...row} rest={rest} />}
+      {!!meaning && (
+        <Animated.Text style={[{ color: '#D9D0EC', fontSize: size * 0.6, lineHeight: size * 0.84, fontWeight: '600', marginTop: 2, ...(leftwards(text) ? { textAlign: 'right' } : {}) },
+          (WEB ? { opacity: on ? 1 : rest, transition: `opacity ${calm() ? 0 : on ? IN : OUT}ms ease-out` } : { opacity: seen }) as object]}>{meaning}</Animated.Text>
+      )}
+    </View>
   );
 });
 
@@ -115,4 +193,4 @@ export function Drift({ colors }: { colors: [string, string] }) {
   );
   return <View pointerEvents="none" style={[StyleSheet.absoluteFill, { overflow: 'hidden' }]}>{pool(colors[0], { left: '-25%', top: '-25%' }, a, 1)}{pool(colors[1], { right: '-25%', bottom: '-20%' }, b, -1)}</View>;
 }
-const st = StyleSheet.create({ words: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-start' } });
+const st = StyleSheet.create({ words: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-start' }, letters: { position: 'absolute', left: 0, top: 0, flexDirection: 'row' } });

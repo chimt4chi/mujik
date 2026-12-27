@@ -3,6 +3,9 @@
 Written for listeners: the update window in the app shows these lines (src/changelog.ts). New lines go under a heading `## Next`,
 which gets its version number when it is committed (scripts/bump-version.mjs). Short sentences, the most interesting one first.
 
+## 1.1.95
+- Lyrics: the word being sung moves in a small wave, and the line fills up with light as it is sung.
+
 ## 1.1.94
 - “Check for updates” no longer restarts Mujik by itself: you are asked first.
 - After an update your song is still there, at the same spot.
