@@ -3,6 +3,9 @@
 Written for listeners: the update window in the app shows these lines (src/changelog.ts). New lines go under a heading `## Next`,
 which gets its version number when it is committed (scripts/bump-version.mjs). Short sentences, the most interesting one first.
 
+## 1.1.85
+- “Check for updates” also works when GitHub is too busy to answer.
+
 ## 1.1.84
 - New “Disclaimer” in the menu: what Mujik is for, and whom the music belongs to.
 

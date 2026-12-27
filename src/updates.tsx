@@ -4,13 +4,12 @@ import { AppState, Linking, Platform } from 'react-native';
 import { requireOptionalNativeModule } from 'expo';
 import * as Updates from 'expo-updates';
 import { newsSince } from './changelog';
+import { newestRelease } from './release';
 import { useStore } from './store';
 import { UpdateModal } from './UpdateModal';
 
-const RELEASES = 'https://api.github.com/repos/chimt4chi/mujik/releases/latest';
-
 /**
- * A newer APK in the repository's releases, or null. Release tags end in -b<build number>, which is also the APK's version code.
+ * A newer APK in the repository's releases, or null.
  * `browser`: this app is too old to install it by itself, so the download has to go through the browser.
  */
 type Apk = { build: number; version: string; mb: number; /** what changed since the installed one */ news: string[]; url: string; browser: boolean };
@@ -19,12 +18,8 @@ const installed = () => (requireOptionalNativeModule('ExpoApplication') ? (requi
 const installedBuild = () => Number(installed()?.nativeBuildVersion || 0);
 async function newerApk(): Promise<Apk | null> {
   if (Platform.OS !== 'android') return null;
-  const r = await fetch(RELEASES, { headers: { Accept: 'application/vnd.github+json' } });
-  if (!r.ok) throw new Error(`GitHub ${r.status}`);
-  const release = await r.json();
-  const build = Number(/-b(\d+)$/.exec(release.tag_name || '')?.[1] || 0);
-  const file = (release.assets as any[] | undefined)?.find((a) => a.name.endsWith('.apk'));
-  return file && build > installedBuild() ? { build, version: /^v([\d.]+)-b/.exec(release.tag_name)?.[1] ?? '', mb: Math.round((file.size || 0) / 1048576), news: newsSince(release.body || '', installed()?.nativeApplicationVersion || ''), url: file.browser_download_url, browser: !requireOptionalNativeModule('ExpoIntentLauncher') } : null;
+  const r = await newestRelease();
+  return r && r.build > installedBuild() ? { build: r.build, version: r.version, mb: r.mb, news: newsSince(r.notes, installed()?.nativeApplicationVersion || ''), url: r.url, browser: !requireOptionalNativeModule('ExpoIntentLauncher') } : null;
 }
 
 /** Downloads the APK and hands it to Android's installer, which asks the listener to confirm. */
@@ -71,10 +66,11 @@ export function updateLabel(): string {
 export async function checkNow(): Promise<string> {
   if (__DEV__ || !Updates.isEnabled) return 'Updates only work in the installed app.';
   try {
-    const apk = await newerApk();
+    let sure = true; // a new APK that nobody could tell about must not stop the check below
+    const apk = await newerApk().catch(() => { sure = false; return null; });
     if (apk) { offer(apk); return ''; } // the window says it
     const r = await Updates.checkForUpdateAsync();
-    if (!r.isAvailable) return 'You are on the latest version.';
+    if (!r.isAvailable) return sure ? 'You are on the latest version.' : 'Could not find out if there is a new app. Try again in a while.';
     await Updates.fetchUpdateAsync();
     await Updates.reloadAsync();
     return 'Updated.';
