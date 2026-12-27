@@ -100,6 +100,14 @@ const SCHEMA = [
      created_at INTEGER NOT NULL
    )`,
   `CREATE INDEX IF NOT EXISTS app_downloads_user ON app_downloads(user_id, created_at)`,
+  // How often each listener used the voice screen's services today, and ('' as the listener) everybody together.
+  `CREATE TABLE IF NOT EXISTS voice_uses (
+     day INTEGER NOT NULL,
+     user_id TEXT NOT NULL,
+     what TEXT NOT NULL,
+     n INTEGER NOT NULL,
+     PRIMARY KEY (day, user_id, what)
+   )`,
 ];
 
 /* ---------- Turso over HTTP (/v2/pipeline) ---------- */

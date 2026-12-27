@@ -3,6 +3,14 @@
 Written for listeners: the update window in the app shows these lines (src/changelog.ts). New lines go under a heading `## Next`,
 which gets its version number when it is committed (scripts/bump-version.mjs). Short sentences, the most interesting one first.
 
+## 1.1.83
+- Talk to Mujik: tap the microphone in Search and ask for a song, an artist or a mood.
+- Don’t know the title? Say or sing a few words from the song.
+- Mujik answers and keeps listening, so you can say “yes”, “no” or “the second one”.
+- “Next song”, “louder” or “add this to my liked songs” work by voice too.
+- On the TV, press Speak on the search page.
+- To listen, the phone app needs this new version and your OK to use the microphone.
+
 ## 1.1.82
 - Sharing a song now sends its poster and the link together.
 - Song links show the cover large in your chats.

@@ -15,6 +15,7 @@ import { Shelves, greeting, useBecause, useForYou, useOften, useTasteShelves } f
 import { Icon } from './icon';
 import { Loader } from './loading';
 import { Enter, Zoom } from './motion';
+import { HEARS } from './ears';
 import { usePlaylists } from './playlists';
 import { GENRES, LANGUAGES, Prefs, savePrefs, showPrefs } from './prefs';
 import { shown, useAt } from './position';
@@ -30,6 +31,7 @@ import { songLink } from './sent';
 import { rowsOf } from './qr';
 import { AREAS } from './ReportBug';
 import { artAt } from './art';
+import { Conversation, Talk, converse } from './voice';
 import { setVideoOpen, setVideoRect, setVideosOn, useVideoOpen, useVideoReady, useVideosOn } from './video';
 
 const appVersion = require('../version.json').version as string;
@@ -272,8 +274,20 @@ function Search({ go, active }: { go: Go; active: boolean }) {
     const show = (r: SearchAll) => { if (asked.current === x) setRes({ q: x, r }); };
     searchAll(x).then((r) => { show(r); void r.later?.then(show); }).catch(() => { if (asked.current === x) setRes({ q: x, r: null, err: true }); });
   };
-  const showing = !!res;
-  useEffect(() => (showing ? pushBack(() => { asked.current = ''; setRes(null); }) : undefined), [showing]);
+  // Speaking: the system asks for it in a window of its own, and the answer is shown here.
+  const [talk, setTalk] = useState<Talk | null>(null);
+  const chat = useRef<Conversation | null>(null);
+  const speak = () => {
+    asked.current = ''; setRes(null);
+    if (chat.current && !chat.current.over()) return chat.current.talk();
+    chat.current = converse(setTalk, () => {}, () => setTalk(null));
+    void chat.current.start('talk');
+  };
+  const hangUp = () => { chat.current?.leave(); chat.current = null; setTalk(null); };
+  useEffect(() => { if (!active) { chat.current?.leave(); chat.current = null; } }, [active]);
+  useEffect(() => () => chat.current?.leave(), []);
+  const told = !!talk && !res && !!(talk.me || talk.you), showing = !!res || told;
+  useEffect(() => (showing ? pushBack(() => { asked.current = ''; setRes(null); hangUp(); }) : undefined), [showing]);
   const { grab, onFocus } = useFocusMemory(active);
   const rows = useMemo(() => {
     const r = res?.r;
@@ -287,10 +301,19 @@ function Search({ go, active }: { go: Go; active: boolean }) {
     ].filter((x) => x.items.length);
   }, [res, go]);
   const words = [...new Set((q ? [q, ...hints] : []))].slice(0, 8);
+  const found = useMemo(() => (talk?.songs ?? []).map((t): CardItem => ({ key: `v|${t.id}`, title: t.title, sub: t.artist, art: t.art, by: t.artist, open: () => chat.current?.choose(t) })), [talk?.songs]);
   return (
     <View style={{ flex: 1 }}>
-      <View style={st.box}><Icon name="search" size={d(18)} color={C.dim} /><Text numberOfLines={1} style={{ color: q ? C.text : C.faint, fontSize: d(18), fontWeight: '600' }}>{showing ? res!.q : text || 'What do you want to play?'}</Text></View>
-      {showing ? (
+      <View style={{ flexDirection: 'row', gap: d(10) }}>
+        <View style={[st.box, { flex: 1 }]}><Icon name="search" size={d(18)} color={C.dim} /><Text numberOfLines={1} style={{ flex: 1, color: q || showing ? C.text : C.faint, fontSize: d(18), fontWeight: '600' }}>{res ? res.q : (told && talk!.you) || text || 'What do you want to play?'}</Text></View>
+        {HEARS && <View style={{ paddingTop: d(3) }}><Button label="Speak" icon="mic" onPress={speak} /></View>}
+      </View>
+      {told ? (
+        <View style={{ flex: 1 }}>
+          <Text numberOfLines={3} style={{ color: C.text, fontSize: d(20), lineHeight: d(27), fontFamily: F.display, paddingHorizontal: d(8), marginBottom: d(14) }}>{talk!.phase === 'thinking' ? 'One moment' : talk!.me}</Text>
+          {!!found.length && talk!.phase !== 'thinking' && <Row title="Songs" items={found} grab={rowGrab(grab ?? found[0].key, found)} onFocus={onFocus} />}
+        </View>
+      ) : showing ? (
         rows.length ? (
           <FlatList data={rows} extraData={grab} keyExtractor={(r) => r.title} getItemLayout={(_, index) => ({ length: d(ROW), offset: d(ROW) * index, index })}
             renderItem={({ item }) => <Row title={item.title} items={item.items} grab={rowGrab(grab ?? rows[0].items[0].key, item.items)} onFocus={onFocus} />} showsVerticalScrollIndicator={false} />
@@ -304,7 +327,7 @@ function Search({ go, active }: { go: Go; active: boolean }) {
                 <Text numberOfLines={1} style={{ color: C.text, fontSize: d(16), fontWeight: '600' }}>{w}</Text>
               </Focusable>
             ))}
-            {!words.length && <Note>Pick letters on the left, then choose a suggestion here.</Note>}
+            {!words.length && <Note>{HEARS ? 'Pick letters on the left, or press Speak and say a song.' : 'Pick letters on the left, then choose a suggestion here.'}</Note>}
           </View>
         </View>
       )}

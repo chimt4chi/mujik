@@ -23,6 +23,7 @@ import { handleAccountRoutes } from "./src/routes/account.ts";
 import { handleOtaRoutes } from "./src/routes/ota.ts";
 import { handleSilence } from "./src/routes/silence.ts";
 import { handleShareRoutes } from "./src/routes/share.ts";
+import { handleVoiceRoutes } from "./src/routes/voice.ts";
 
 // ─── Service Instances ──────────────────────────────────────
 
@@ -53,6 +54,10 @@ export async function handler(req: Request): Promise<Response> {
     // Accounts (sign-in, per-user data)
     const accountResponse = await handleAccountRoutes(req, pathname);
     if (accountResponse) return accountResponse;
+
+    // Talking and humming
+    const voiceResponse = await handleVoiceRoutes(req, pathname);
+    if (voiceResponse) return voiceResponse;
 
     // Links to a song
     const shareResponse = await handleShareRoutes(pathname, searchParams, ytmusic);

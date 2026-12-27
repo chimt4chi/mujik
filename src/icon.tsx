@@ -7,7 +7,7 @@ import { Image, StyleProp, TextStyle } from 'react-native';
 import { Feather, Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 
 const FEATHER: Record<string, keyof typeof Feather.glyphMap> = {
-  shuffle: 'shuffle', repeat: 'repeat', list: 'list', search: 'search', 'search-outline': 'search',
+  mic: 'mic', shuffle: 'shuffle', repeat: 'repeat', list: 'list', search: 'search', 'search-outline': 'search',
   'phone-portrait-outline': 'cast',
   'volume-high': 'volume-2', 'volume-low': 'volume-1', 'volume-mute': 'volume-x',
   'home-outline': 'home', home: 'home', 'heart-outline': 'heart', 'albums-outline': 'layers',

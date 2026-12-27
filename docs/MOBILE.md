@@ -52,6 +52,14 @@ separately in the database, with a copy kept on the device so the app opens offl
    Artifacts) and install it on the phone. The Android package is
    `com.chimt4chi.mujik` (see `app.json`).
 
+6. **Voice search.** Understanding what is said uses free models at Vercel's AI Gateway and needs no key: the project's own token does
+   (Vercel > Settings > Security > *Secure Backend Access with OIDC Federation*, on by default). Without it the app still follows
+   plain commands and looks up what was said.
+   Recognising a **hummed tune** needs an [ACRCloud](https://console.acrcloud.com) account: create an *Audio & Video Recognition*
+   project with the *ACRCloud Music* bucket and the engine *Audio Fingerprinting & Cover Song (Humming) Identification*, give Vercel
+   its host, access key and access secret as `ACRCLOUD_HOST`, `ACRCLOUD_ACCESS_KEY` and `ACRCLOUD_ACCESS_SECRET`, then redeploy.
+   The Hum button appears by itself.
+
 ## Everyday use
 
 - **Ship a change to phones:** merge to `main`. The **OTA update** workflow builds the JavaScript and assets, publishes them to the

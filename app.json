@@ -35,7 +35,12 @@
       "bundler": "metro"
     },
     "plugins": [
-      ["expo-audio", { "recordAudioAndroid": false }],
+      ["expo-audio", { "microphonePermission": "Mujik listens when you ask for a song or hum one." }],
+      ["expo-speech-recognition", {
+        "microphonePermission": "Mujik listens when you ask for a song or hum one.",
+        "speechRecognitionPermission": "Mujik turns what you say into words to find your song.",
+        "androidSpeechServicePackages": ["com.google.android.googlequicksearchbox"]
+      }],
       "expo-font",
       "expo-asset",
       "./plugins/withReleaseSigning",

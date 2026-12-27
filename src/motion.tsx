@@ -58,6 +58,8 @@ export function useSwipe(on: { left?: () => void; right?: () => void; down?: () 
   return { x, handlers: pan.panHandlers };
 }
 let still = false;
+/** The device asks for as little movement as possible. */
+export const calm = () => still;
 if (WEB) {
   const ask = typeof window === 'undefined' ? undefined : window.matchMedia?.('(prefers-reduced-motion: reduce)');
   still = !!ask?.matches;

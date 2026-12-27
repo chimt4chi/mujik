@@ -19,6 +19,9 @@ import { actFor, playerAct, press, useKeys } from './src/shortcuts';
 import { Door, useDoor } from './src/door';
 import { SentSong } from './src/SentSong';
 import { ShortcutsHelp } from './src/ShortcutsHelp';
+import { VoiceScreen } from './src/VoiceScreen';
+import { HEARS } from './src/ears';
+import { openVoice } from './src/voice';
 import { MenuItem, SideMenu } from './src/SideMenu';
 import { touched } from './src/attention';
 import { after } from './src/timers';
@@ -268,6 +271,7 @@ const SearchTab = memo(function SearchTab({ free }: { free?: number }) {
           onChangeText={(v) => { setText(v); setRoot(null); offer(v); }}
           placeholder="What do you want to play?" placeholderTextColor={C.faint} returnKeyType="search" style={st.input} ref={searchInput} />
         {!!text && <Pressable accessibilityLabel="Clear search" hitSlop={8} onPress={() => { setText(''); offer(''); setRoot(null); }}><Icon name="close" size={22} color={C.dim} /></Pressable>}
+        {!text && HEARS && <Pressable accessibilityRole="button" accessibilityLabel="Search by voice" hitSlop={10} onPress={() => { Keyboard.dismiss(); openVoice(); }}><Icon name="mic" size={22} color={C.amber} /></Pressable>}
       </View>
       {root?.radio && <Pills items={KINDS} value={kind} onChange={(k) => run(root.title, k)} />}
       {root ? <Browser root={root} /> : text.trim() ? (
@@ -526,7 +530,7 @@ function BottomTabs({ nav, go }: { nav: Nav; go: (n: Partial<Nav>) => void }) {
             if (active && k === 'home') homePage.current?.scrollTo({ y: 0, animated: true });
             else if (active && k === 'search') searchInput.current?.focus();
             else go(k === 'library' && !inLibrary(nav.lib) ? { tab: k, lib: 'favorites' } : { tab: k });
-          }} style={st.tab}>
+          }} onLongPress={k === 'search' && HEARS ? () => openVoice() : undefined} style={st.tab}>
             <Icon name={active ? on : off} size={23} color={active ? C.amber : C.dim} />
             <Text style={{ color: active ? C.amber : C.dim, fontSize: 11, marginTop: 2, fontWeight: '700' }}>{label}</Text>
           </Press>
@@ -576,6 +580,7 @@ function Shell() {
     else if (a === 'liked') go({ tab: 'library', lib: 'favorites' });
     else if (a === 'playlists') go({ tab: 'library', lib: 'playlists' });
     else if (a === 'search') { setPlayerOpen(false); go({ tab: 'search' }); setTimeout(() => searchInput.current?.focus(), 60); }
+    else if (a === 'talk') { if (HEARS) { setPlayerOpen(false); openVoice(); } }
     else if (a === 'lyrics') { if (store.current) store.setLyricsOpen(!store.lyricsOpen); }
     else if (a === 'queue') { if (wide) store.setQueueOpen(!store.queueOpen); else { setPlayerOpen(false); go({ tab: 'library', lib: 'queue' }); } }
     else if (a === 'video') {
@@ -696,6 +701,7 @@ function Shell() {
       {!wide && <PlayerSheet />}
       {!wide && <LyricsModal visible={lyricsOpen} onClose={() => setLyricsOpen(false)} />}
       <SentSong />
+      <VoiceScreen />
       {help && <ShortcutsHelp touch={!wide} onClose={() => setHelp(false)} />}
       {bug && <ReportBug onClose={() => setBug(false)} notify={(m) => peek().notify(m)} />}
       {get && <GetApp onClose={() => setGet(false)} />}

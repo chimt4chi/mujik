@@ -5,7 +5,7 @@ const path = require('path');
 const { AndroidConfig, withAndroidManifest, withDangerousMod, withMainActivity } = require('expo/config-plugins');
 
 const LEANBACK = 'android.intent.category.LEANBACK_LAUNCHER';
-const OPTIONAL = ['android.software.leanback', 'android.hardware.touchscreen', 'android.hardware.screen.portrait', 'android.hardware.faketouch'];
+const OPTIONAL = ['android.software.leanback', 'android.hardware.touchscreen', 'android.hardware.screen.portrait', 'android.hardware.faketouch', 'android.hardware.microphone'];
 
 const withManifest = (config) =>
   withAndroidManifest(config, (cfg) => {

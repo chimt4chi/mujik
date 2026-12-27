@@ -2,7 +2,7 @@ import React, { createContext, useCallback, useEffect, useLayoutEffect, useMemo,
 import { hideVideo, revealVideo, setVideoOpen, useVideoOpen, useVideosOn, videoJumped, videoStarted } from './video';
 import { AppState, DeviceEventEmitter, PermissionsAndroid, Platform } from 'react-native';
 import { API_BASE } from './config';
-import { createAudioPlayer, setAudioModeAsync, useAudioPlayerStatus } from 'expo-audio';
+import { createAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
 import { Credit, Track, YTVideo, audioNow, findAudio, findMusicVideos, foundInstead, getReady, youtubeFind } from './api';
 import { yt, YTEvent } from './yt';
 import { isTV } from './tv';
@@ -16,6 +16,7 @@ import { extendListen, getHistory, loadHistory, recordListen } from './stats';
 import { loadTaste, recordSkip, setLiked, suggestSongs } from './taste';
 import { loadDoc, saveDoc, flushDocs } from './persist';
 import { loadPlaylists } from './playlists';
+import { shareSound } from './sound';
 
 
 type Store = {
@@ -214,7 +215,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     // Must not claim the sound for itself: YouTube's player does, and the silent player losing it looks like a press on pause.
-    setAudioModeAsync({ playsInSilentMode: true, shouldPlayInBackground: true, interruptionMode: 'mixWithOthers' }).catch(() => {});
+    shareSound('mixWithOthers');
     if (Platform.OS === 'android' && !isTV && Number(Platform.Version) >= 33) PermissionsAndroid.request('android.permission.POST_NOTIFICATIONS' as never).catch(() => {}); // lets the player notification show
     loadHistory();
     void loadTaste();
@@ -588,13 +589,13 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         wanted.current = true;
         swapping.current = true;
         silentFor.current = 0;
-        void setAudioModeAsync({ playsInSilentMode: true, shouldPlayInBackground: true, interruptionMode: 'mixWithOthers' }).catch(() => {}); // see above
+        shareSound('mixWithOthers'); // see above
         loopSilence();
         if (lockOn.current) keepAlive.updateLockScreenMetadata(lockMeta(queueRef.current[indexRef.current], favsRef.current)); // show the next song at once
       } catch {}
       return;
     }
-    void setAudioModeAsync({ playsInSilentMode: true, shouldPlayInBackground: true, interruptionMode: ytMode || resumeRef.current || !queueRef.current.length ? 'mixWithOthers' : 'doNotMix' }).catch(() => {});
+    shareSound(ytMode || resumeRef.current || !queueRef.current.length ? 'mixWithOthers' : 'doNotMix');
     const t = queueRef.current[indexRef.current];
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
