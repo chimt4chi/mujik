@@ -15,6 +15,7 @@ import { addFiles, save, savedSize, unsave, useKept, useSaved } from './saved';
 import { canKeep, canPick } from './files';
 import { pushBack } from './back';
 import { after } from './timers';
+import { tapFeedback } from './feedback';
 import { d, isTV } from './tv';
 import { SCRIPT_NAMES, Script } from './translit';
 import { TONGUES, Weights, setTongue, useMeaning } from './meaning';
@@ -159,7 +160,7 @@ export function Heart({ t, size = 20, color = C.dim }: { t: Track; size?: number
     <View>
       {burst > 0 && <Sparks key={burst} size={size * 1.35} done={() => setBurst(0)} />}
       <IconBtn pop label={on ? 'Remove from Liked Songs' : 'Add to Liked Songs'} name={on ? 'heart' : 'heart-outline'} size={size} color={on ? C.green : color}
-        onPress={() => { if (!on) setBurst((n) => n + 1); toggleFav(t); }} />
+        onPress={() => { if (!on) setBurst((n) => n + 1); tapFeedback(true); toggleFav(t); }} />
     </View>
   );
 }
@@ -391,7 +392,7 @@ function useSongMenu(menu: MenuFor | null) {
   const [open, setOpen] = useState(false);
   const [used, setUsed] = useState(false);
   const show = () => { setUsed(true); setOpen(true); };
-  const hold = (touch: boolean) => (!menu ? null : { ...(touch ? { onLongPress: show, delayLongPress: 380 } : null), ...(Platform.OS === 'web' ? { onContextMenu: (e: any) => { e.preventDefault(); show(); } } : null) } as object);
+  const hold = (touch: boolean) => (!menu ? null : { ...(touch ? { onLongPress: () => { tapFeedback(true); show(); }, delayLongPress: 380 } : null), ...(Platform.OS === 'web' ? { onContextMenu: (e: any) => { e.preventDefault(); show(); } } : null) } as object);
   return { show, hold, sheet: used && menu ? <SongMenu {...menu} open={open} onClose={() => setOpen(false)} /> : null };
 }
 /** A row that stands for a song. On a phone, a swipe to the right queues it and one to the left likes it; held down, it opens its menu. */
@@ -400,7 +401,7 @@ function SongPress({ menu, wide, onPress, style, children }: { menu: MenuFor; wi
   const { enqueue, toggleFav, notify } = useStore('enqueue', 'toggleFav', 'notify');
   const { hold, sheet } = useSongMenu(menu);
   const [moved, setMoved] = useState(false); // nothing is drawn behind a row that was never swiped
-  const like = () => { const had = peek().favs.some((f) => f.id === t.id); toggleFav(t); notify(had ? 'Removed from Liked Songs' : 'Added to Liked Songs'); };
+  const like = () => { const had = peek().favs.some((f) => f.id === t.id); tapFeedback(true); toggleFav(t); notify(had ? 'Removed from Liked Songs' : 'Added to Liked Songs'); };
   const swipe = useSwipe({ right: () => enqueue(t), left: like, begin: () => setMoved(true) });
   const row = <Pressable onPressIn={warm(t)} onPress={() => { if (!justSwiped()) onPress(); }} {...hold(!wide)} style={style}>{children}</Pressable>;
   if (wide) return <>{row}{sheet}</>;
@@ -451,7 +452,7 @@ function SongMenu({ t, nowPlaying, onRemove, open, onClose }: MenuFor & { open: 
                 {!nowPlaying && <MenuItem icon="list" label="Add to queue" onPress={() => { enqueue(t); close(); }} />}
                 {!nowPlaying && <MenuItem icon="play-skip-forward" label="Play next" onPress={() => { playNext(t); close(); }} />}
                 <MenuItem icon="add-circle-outline" label="Add to playlist" onPress={() => setView('playlists')} />
-                {!nowPlaying && <MenuItem icon={fav ? 'heart' : 'heart-outline'} label={fav ? 'Remove from Liked Songs' : 'Add to Liked Songs'} onPress={() => { toggleFav(t); close(); }} color={fav ? C.green : C.text} />}
+                {!nowPlaying && <MenuItem icon={fav ? 'heart' : 'heart-outline'} label={fav ? 'Remove from Liked Songs' : 'Add to Liked Songs'} onPress={() => { tapFeedback(true); toggleFav(t); close(); }} color={fav ? C.green : C.text} />}
                 <MenuItem icon="share-outline" label="Share" onPress={() => { if (canDraw) setView('share'); else void handLink(t.title, t.artist, songLink(t)).then(close, close); }} />
                 <DownloadItem t={t} done={done} />
                 <MenuItem icon="thumbs-down-outline" label="Not for me" onPress={() => {
@@ -1023,7 +1024,7 @@ export function PlayButton({ size }: { size: number }) {
   return (
     <View>
       {ring > 0 && <Ring key={ring} size={size} radius={radius} color={C.green} done={() => setRing(0)} />}
-      <Press depth={0.88} accessibilityLabel={playing ? 'Pause' : 'Play'} onPress={() => { if (!playing) setRing((n) => n + 1); togglePlay(); }} style={({ hovered }) => [{
+      <Press depth={0.88} accessibilityLabel={playing ? 'Pause' : 'Play'} onPress={() => { if (!playing) setRing((n) => n + 1); tapFeedback(); togglePlay(); }} style={({ hovered }) => [{
         width: size, height: size, borderRadius: radius, backgroundColor: C.green, alignItems: 'center', justifyContent: 'center',
       }, hovered && { transform: [{ scale: 1.06 }] }]}>
         {slow ? <Loader size={Math.round(size * 0.42)} color="#1A0F14" /> : <Pop k={playing}><Icon name={playing ? 'pause' : 'play'} size={icon} color="#1A0F14" style={playing ? undefined : { marginLeft: size > 50 ? 4 : 2 }} /></Pop>}
@@ -1066,9 +1067,9 @@ export function Transport({ big, spread }: { big?: boolean; /** across the whole
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', ...(spread ? { justifyContent: 'space-between' as const, marginHorizontal: -8 } : { gap: big ? 24 : 16 }) }}>
       <IconBtn name="shuffle" size={big ? 26 : 20} color={shuffle ? C.green : C.dim} onPress={toggleShuffle} />
-      <IconBtn name="play-skip-back" size={sz} color={big ? C.text : C.dim} onPress={prev} />
+      <IconBtn name="play-skip-back" size={sz} color={big ? C.text : C.dim} onPress={() => { tapFeedback(); prev(); }} />
       <PlayButton size={big ? 68 : 36} />
-      <IconBtn name="play-skip-forward" size={sz} color={big ? C.text : C.dim} onPress={next} />
+      <IconBtn name="play-skip-forward" size={sz} color={big ? C.text : C.dim} onPress={() => { tapFeedback(); next(); }} />
       <View>
         <IconBtn name="repeat" size={big ? 26 : 20} color={repeat === 'off' ? C.dim : C.green} onPress={cycleRepeat} />
         {repeat === 'one' && <Text style={{ position: 'absolute', right: -2, top: -2, color: C.green, fontSize: 10, fontWeight: '900' }}>1</Text>}

@@ -3,6 +3,10 @@
 Written for listeners: the update window in the app shows these lines (src/changelog.ts). New lines go under a heading `## Next`,
 which gets its version number when it is committed (scripts/bump-version.mjs). Short sentences, the most interesting one first.
 
+## 1.1.107
+
+- Feel a tap when you play, pause, skip, like a song or hold it to open its menu.
+
 ## 1.1.106
 
 - Swipe right from the left edge to open the menu and swipe left on it to close.

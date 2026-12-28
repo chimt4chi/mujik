@@ -14,6 +14,8 @@ on:
       - app.config.js
       - plugins/**
       - patches/**
+      - modules/**/ios/**
+      - modules/**/expo-module.config.json
       - assets/**
       - .github/workflows/ios-build.yml
       - .github/build-all

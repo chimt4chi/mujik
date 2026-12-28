@@ -20,6 +20,8 @@ on:
       - app.config.js
       - plugins/**
       - patches/**
+      - modules/**/android/**
+      - modules/**/expo-module.config.json
       - assets/**
       - .github/build-all
 
