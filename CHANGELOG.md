@@ -3,6 +3,10 @@
 Written for listeners: the update window in the app shows these lines (src/changelog.ts). New lines go under a heading `## Next`,
 which gets its version number when it is committed (scripts/bump-version.mjs). Short sentences, the most interesting one first.
 
+## 1.1.100
+
+- If a song gets stuck buffering, Mujik tries to continue where it stopped.
+
 ## 1.1.98
 - New Settings page: your account, tastes, music videos, help and updates, all in one place.
 - Choose how lyrics move: Wave, Karaoke, Bounce, Word by word or Calm. You can also change it from the lyrics.

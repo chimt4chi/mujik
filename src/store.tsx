@@ -252,7 +252,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     unwatch.current();
     unwatch.current = after(8000, () => { if (!started.current && curRef.current === song) setWant(false); });
   }, [setWant]);
+  const loadedId = useRef('');
   const loadYt = useCallback((id: string, start = 0) => {
+    loadedId.current = id;
     const cmd = { t: 'load' as const, id, ...(start > 1 ? { start } : {}) };
     unwatch.current();
     started.current = false;
@@ -450,6 +452,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const press = useCallback((on: boolean) => {
     pressedAt.current = Date.now();
     userPaused.current = !on;
+    if (!on && waitAt.current) { unwatch.current(); waitAt.current = 0; }
     setWant(on);
     if (ytModeRef.current) yt.send({ t: on ? 'play' : 'pause' });
     else if (!resolvingRef.current) { if (on) player.play(); else player.pause(); }
@@ -472,7 +475,17 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         if (e.playing === false && !e.ended && e.dur && !userPaused.current && allowResume()) yt.send({ t: 'play' });
         return;
       }
-      if (e.wait) { waitAt.current = Date.now(); return; }
+      if (e.wait) {
+        if (waitAt.current || userPaused.current) return;
+        waitAt.current = Date.now();
+        unwatch.current();
+        unwatch.current = after(12_000, () => {
+          if (!waitAt.current || userPaused.current || !wantRef.current || !ytModeRef.current) return;
+          note('buffering for 12 seconds, reloading at the last position');
+          loadYt(loadedId.current, ytPos.current);
+        });
+        return;
+      }
       if (e.gone) {
         const pos = ytPos.current;
         switching.current = 0;
@@ -490,7 +503,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       if (e.playing) started.current = true;
       if (first && e.start) note(`sound after ${Date.now() - pressedAt.current} ms (YouTube)`);
       if (e.start && waitAt.current && Date.now() - waitAt.current > 300) note(`stood still for ${Date.now() - waitAt.current} ms to load, at ${Math.round(e.pos ?? 0)} s`);
-      if (e.playing !== undefined) waitAt.current = 0;
+      if (e.playing !== undefined || e.pos !== undefined) waitAt.current = 0;
       if (e.error !== undefined) note(`player error ${e.error} for video ${ytIdRef.current}`, true);
       if (e.playing === false && !e.ended && !userPaused.current) note('paused, but not by the listener');
       if (switching.current) {
