@@ -13,6 +13,8 @@ export function ReportBug({ onClose, notify }: { onClose: () => void; notify: (m
   const [area, setArea] = useState<string>(AREAS[0]);
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
+  const mounted = React.useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const [open, setOpen] = useState(false); // what goes along
   const [log] = useState(() => logText(true));
   const [auto, setAuto] = useState(true);
@@ -22,11 +24,22 @@ export function ReportBug({ onClose, notify }: { onClose: () => void; notify: (m
   const send = async () => {
     if (!can) return;
     setSending(true);
-    const how = await sendReport(area, text.trim());
-    setSending(false);
-    if (how === 'refused') return notify('That’s a lot of reports for one day. Try again tomorrow.');
-    notify(how === 'sent' ? 'Thanks! Your report has been sent.' : 'No connection. Your report will be sent later.');
-    onClose();
+    const timer = setTimeout(() => {
+      if (!mounted.current) return;
+      notify('Sending your report in the background…');
+      onClose();
+    }, 1500);
+    try {
+      const how = await sendReport(area, text.trim());
+      if (how === 'refused') return notify('Your report wasn’t accepted. Please try again later.');
+      notify(how === 'sent' ? 'Thanks! Your report has been sent.' : 'Your report was saved and will be sent later.');
+      if (mounted.current) onClose();
+    } catch {
+      notify('Couldn’t save your report. Please try again.');
+    } finally {
+      clearTimeout(timer);
+      setSending(false);
+    }
   };
   return (
     <Modal visible transparent animationType="fade" onRequestClose={onClose}>

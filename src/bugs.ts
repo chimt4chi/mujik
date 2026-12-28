@@ -18,7 +18,13 @@ export function platformText(): string {
 }
 
 const WAITING = 'mujik.reports';
-const post = (r: Outgoing) => authFetch('/api/me/reports', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(r) });
+async function post(r: Outgoing) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 20_000);
+  try {
+    return await authFetch('/api/me/reports', { method: 'POST', signal: controller.signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(r) });
+  } finally { clearTimeout(timer); }
+}
 async function deliver(r: Outgoing): Promise<'sent' | 'later' | 'refused'> {
   try { const a = await post(r); return a.ok ? 'sent' : a.status < 500 && a.status !== 401 ? 'refused' : 'later'; } catch { return 'later'; }
 }
@@ -26,7 +32,16 @@ async function keep(r: Outgoing[]) {
   const had = JSON.parse((await AsyncStorage.getItem(WAITING).catch(() => null)) || '[]') as Outgoing[];
   await AsyncStorage.setItem(WAITING, JSON.stringify([...had, ...r].slice(-10)));
 }
-export async function sendReport(area: string, text: string): Promise<'sent' | 'later' | 'refused'> {
+const pending = new Map<string, Promise<'sent' | 'later' | 'refused'>>();
+export function sendReport(area: string, text: string) {
+  const key = JSON.stringify([area, text]);
+  const existing = pending.get(key);
+  if (existing) return existing;
+  const request = submit(area, text).finally(() => pending.delete(key));
+  pending.set(key, request);
+  return request;
+}
+async function submit(area: string, text: string) {
   const r: Outgoing = { kind: 'report', area, text, log: logText(true), version, platform: platformText() }, how = await deliver(r);
   if (how === 'later') await keep([r]);
   return how;
