@@ -3,16 +3,10 @@
 Written for listeners: the update window in the app shows these lines (src/changelog.ts). New lines go under a heading `## Next`,
 which gets its version number when it is committed (scripts/bump-version.mjs). Short sentences, the most interesting one first.
 
-## 1.1.109
+## 1.1.110
 
 - See the song title, artist and cover while you scroll through lyrics.
-
-## 1.1.108
-
 - The bug report form no longer shows your past reports.
-
-## 1.1.107
-
 - Feel a tap when you play, pause, skip, like a song or hold it to open its menu.
 
 ## 1.1.106
