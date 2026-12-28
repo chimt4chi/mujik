@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, Switch, Text, TextInput, View } from 'react-native';
-import { MyReport, myReports, platformText, sendReport } from './bugs';
+import { platformText, sendReport } from './bugs';
 import { crash, crashesOff, logText, setCrashes } from './log';
 import { Enter, Press } from './motion';
 import { C, F, IconBtn, Pill } from './ui';
@@ -18,8 +18,7 @@ export function ReportBug({ onClose, notify }: { onClose: () => void; notify: (m
   const [open, setOpen] = useState(false); // what goes along
   const [log] = useState(() => logText(true));
   const [auto, setAuto] = useState(true);
-  const [mine, setMine] = useState<MyReport[]>([]);
-  useEffect(() => { void crashesOff().then((off) => setAuto(!off)); myReports().then(setMine).catch(() => {}); }, []);
+  useEffect(() => { void crashesOff().then((off) => setAuto(!off)); }, []);
   const can = text.trim().length > 3 && !sending;
   const send = async () => {
     if (!can) return;
@@ -76,17 +75,6 @@ export function ReportBug({ onClose, notify }: { onClose: () => void; notify: (m
               <Text style={{ flex: 1, color: C.dim, fontSize: 13, lineHeight: 19 }}>Send a log by itself when the app crashes (without your songs)</Text>
               <Switch accessibilityLabel="Send crash logs" value={auto} onValueChange={(on) => { setAuto(on); void setCrashes(on); }} trackColor={{ true: C.green, false: '#4A3D6B' }} thumbColor="#fff" {...({ activeThumbColor: '#fff' } as object)} />
             </View>
-            {mine.length > 0 && (
-              <View style={{ gap: 10 }}>
-                <Text style={{ color: C.amber, fontSize: 13, fontWeight: '800' }}>Your reports</Text>
-                {mine.map((r) => (
-                  <View key={r.id} style={{ flexDirection: 'row', gap: 12 }}>
-                    <Text numberOfLines={2} style={{ flex: 1, color: C.text, fontSize: 14, lineHeight: 19 }}>{r.text}</Text>
-                    <Text style={{ color: r.status === 'fixed' ? C.green : C.dim, fontSize: 13, fontWeight: '700' }}>{r.status === 'fixed' ? `Fixed${r.fixedIn ? ` in ${r.fixedIn}` : ''}` : r.status === 'open' ? 'Received' : 'Closed'}</Text>
-                  </View>
-                ))}
-              </View>
-            )}
           </ScrollView>
         </Pressable>
         </Enter>

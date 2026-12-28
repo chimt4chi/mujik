@@ -8,7 +8,6 @@ import { updateLabel } from './updates';
 
 const version = require('../version.json').version as string;
 type Outgoing = { kind: 'report' | 'crash'; sig?: string; area?: string; text: string; log: string; version: string; platform: string };
-export type MyReport = { id: string; area: string; text: string; status: 'open' | 'fixed' | 'dismissed'; fixedIn: string | null; at: number };
 
 export function platformText(): string {
   const { width, height } = Dimensions.get('window'), size = `${Math.round(width)}×${Math.round(height)}`;
@@ -45,11 +44,6 @@ async function submit(area: string, text: string) {
   const r: Outgoing = { kind: 'report', area, text, log: logText(true), version, platform: platformText() }, how = await deliver(r);
   if (how === 'later') await keep([r]);
   return how;
-}
-export async function myReports(): Promise<MyReport[]> {
-  const r = await authFetch('/api/me/reports');
-  if (!r.ok) throw new Error(`reports ${r.status}`);
-  return (await r.json()).reports;
 }
 
 let busy = false;
