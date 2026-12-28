@@ -1,6 +1,6 @@
 /** Phone: the menu that slides in from the left, with everything that has no place in the tab bar. */
 import React, { useEffect, useState } from 'react';
-import { Animated, Easing, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Animated, Easing, Modal, PanResponder, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Icon } from './icon';
 import { Enter } from './motion';
@@ -20,9 +20,22 @@ function Row({ item, close }: { item: MenuItem; close: () => void }) {
   );
 }
 
+export function menuSwipe(opening: boolean, finish: () => void) {
+  const direction = opening ? 1 : -1;
+  return PanResponder.create({
+    onMoveShouldSetPanResponderCapture: (_, g) =>
+      g.numberActiveTouches === 1 && (!opening || g.x0 <= 40) &&
+      direction * g.dx > 12 && Math.abs(g.dx) > 2 * Math.abs(g.dy),
+    onPanResponderRelease: (_, g) => {
+      if (direction * g.dx >= 55 && Math.abs(g.dx) > 2 * Math.abs(g.dy)) finish();
+    },
+  }).panHandlers;
+}
+
 export function SideMenu({ visible, onClose, name, version, items, foot }: { visible: boolean; onClose: () => void; name: string; version: string; items: MenuItem[]; /** account actions, at the bottom */ foot: MenuItem[] }) {
   const insets = useSafeAreaInsets();
   const [x] = useState(() => new Animated.Value(0)); // 0 = off the left edge, 1 = open
+  const swipe = React.useMemo(() => menuSwipe(false, onClose), [onClose]);
   const [shown, setShown] = useState(false);
   if (visible && !shown) setShown(true);
   useEffect(() => {
@@ -36,7 +49,7 @@ export function SideMenu({ visible, onClose, name, version, items, foot }: { vis
       <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(8,5,14,0.62)', opacity: x }]}>
         <Pressable accessibilityLabel="Close menu" onPress={onClose} style={{ flex: 1 }} />
       </Animated.View>
-      <Animated.View style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: '82%', maxWidth: 320, backgroundColor: '#1F1830', borderTopRightRadius: 28, borderBottomRightRadius: 28,
+      <Animated.View {...swipe} style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: '82%', maxWidth: 320, backgroundColor: '#1F1830', borderTopRightRadius: 28, borderBottomRightRadius: 28,
         paddingTop: insets.top + 16, paddingBottom: insets.bottom + 12, paddingHorizontal: 12, transform: [{ translateX: x.interpolate({ inputRange: [0, 1], outputRange: [-330, 0] }) }] }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 12, paddingBottom: 18 }}>
           <View style={{ width: 48, height: 48, borderRadius: 24, backgroundColor: C.green, alignItems: 'center', justifyContent: 'center' }}>

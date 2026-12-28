@@ -3,6 +3,10 @@
 Written for listeners: the update window in the app shows these lines (src/changelog.ts). New lines go under a heading `## Next`,
 which gets its version number when it is committed (scripts/bump-version.mjs). Short sentences, the most interesting one first.
 
+## 1.1.105
+
+- Swipe right from the left edge to open the menu and swipe left on it to close.
+
 ## 1.1.104
 
 - Your most recently liked songs now appear first.

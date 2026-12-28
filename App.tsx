@@ -24,7 +24,7 @@ import { ShortcutsHelp } from './src/ShortcutsHelp';
 import { VoiceScreen } from './src/VoiceScreen';
 import { HEARS } from './src/ears';
 import { openVoice } from './src/voice';
-import { MenuItem, SideMenu } from './src/SideMenu';
+import { MenuItem, menuSwipe, SideMenu } from './src/SideMenu';
 import { touched } from './src/attention';
 import { after } from './src/timers';
 import { VideoScreen } from './src/VideoScreen';
@@ -419,11 +419,11 @@ function Screen({ children, style }: { children: React.ReactNode; style?: object
 }
 
 /** Phone: the menu button and the logo. */
-function TopBar({ nav, go, onGet }: { nav: Nav; go: (n: Partial<Nav>) => void; onGet: () => void }) {
+function TopBar({ nav, go, onGet, open, setOpen }: { open: boolean; setOpen: (value: boolean) => void; nav: Nav; go: (n: Partial<Nav>) => void; onGet: () => void }) {
   const { auth } = useAuth();
   const favs = usePick((s) => s.favs);
   const saved = useSaved();
-  const [open, setOpen] = useState(false);
+
   const page = (label: string, icon: IconName, lib: Lib, note?: string): MenuItem => ({ label, icon, note, on: nav.tab === 'library' && nav.lib === lib, press: () => go({ tab: 'library', lib }) });
   return (
     <View style={st.topBar}>
@@ -483,6 +483,8 @@ function Shell() {
   useEffect(() => { void showPrefs(setPrefs); }, []);
   const onEditTastes = useCallback(() => setEditing(true), []);
   const wide = useWide();
+  const [open, setOpen] = useState(false);
+  const swipe = useMemo(() => menuSwipe(true, () => setOpen(true)), []);
   const [nav, setNav] = useState<Nav>({ tab: 'home', lib: 'favorites' });
   const { navReq, clearNav, lyricsOpen, setLyricsOpen, queueOpen, setQueueOpen } = useStore('navReq', 'clearNav', 'lyricsOpen', 'setLyricsOpen', 'queueOpen', 'setQueueOpen');
   const [help, setHelp] = useState(false), [bug, setBug] = useState(false), [get, setGet] = useState(askedForApp);
@@ -577,9 +579,9 @@ function Shell() {
     else go({ tab: 'search' });
   }, [navReq]);
   const main = (
-    <View style={[st.main, !wide && { borderRadius: 0 }]}>
+    <View {...(!wide && !open ? swipe : {})} style={[st.main, !wide && { borderRadius: 0 }]}>
       <Glow />
-      {!wide && <TopBar nav={nav} go={go} onGet={onGet} />}
+      {!wide && <TopBar open={open} setOpen={setOpen} nav={nav} go={go} onGet={onGet} />}
       <View style={{ flex: 1 }}>
         {/* keep tabs mounted so results survive tab switches */}
         <Pane on={nav.tab === 'home'}><HomeTab go={go} prefs={prefs ?? NO_PREFS} onEdit={onEditTastes} onGet={onGet} /></Pane>
