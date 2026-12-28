@@ -1271,7 +1271,15 @@ export function LyricsView({ onClose, withControls, fullscreen, onToggleFull }: 
   const [c1, c2] = duskPair(current.title);
   return (
     <View style={{ flex: 1, backgroundColor: C.bg, overflow: 'hidden', borderRadius: withControls ? 0 : 28 }}>
-      <View style={{ position: 'absolute', top: 12, right: 12, zIndex: 2, flexDirection: 'row', alignItems: 'center', gap: 4, padding: 4, borderRadius: 999, backgroundColor: 'rgba(31,24,48,0.85)' }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingVertical: 10 }}>
+        <Art uri={current.art} seed={current.title} by={current.artist} size={42} radius={8} />
+        <View accessible accessibilityLabel={`${current.title}, ${current.artist}`} style={{ flex: 1, minWidth: 0 }}>
+          <Text numberOfLines={1} style={{ color: C.text, fontSize: 16, fontWeight: '800' }}>{current.title}</Text>
+          <Text numberOfLines={1} style={{ color: C.dim, fontSize: 13, marginTop: 2 }}>{current.artist}</Text>
+        </View>
+        <IconBtn name="close" label="Close" size={24} color={C.text} onPress={onClose} />
+      </View>
+      <View style={{ flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'center', gap: 4, paddingHorizontal: 8, paddingBottom: 6 }}>
         {(scripts.length > 1 || lines.length > 0) && (
           <Pressable accessibilityRole="button" accessibilityLabel="Lyrics options" hitSlop={6} onPress={() => setAsking(true)}
             style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 6, height: 40, paddingHorizontal: 12, borderRadius: 999, backgroundColor: 'rgba(247,241,255,0.08)', opacity: pressed ? 0.6 : 1 })}>
@@ -1288,7 +1296,6 @@ export function LyricsView({ onClose, withControls, fullscreen, onToggleFull }: 
         )}
         {!!data && <IconBtn name="share-outline" label="Share the lyrics" size={20} color={C.text} onPress={() => { if (canDraw) setShare(active); else void handLink(current.title, current.artist, songLink(current)).catch(() => {}); }} />}
         {onToggleFull && <IconBtn name={fullscreen ? 'contract-outline' : 'expand-outline'} size={22} color={C.text} onPress={onToggleFull} />}
-        <IconBtn name="close" label="Close" size={24} color={C.text} onPress={onClose} />
       </View>
       <View style={{ flex: 1, minHeight: 0 }}>
         <Drift colors={[c1, c2]} />
@@ -1302,7 +1309,7 @@ export function LyricsView({ onClose, withControls, fullscreen, onToggleFull }: 
         {failed ? <EmptyState icon="reader-outline" title="Couldn’t load the lyrics" text="Check your connection. Trying again…" /> : data === undefined ? <LinesGhost />
           : !data ? <EmptyState icon="reader-outline" title="No lyrics found" text="We couldn’t find lyrics for this song." />
           : (
-            <ScrollView key={current.id} ref={scroll} {...hands} scrollEventThrottle={16} contentContainerStyle={{ paddingHorizontal: 18, paddingTop: 68, paddingBottom: 320, maxWidth: 780, width: '100%', alignSelf: 'center' }} showsVerticalScrollIndicator={false}>
+            <ScrollView key={current.id} ref={scroll} {...hands} scrollEventThrottle={16} contentContainerStyle={{ paddingHorizontal: 18, paddingTop: 18, paddingBottom: 320, maxWidth: 780, width: '100%', alignSelf: 'center' }} showsVerticalScrollIndicator={false}>
               {lines.length > 0 ? lines.map((l, i) => {
                 return <LyricRow key={i} i={i} text={l.text} meaning={meaning?.[i]} weights={weights[i] ?? NO_WEIGHTS} on={i === active} start={l.t - offset} span={(lines[i + 1]?.t ?? l.t + 6) - l.t} pace={pace} words={l.words} ends={l.ends} act={act} />;
               }) : (
