@@ -132,7 +132,8 @@ function useFocusMemory(active: boolean) {
 
 function Home({ prefs, active }: { prefs: Prefs; active: boolean }) {
   const mine = useTasteShelves(prefs), because = useBecause(), forYou = useForYou(), often = useOften();
-  const favs = usePick((s) => s.favs);
+  const liked = usePick((s) => s.favs);
+  const favs = useMemo(() => [...liked].reverse(), [liked]);
   const [more, setMore] = useState<Shelves>([]);
   useEffect(() => {
     let live = true;
@@ -221,7 +222,8 @@ function DetailPage({ page, go }: { page: Detail; go: Go }) {
 }
 
 function Liked({ go }: { go: Go }) {
-  const favs = usePick((s) => s.favs);
+  const liked = usePick((s) => s.favs);
+  const favs = useMemo(() => [...liked].reverse(), [liked]);
   return <SongList title="Liked songs" tracks={favs} empty="Songs you like show up here." go={go} />;
 }
 function Playlists({ go }: { go: Go }) {

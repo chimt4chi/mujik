@@ -156,7 +156,7 @@ const HomeTab = memo(function HomeTab({ go, prefs, onEdit, onGet }: { go: (n: Pa
       {(mine ?? []).map((m) => <React.Fragment key={m.title}>{shelf(m.title, m.tracks)}</React.Fragment>)}
       {ready && shelf('Trending indie tracks', auTop)}
       {ready && shelf('Popular worldwide this week', lbTop)}
-      {favs.length > 0 && shelf('Your liked songs', favs)}
+      {favs.length > 0 && shelf('Your liked songs', [...favs].reverse())}
       {ready && quick.length === 0 && <HomeGhost />}
       <Press onPress={() => go({ tab: 'search' })} style={st.cta}>
         <Text style={{ color: '#1A0F14', fontWeight: '800' }}>Find something to play</Text>
@@ -333,7 +333,7 @@ const LibraryTab = memo(function LibraryTab({ lib, go }: { lib: Lib; go: (n: Par
   const favs = usePick((s) => s.favs), queue = usePick((s) => (lib === 'queue' ? s.queue : NO_SONGS));
   const root = useMemo<Page | null>(() => {
     if (lib === 'stats') return null;
-    if (lib === 'favorites') return { title: 'Liked Songs', keep: lib, load: async () => ({ tracks: favs }) };
+    if (lib === 'favorites') return { title: 'Liked Songs', keep: lib, load: async () => ({ tracks: [...favs].reverse() }) };
     if (lib === 'downloads') return { title: 'Downloads', keep: lib, header: <DownloadsHead onFind={() => go({ tab: 'search', free: Date.now() })} />, load: async () => ({ tracks: saved }) };
     if (lib === 'queue') return { title: 'Queue', keep: lib, load: async () => ({ tracks: queue }) };
     if (lib === 'playlists') return { title: 'Playlists', live: true, keep: lib, header: <NewPlaylistBox />, load: async () => ({ playlists: getPlaylists().map((p) => ({ id: 'local:' + p.id, title: p.name, note: `${p.tracks.length} ${p.tracks.length === 1 ? 'song' : 'songs'}` })) }) };
