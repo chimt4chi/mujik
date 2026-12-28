@@ -1153,10 +1153,14 @@ function glide(view: unknown, to: number): boolean {
   return true;
 }
 /** Keeps the line being sung in view with one slow, even movement. Scrolling by hand is left alone for a few seconds. */
-function useFollow() {
+function useFollow(trackId?: string) {
   const scroll = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const room = useRef(useWindowDimensions().height * 0.7), at = useRef(0), byHand = useRef(0), frame = useRef(0);
   useEffect(() => () => cancelAnimationFrame(frame.current), []);
+  useEffect(() => {
+    cancelAnimationFrame(frame.current);
+    byHand.current = at.current = 0;
+  }, [trackId]);
   const follow = useCallback((lineY: number, now?: boolean) => {
     if (!now && Date.now() - byHand.current < 4000) return;
     const to = Math.max(0, lineY - Math.max(90, room.current * 0.34)), from = at.current;
@@ -1233,7 +1237,7 @@ export function LyricsView({ onClose, withControls, fullscreen, onToggleFull }: 
   const { data, failed, lines, offset, nudgeKey, active, refresh, scripts, script, written } = useLyrics();
   const { to, weights, meaning, state, same } = useMeaning(written);
   const pace = useMemo(() => paceOf(lines), [lines]);
-  const { scroll, follow, hands } = useFollow();
+  const { scroll, follow, hands } = useFollow(current?.id);
   const [asking, setAsking] = useState(false); // which language
   const [share, setShare] = useState<number | null>(null); // the line a picture is made from
   const ys = useRef<number[]>([]);
@@ -1297,7 +1301,7 @@ export function LyricsView({ onClose, withControls, fullscreen, onToggleFull }: 
         {failed ? <EmptyState icon="reader-outline" title="Couldn’t load the lyrics" text="Check your connection. Trying again…" /> : data === undefined ? <LinesGhost />
           : !data ? <EmptyState icon="reader-outline" title="No lyrics found" text="We couldn’t find lyrics for this song." />
           : (
-            <ScrollView ref={scroll} {...hands} scrollEventThrottle={16} contentContainerStyle={{ paddingHorizontal: 18, paddingTop: 68, paddingBottom: 320, maxWidth: 780, width: '100%', alignSelf: 'center' }} showsVerticalScrollIndicator={false}>
+            <ScrollView key={current.id} ref={scroll} {...hands} scrollEventThrottle={16} contentContainerStyle={{ paddingHorizontal: 18, paddingTop: 68, paddingBottom: 320, maxWidth: 780, width: '100%', alignSelf: 'center' }} showsVerticalScrollIndicator={false}>
               {lines.length > 0 ? lines.map((l, i) => {
                 return <LyricRow key={i} i={i} text={l.text} meaning={meaning?.[i]} weights={weights[i] ?? NO_WEIGHTS} on={i === active} start={l.t - offset} span={(lines[i + 1]?.t ?? l.t + 6) - l.t} pace={pace} words={l.words} ends={l.ends} act={act} />;
               }) : (
