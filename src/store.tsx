@@ -145,7 +145,7 @@ function loopSilence() {
 if (keepAlive) keepAlive.loop = true;
 /** Buttons on the lock screen besides play/pause and the seek bar (next and previous need an APK built with patches/expo-audio). */
 const LOCK_BUTTONS = { showNextTrack: true, showPreviousTrack: true, showSeekForward: false, showSeekBackward: false };
-type RemoteCommand = { action: 'next' | 'previous' | 'play' | 'pause' | 'like' | 'seek'; position?: number | null };
+type RemoteCommand = { action: 'next' | 'previous' | 'play' | 'pause' | 'like' | 'seek' | 'callStarted' | 'callEnded'; position?: number | null };
 const onRemote = (p: typeof player, fn: (c: RemoteCommand) => void) => (p as any).addListener('remoteCommand', fn) as { remove: () => void };
 /** `liked` draws the heart button, filled or not (APKs built before it was added ignore it). */
 const lockMeta = (t: Track | undefined, favs: Track[]) => ({
@@ -275,6 +275,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     });
   }, [offerPlay]);
 
+  const resumeAfterCall = useRef(false);
   const playAt = useCallback(async function run(i: number, startAt = 0): Promise<void> {
     const q = queueRef.current;
     if (i < 0 || i >= q.length) return;
@@ -286,6 +287,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     // A song whose recording is known starts to load now, before anything is drawn.
     const known = audioNow(t);
     note(`play “${t.title}”, ${t.artist} (${t.id})${known ? '' : ', to be looked up'}`, true);
+    resumeAfterCall.current = false;
     userPaused.current = false;
     pressedAt.current = Date.now();
     curRef.current = t;
@@ -451,6 +453,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   /** Play or pause: shown at once, and done as soon as the player can. */
   const press = useCallback((on: boolean) => {
     pressedAt.current = Date.now();
+    resumeAfterCall.current = false;
     userPaused.current = !on;
     if (!on && waitAt.current) { unwatch.current(); waitAt.current = 0; }
     setWant(on);
@@ -693,6 +696,17 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     };
     const subs = [onRemote(player, skip)];
     if (keepAlive) subs.push(onRemote(keepAlive, (c) => {
+      if (c.action === 'callStarted') {
+        if (wantRef.current && !userPaused.current && !resumeRef.current) {
+          press(false);
+          resumeAfterCall.current = true;
+        }
+        return;
+      }
+      if (c.action === 'callEnded') {
+        if (resumeAfterCall.current) press(true);
+        return;
+      }
       skip(c);
       if (c.action === 'play' && resumeRef.current) return void playAt(indexRef.current, resumeRef.current.pos); // left over from before a restart
       if (!ytModeRef.current || resumeRef.current) return;

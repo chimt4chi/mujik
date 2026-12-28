@@ -3,6 +3,10 @@
 Written for listeners: the update window in the app shows these lines (src/changelog.ts). New lines go under a heading `## Next`,
 which gets its version number when it is committed (scripts/bump-version.mjs). Short sentences, the most interesting one first.
 
+## 1.1.101
+
+- On Android 12 and newer, music pauses for calls and resumes when the call ends.
+
 ## 1.1.100
 
 - If a song gets stuck buffering, Mujik tries to continue where it stopped.

@@ -375,3 +375,32 @@ index 0f68a52..acbecea 100644
    func pause() {
      ref.pause()
    }
+diff --git a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioModule.kt b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioModule.kt
+--- a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioModule.kt
++++ b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioModule.kt
+@@ -50,3 +50,4 @@
+   private lateinit var audioManager: AudioManager
++  private var removeCallListener: (() -> Unit)? = null
+   private val context: Context
+     get() = appContext.reactContext ?: throw Exceptions.ReactContextLost()
+@@ -393,4 +394,15 @@
+     OnCreate {
+       audioManager = appContext.reactContext?.getSystemService(Context.AUDIO_SERVICE) as AudioManager
++      if (android.os.Build.VERSION.SDK_INT >= 31) {
++        val listener = AudioManager.OnModeChangedListener { mode ->
++          val action = when (mode) {
++            AudioManager.MODE_NORMAL -> "callEnded"
++            else -> "callStarted"
++          }
++          players.values.forEach { it.remoteCommand(action) }
++        }
++        audioManager.addOnModeChangedListener(context.mainExecutor, listener)
++        removeCallListener = { audioManager.removeOnModeChangedListener(listener) }
++      }
+       context.registerReceiver(ringerModeReceiver, IntentFilter(AudioManager.RINGER_MODE_CHANGED_ACTION))
+     }
+@@ -523,2 +535,4 @@
+     OnDestroy {
++      removeCallListener?.invoke()
++      removeCallListener = null
+       context.unregisterReceiver(ringerModeReceiver)
