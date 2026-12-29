@@ -31,3 +31,17 @@ Keep source URLs server-side.
 
 Run `node scripts/test-song-downloads.mjs` from the project root to verify conversion
 with a local test tone on port 18787.
+
+## Vercel deployment
+
+The Vercel build runs scripts/export-songs.mjs after Expo export. For a small
+public catalog, set MUJIK_SOURCES in the Vercel production environment to the
+JSON mapping above and redeploy. Only use trusted URLs for recordings approved
+for public redistribution. Each build downloads and converts the whole catalog.
+The resulting MP3s are public, including on retained deployment URLs. Removing
+an entry from a future build does not revoke earlier copies.
+
+Leave EXPO_PUBLIC_SONG_DOWNLOAD_URL unset for this mode. Mujik reads
+/song-files/catalog.json on its existing API origin and uses Audius for other
+tracks. An empty array means no tracks are configured. A separate Node service
+is only needed if you prefer on-demand conversion.

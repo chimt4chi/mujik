@@ -4,7 +4,15 @@
     "iad1"
   ],
   "installCommand": "npm ci",
-  "buildCommand": "npm run build:web",
+  "buildCommand": "npm run build:web && node scripts/export-songs.mjs",
+  "headers": [
+    { "source": "/song-files/:path*", "headers": [
+      { "key": "Access-Control-Allow-Origin", "value": "*" }
+    ] },
+    { "source": "/song-files/:id.mp3", "headers": [
+      { "key": "Content-Disposition", "value": "attachment" }
+    ] }
+  ],
   "outputDirectory": "dist",
   "git": {
     "deploymentEnabled": {
@@ -33,7 +41,7 @@
       "destination": "/api/[...path]"
     },
     {
-      "source": "/((?!api/).*)",
+      "source": "/((?!api/|song-files/).*)",
       "destination": "/index.html"
     }
   ]

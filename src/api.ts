@@ -1124,6 +1124,18 @@ let giveaways: Promise<Track[]> | null = null;
 /** `keep`: an ordinary MP3, for playing in the app. `file`: what the artist put up, often a studio file many times that size. */
 export type Download = { keep: string; file: string };
 const downloads = new Map<string, Promise<Download | null>>();
+let catalog: Promise<Set<string>> | undefined;
+async function publishedSongs() {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 3000);
+  try {
+    const response = await fetch(`${API_BASE}/song-files/catalog.json`, { signal: controller.signal });
+    if (!response.ok) throw Error('Catalog unavailable');
+    return new Set<string>(await response.json());
+  } finally {
+    clearTimeout(timeout);
+  }
+}
 /**
  * Check the operator's catalog before falling back to artist-enabled Audius downloads.
  */
@@ -1133,6 +1145,18 @@ export function downloadLink(t: Track): Promise<Download | null> {
     hit = (async () => {
       const base = process.env.EXPO_PUBLIC_SONG_DOWNLOAD_URL?.replace(/\/+$/, '');
       const id = t.yt || t.id;
+      if (!base && /^[\w-]{11}$/.test(id)) {
+        try {
+          catalog ??= publishedSongs();
+          if ((await catalog).has(id)) {
+            const url = `${API_BASE}/song-files/${id}.mp3`;
+            return { keep: url, file: url };
+          }
+        } catch {
+          catalog = undefined;
+          downloads.delete(t.id);
+        }
+      }
       if (base && /^[\w-]{11}$/.test(id)) {
         const url = `${base}/${id}.mp3`;
         const controller = new AbortController();
