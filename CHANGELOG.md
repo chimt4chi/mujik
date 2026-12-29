@@ -3,6 +3,10 @@
 Written for listeners: the update window in the app shows these lines (src/changelog.ts). New lines go under a heading `## Next`,
 which gets its version number when it is committed (scripts/bump-version.mjs). Short sentences, the most interesting one first.
 
+## 1.1.111
+
+- You can save more songs for offline listening when their artists share a download through Mujik.
+
 ## 1.1.110
 
 - See the song title, artist and cover while you scroll through lyrics.

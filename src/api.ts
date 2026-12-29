@@ -1125,13 +1125,28 @@ let giveaways: Promise<Track[]> | null = null;
 export type Download = { keep: string; file: string };
 const downloads = new Map<string, Promise<Download | null>>();
 /**
- * Link that saves the artist's own file of a song, or null. Only Audius offers files, and only for songs whose artist
- * turned downloads on; songs that play through YouTube have none unless the same artist also shares them on Audius.
+ * Check the operator's catalog before falling back to artist-enabled Audius downloads.
  */
 export function downloadLink(t: Track): Promise<Download | null> {
   let hit = downloads.get(t.id);
   if (!hit) {
     hit = (async () => {
+      const base = process.env.EXPO_PUBLIC_SONG_DOWNLOAD_URL?.replace(/\/+$/, '');
+      const id = t.yt || t.id;
+      if (base && /^[\w-]{11}$/.test(id)) {
+        const url = `${base}/${id}.mp3`;
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 3000);
+        try {
+          const response = await fetch(url, { method: 'HEAD', signal: controller.signal });
+          if (response.status === 200) return { keep: url, file: url };
+          if (response.status !== 404) downloads.delete(t.id);
+        } catch {
+          downloads.delete(t.id);
+        } finally {
+          clearTimeout(timer);
+        }
+      }
       let a: any;
       if (t.id.startsWith('audius:')) {
         const r = await fetch(`${AUDIUS}/tracks/${t.id.slice(7)}?${AUDIUS_APP}`);
