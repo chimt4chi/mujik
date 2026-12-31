@@ -1,6 +1,7 @@
 /**
  * Mujik on a television. Made for cheap TVs with little memory: one page is mounted at a time, rows only draw what is near the
- * screen, covers are asked for in the size they are shown, there are no gradients or shadows, and only the page that opens and the cover that has the focus move. Pages read
+ * screen, covers are asked for in the size they are shown, and only the page that opens and the cover that has the focus move. The glass is
+ * see-through without a blur or shadows, over one ready-made picture. Pages read
  * single values out of the store (usePick) instead of being drawn again at each change.
  */
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -45,7 +46,11 @@ const NO_PREFS: Prefs = { languages: [], genres: [], artists: [] };
 const NOTHING: Track = { id: '', title: '', artist: '', album: '', art: '', ms: 0 };
 
 /* ---------- Pieces ---------- */
-const Cover = memo(function Cover({ uri, size, title, by, round, radius = 10 }: { uri?: string; size: number; title: string; by?: string; round?: boolean; radius?: number }) {
+/** A pane of glass, and one the remote points at. */
+const GLASS = 'rgba(255,255,255,0.08)', EDGE = 'rgba(255,255,255,0.16)', LIT = 'rgba(255,255,255,0.2)', INK = '#1A0F14';
+/** Fills the screen, also the part that `screen` leaves free. */
+const Evening = () => <Image source={require('../assets/evening.jpg')} resizeMode="stretch" fadeDuration={0} style={[StyleSheet.absoluteFill, { width: '100%', height: '100%' }]} />;
+const Cover = memo(function Cover({ uri, size, title, by, round, radius = 16 }: { uri?: string; size: number; title: string; by?: string; round?: boolean; radius?: number }) {
   const [bad, setBad] = useState('');
   const [found, setFound] = useState('');
   const missing = !uri || bad === uri;
@@ -61,27 +66,29 @@ const Cover = memo(function Cover({ uri, size, title, by, round, radius = 10 }: 
   return <View style={[box, { alignItems: 'center', justifyContent: 'center' }]}><Icon name={round ? 'person' : 'musical-notes'} size={d(size * 0.35)} color={C.faint} /></View>;
 });
 
-function Button({ label, icon, onPress, grab, on }: { label: string; icon?: IconName; onPress: () => void; grab?: boolean; on?: boolean }) {
+/** `main`: what most people come for, in coral; `on`: chosen, in amber. */
+function Button({ label, icon, onPress, grab, on, main }: { label: string; icon?: IconName; onPress: () => void; grab?: boolean; on?: boolean; main?: boolean }) {
+  const ink = (f: boolean) => (f || main ? INK : on ? C.onAmber : C.text);
   return (
-    <Focusable label={label} onPress={onPress} grab={grab} style={[st.button, on && { backgroundColor: C.green }]} focused={{ backgroundColor: C.text }}>
+    <Focusable label={label} onPress={onPress} grab={grab} style={[st.button, on && { backgroundColor: C.amber, borderColor: C.amber }, main && { backgroundColor: C.green, borderColor: C.green }]} focused={{ backgroundColor: C.text }}>
       {(f) => <>
-        {!!icon && <Icon name={icon} size={d(16)} color={f || on ? '#1A0F14' : C.text} />}
-        <Text style={{ color: f || on ? '#1A0F14' : C.text, fontSize: d(14), fontWeight: '700' }}>{label}</Text>
+        {!!icon && <Icon name={icon} size={d(16)} color={ink(f)} />}
+        <Text style={{ color: ink(f), fontSize: d(14), fontWeight: '700' }}>{label}</Text>
       </>}
     </Focusable>
   );
 }
 const Note = ({ children }: { children: string }) => <Text style={{ color: C.dim, fontSize: d(15), padding: d(16) }}>{children}</Text>;
 
-const CARD = 124, GAP = 10;
+const CARD = 140, GAP = 8;
 type CardItem = { key: string; title: string; sub: string; art: string; by?: string; round?: boolean; open: () => void };
 const TvCard = memo(function TvCard({ c, grab, onFocus }: { c: CardItem; grab: boolean; onFocus: (key: string) => void }) {
   return (
-    <Focusable label={`${c.title}, ${c.sub}`} onPress={c.open} grab={grab} onFocus={() => onFocus(c.key)} style={{ width: d(CARD), padding: d(5), marginRight: d(GAP) }} focused={{ backgroundColor: C.cardHover }}>
+    <Focusable label={`${c.title}, ${c.sub}`} onPress={c.open} grab={grab} onFocus={() => onFocus(c.key)} style={{ width: d(CARD), padding: d(5), marginRight: d(GAP), borderRadius: d(24) }} focused={{ backgroundColor: LIT }}>
       {(on) => <>
-        <Zoom on={on}><Cover uri={c.art} size={CARD - 14} title={c.title} by={c.by} round={c.round} /></Zoom>
-        <Text numberOfLines={1} style={{ color: C.text, fontSize: d(13), fontWeight: '700', marginTop: d(6) }}>{c.title}</Text>
-        <Text numberOfLines={1} style={{ color: C.dim, fontSize: d(11) }}>{c.sub}</Text>
+        <Zoom on={on}><Cover uri={c.art} size={CARD - 14} title={c.title} by={c.by} round={c.round} radius={18} /></Zoom>
+        <Text numberOfLines={1} style={{ color: C.text, fontSize: d(13), fontWeight: '700', marginTop: d(6), paddingHorizontal: d(3) }}>{c.title}</Text>
+        <Text numberOfLines={1} style={{ color: C.dim, fontSize: d(11), paddingHorizontal: d(3) }}>{c.sub}</Text>
       </>}
     </Focusable>
   );
@@ -96,7 +103,7 @@ const Row = memo(function Row({ title, items, grab, onFocus }: { title: string; 
     </View>
   );
 });
-const ROW = 204, HELLO = 48; // the greeting above them
+const ROW = 218, HELLO = 48; // the greeting above them
 const songCards = (row: string, tracks: Track[], made: boolean): CardItem[] => tracks.slice(0, 20).map((t, i) => ({
   key: `${row}|${t.id}|${i}`, title: t.title, sub: t.artist, art: t.art, by: t.artist, open: () => { peek().playList(tracks, i, made); },
 }));
@@ -162,12 +169,17 @@ function Home({ prefs, active }: { prefs: Prefs; active: boolean }) {
 /** Only the row that holds the button hears about it, so the others are not drawn again. */
 const rowGrab = (key: string | null, items: CardItem[]) => (key && items.some((x) => x.key === key) ? key : null);
 
-const LINE = 54;
-const SongLine = memo(function SongLine({ t, i, play, grab }: { t: Track; i: number; play: (i: number) => void; grab?: boolean }) {
+const LINE = 56;
+/** Rows of a list are one pane: only its outer corners are large. */
+const line = (first: boolean, last: boolean) => ({
+  height: d(LINE), flexDirection: 'row', alignItems: 'center', gap: d(12), paddingHorizontal: d(10), marginBottom: d(2), backgroundColor: 'rgba(255,255,255,0.06)', borderRadius: 0,
+  borderTopLeftRadius: d(first ? 22 : 7), borderTopRightRadius: d(first ? 22 : 7), borderBottomLeftRadius: d(last ? 22 : 7), borderBottomRightRadius: d(last ? 22 : 7),
+}) as const;
+const SongLine = memo(function SongLine({ t, i, last, play, grab }: { t: Track; i: number; last: boolean; play: (i: number) => void; grab?: boolean }) {
   const on = usePick((s) => s.current?.id === t.id);
   return (
-    <Focusable label={`${t.title}, ${t.artist}`} onPress={() => play(i)} grab={grab} style={{ height: d(LINE), flexDirection: 'row', alignItems: 'center', gap: d(12), paddingHorizontal: d(8) }} focused={{ backgroundColor: C.cardHover }}>
-      <Cover uri={t.art} size={40} title={t.title} by={t.artist} />
+    <Focusable label={`${t.title}, ${t.artist}`} onPress={() => play(i)} grab={grab} style={line(i === 0, last)} focused={{ backgroundColor: LIT }}>
+      <Cover uri={t.art} size={42} radius={12} title={t.title} by={t.artist} />
       <View style={{ flex: 1, minWidth: 0 }}>
         <Text numberOfLines={1} style={{ color: on ? C.green : C.text, fontSize: d(15), fontWeight: '700' }}>{t.title}</Text>
         <Text numberOfLines={1} style={{ color: C.dim, fontSize: d(12) }}>{t.artist}</Text>
@@ -184,7 +196,7 @@ function SongList({ title, tracks, albums, empty, go, pick, extra }: { extra?: R
       <Text numberOfLines={1} style={st.title}>{title}</Text>
       {tracks.length > 0 ? (
         <View style={{ flexDirection: 'row', gap: d(10), marginBottom: d(10) }}>
-          <Button grab label="Play" icon="play" onPress={() => { if (peek().shuffle) peek().toggleShuffle(); play(0); }} />
+          <Button grab main label="Play" icon="play" onPress={() => { if (peek().shuffle) peek().toggleShuffle(); play(0); }} />
           <Button label="Shuffle" icon="shuffle" onPress={() => { if (!peek().shuffle) peek().toggleShuffle(); play(Math.floor(Math.random() * tracks.length)); }} />
           {extra}
         </View>
@@ -192,7 +204,7 @@ function SongList({ title, tracks, albums, empty, go, pick, extra }: { extra?: R
     </View>
   );
   return (
-    <FlatList data={tracks} keyExtractor={(t, i) => t.id + i} renderItem={({ item, index }) => <SongLine t={item} i={index} play={play} />}
+    <FlatList data={tracks} keyExtractor={(t, i) => t.id + i} renderItem={({ item, index }) => <SongLine t={item} i={index} last={index === tracks.length - 1} play={play} />}
       ListHeaderComponent={head} ListFooterComponent={cards.length ? <View style={{ marginTop: d(16) }}><Row title="Albums" items={cards} grab={null} onFocus={noop} /></View> : undefined}
       initialNumToRender={8} maxToRenderPerBatch={5} windowSize={5} showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: d(30) }} />
   );
@@ -231,8 +243,8 @@ function Playlists({ go }: { go: Go }) {
   return (
     <FlatList data={lists} keyExtractor={(p) => p.id} ListHeaderComponent={<Text style={st.title}>Playlists</Text>} ListEmptyComponent={<Note>Playlists you make on your phone or computer show up here.</Note>}
       renderItem={({ item: p, index }) => (
-        <Focusable grab={index === 0} label={p.name} onPress={() => go.open({ title: p.name, load: async () => ({ tracks: p.tracks }) })} style={{ height: d(LINE), flexDirection: 'row', alignItems: 'center', gap: d(12), paddingHorizontal: d(8) }} focused={{ backgroundColor: C.cardHover }}>
-          <Cover uri={p.tracks[0]?.art} size={40} title={p.name} />
+        <Focusable grab={index === 0} label={p.name} onPress={() => go.open({ title: p.name, load: async () => ({ tracks: p.tracks }) })} style={line(index === 0, index === lists.length - 1)} focused={{ backgroundColor: LIT }}>
+          <Cover uri={p.tracks[0]?.art} size={42} radius={12} title={p.name} />
           <Text numberOfLines={1} style={{ flex: 1, color: C.text, fontSize: d(15), fontWeight: '700' }}>{p.name}</Text>
           <Text style={{ color: C.dim, fontSize: d(12) }}>{p.tracks.length} {p.tracks.length === 1 ? 'song' : 'songs'}</Text>
         </Focusable>
@@ -244,8 +256,8 @@ function Playlists({ go }: { go: Go }) {
 const LETTERS = [...'abcdefghijklmnopqrstuvwxyz1234567890'];
 const KeyCap = memo(function KeyCap({ label, say, wide, grab, press }: { label: string; say?: string; wide?: number; grab?: boolean; press: (k: string) => void }) {
   return (
-    <Focusable label={say || label} grab={grab} onPress={() => press(label)} style={{ width: d((wide || 1) * 38 + ((wide || 1) - 1) * 4), height: d(34), alignItems: 'center', justifyContent: 'center', backgroundColor: C.panel, borderRadius: d(7) }} focused={{ backgroundColor: C.text }}>
-      {(on) => <Text style={{ color: on ? '#1A0F14' : C.text, fontSize: d(label.length > 1 ? 12 : 16), fontWeight: '700' }}>{label}</Text>}
+    <Focusable label={say || label} grab={grab} onPress={() => press(label)} style={{ width: d((wide || 1) * 38 + ((wide || 1) - 1) * 4), height: d(34), alignItems: 'center', justifyContent: 'center', backgroundColor: GLASS, borderRadius: d(12) }} focused={{ backgroundColor: C.text }}>
+      {(on) => <Text style={{ color: on ? INK : C.text, fontSize: d(label.length > 1 ? 12 : 16), fontWeight: '700' }}>{label}</Text>}
     </Focusable>
   );
 });
@@ -330,7 +342,7 @@ function Search({ go, active }: { go: Go; active: boolean }) {
           <Keys onChange={type} active={active} />
           <View style={{ flex: 1, gap: d(2) }}>
             {words.map((w) => (
-              <Focusable key={w} label={`Search ${w}`} onPress={() => run(w)} style={{ height: d(38), justifyContent: 'center', paddingHorizontal: d(12) }} focused={{ backgroundColor: C.cardHover }}>
+              <Focusable key={w} label={`Search ${w}`} onPress={() => run(w)} style={{ height: d(40), justifyContent: 'center', paddingHorizontal: d(16), borderRadius: d(20), backgroundColor: 'rgba(255,255,255,0.05)' }} focused={{ backgroundColor: LIT }}>
                 <Text numberOfLines={1} style={{ color: C.text, fontSize: d(16), fontWeight: '600' }}>{w}</Text>
               </Focusable>
             ))}
@@ -345,45 +357,64 @@ function Search({ go, active }: { go: Go; active: boolean }) {
 function Account({ go }: { go: Go }) {
   const { auth } = useAuth();
   const { devices } = useConnect();
-  const [msg, setMsg] = useState(''), [bug, setBug] = useState(false);
+  const [msg, setMsg] = useState(''), [bug, setBug] = useState(false), [asked, setAsked] = useState(false);
   const videos = useVideosOn(), look = useLook();
+  const rows: [string, IconName, string, () => void][] = [
+    ['Your tastes', 'options-outline', 'Change', go.tastes],
+    ['Videos', 'videocam-outline', videos ? 'On' : 'Off', () => setVideosOn(!videos)],
+    ['Lyrics animation', 'text-outline', LOOKS[look].name, () => setLook(LOOK_KEYS[(LOOK_KEYS.indexOf(look) + 1) % LOOK_KEYS.length])],
+    ['Check for updates', 'cloud-download-outline', appVersion, () => { setMsg('Checking…'); void checkNow().then(setMsg); }],
+    ['Report a bug', 'flag-outline', '', () => { setAsked(true); setBug(!bug); }],
+    ['Sign out', 'log-out-outline', '', () => { void signOut(); }],
+  ];
+  const send = (a: string) => { setBug(false); setMsg('Sending…'); void sendReport(a, `Reported on the TV: ${a}`).then((how) => setMsg(how === 'sent' ? 'Thanks! Your report has been sent.' : how === 'later' ? 'No connection. Your report will be sent later.' : 'That’s a lot of reports for one day. Try again tomorrow.')); };
+  const small = { color: C.dim, fontSize: d(13), lineHeight: d(19) };
   return (
-    <View style={{ flex: 1, gap: d(10) }}>
+    <View style={{ flex: 1 }}>
       <Text style={st.title}>Settings</Text>
-      <Text style={{ color: C.text, fontSize: d(18), fontWeight: '700' }}>{userLabel(auth?.user)}</Text>
-      <Text style={{ color: C.dim, fontSize: d(13) }}>Mujik {appVersion} · {updateLabel()}</Text>
-      <Text style={{ color: C.dim, fontSize: d(13), maxWidth: d(560), lineHeight: d(19) }}>
-        {devices.length ? `Also signed in: ${devices.map((x) => x.name).join(', ')}. Open the devices list there to control this TV.` : 'Sign in with the same account on your phone to use it as the remote: pick songs there and play them on this TV.'}
-      </Text>
-      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: d(10), marginTop: d(8) }}>
-        <Button grab label="Edit tastes" icon="options-outline" onPress={go.tastes} />
-        <Button label={`Videos: ${videos ? 'on' : 'off'}`} icon="videocam-outline" onPress={() => setVideosOn(!videos)} />
-        <Button label={`Lyrics animation: ${LOOKS[look].name}`} icon="text-outline" onPress={() => setLook(LOOK_KEYS[(LOOK_KEYS.indexOf(look) + 1) % LOOK_KEYS.length])} />
-        <Button label="Check for updates" icon="cloud-download-outline" onPress={() => { setMsg('Checking…'); void checkNow().then(setMsg); }} />
-        <Button label="Report a bug" icon="flag-outline" onPress={() => setBug(!bug)} />
-        <Button label="Sign out" icon="log-out-outline" onPress={() => { void signOut(); }} />
+      <View style={{ flex: 1, flexDirection: 'row', gap: d(22) }}>
+        <View style={{ width: d(350) }}>
+          {rows.map(([label, icon, value, act], i) => (
+            <Focusable key={label} grab={!bug && i === (asked ? 4 : 0)} label={value ? `${label}: ${value}` : label} onPress={act} style={line(i === 0, i === rows.length - 1)} focused={{ backgroundColor: LIT }}>
+              <Icon name={icon} size={d(20)} color={C.amber} />
+              <Text numberOfLines={1} style={{ flex: 1, color: C.text, fontSize: d(15), fontWeight: '700' }}>{label}</Text>
+              <Text style={{ color: C.dim, fontSize: d(13) }}>{value}</Text>
+            </Focusable>
+          ))}
+          {!!msg && <Text style={{ color: C.amber, fontSize: d(14), marginTop: d(10), paddingHorizontal: d(10) }}>{msg}</Text>}
+        </View>
+        <View style={{ flex: 1, gap: d(12) }}>
+          {bug ? (
+            <View style={[st.pane, st.words]}>
+              <Text style={{ color: C.text, fontSize: d(18), fontFamily: F.displayB }}>What doesn’t work?</Text>
+              <Text style={small}>What the TV did last goes along, including the songs you played. To write more, use “Report a bug” on your phone.</Text>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: d(8), marginTop: d(6) }}>{AREAS.filter((a) => a !== 'Downloads').map((a, i) => <Button key={a} grab={i === 0} label={a} onPress={() => send(a)} />)}</View>
+            </View>
+          ) : (
+            <>
+              <View style={[st.pane, st.words]}>
+                <Text numberOfLines={1} style={{ color: C.text, fontSize: d(18), fontFamily: F.displayB }}>{userLabel(auth?.user)}</Text>
+                <Text style={small}>{devices.length ? `Also signed in: ${devices.map((x) => x.name).join(', ')}. Open the devices list there to control this TV.` : 'Sign in with the same account on your phone to use it as the remote: pick songs there and play them on this TV.'}</Text>
+              </View>
+              <View style={[st.pane, st.words]}>
+                <Text style={small}>On the remote: red likes the song, green opens the lyrics, {videos ? 'yellow the video, ' : ''}blue search. Channel up and down change the song.</Text>
+                <Text style={small}>On a keyboard: Space plays, Ctrl ◀ ▶ changes the song, F likes, L lyrics, {videos ? 'V video, ' : ''}Q queue, / search.</Text>
+              </View>
+              <View style={{ flex: 1 }} />
+              <Text style={{ color: C.dim, fontSize: d(10), lineHeight: d(14) }}>{DISCLAIMER.map(([, text]) => text).join(' ')}</Text>
+            </>
+          )}
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}><Signature /><Text style={{ color: C.faint, fontSize: d(11) }}>{updateLabel()}</Text></View>
+        </View>
       </View>
-      {bug && (
-        <>
-          <Text style={{ color: C.text, fontSize: d(15), marginTop: d(6) }}>What doesn’t work? What the TV did last goes along, including the songs you played. To write more, use “Report a bug” on your phone.</Text>
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: d(10) }}>
-            {AREAS.filter((a) => a !== 'Downloads').map((a) => <Button key={a} label={a} onPress={() => { setBug(false); setMsg('Sending…'); void sendReport(a, `Reported on the TV: ${a}`).then((how) => setMsg(how === 'sent' ? 'Thanks! Your report has been sent.' : how === 'later' ? 'No connection. Your report will be sent later.' : 'That’s a lot of reports for one day. Try again tomorrow.')); }} />)}
-          </View>
-        </>
-      )}
-      {!!msg && <Text style={{ color: C.amber, fontSize: d(14) }}>{msg}</Text>}
-      <Text style={{ color: C.dim, fontSize: d(13), lineHeight: d(20), marginTop: d(8) }}>
-        On the remote: red likes the song, green opens the lyrics, {videos ? 'yellow the video, ' : ''}blue search. Channel up and down change the song.{'\n'}
-        On a keyboard: Space plays, Ctrl ◀ ▶ changes the song, Shift ◀ ▶ skips 10 seconds, F likes, L lyrics, {videos ? 'V video, ' : ''}Q queue, / search.
-      </Text>
-      <View style={{ flex: 1 }} />
-      {!bug && <Text style={{ color: C.dim, fontSize: d(11), lineHeight: d(16), maxWidth: d(760) }}>{DISCLAIMER.map(([, text]) => text).join(' ')}</Text>}
-      <Signature style={{ alignSelf: 'flex-start' }} />
     </View>
   );
 }
 
-function Tastes({ initial, onDone }: { initial: Prefs | null; onDone: (p: Prefs) => void }) {
+function Tastes({ initial, onDone, onBack }: { initial: Prefs | null; onDone: (p: Prefs) => void; /** leaves without a change */ onBack?: () => void }) {
+  const back = useRef(onBack), can = !!onBack;
+  useEffect(() => { back.current = onBack; });
+  useEffect(() => (can ? pushBack(() => back.current?.()) : undefined), [can]);
   const [p, setP] = useState(initial || NO_PREFS);
   const flip = (k: 'languages' | 'genres', v: string) => setP((x) => ({ ...x, [k]: x[k].includes(v) ? x[k].filter((y) => y !== v) : [...x[k], v] }));
   const group = (title: string, k: 'languages' | 'genres', all: string[]) => (
@@ -396,10 +427,11 @@ function Tastes({ initial, onDone }: { initial: Prefs | null; onDone: (p: Prefs)
   );
   return (
     <View style={{ flex: 1, backgroundColor: C.bg, paddingHorizontal: d(48), paddingVertical: d(27), justifyContent: 'center' }}>
+      <Evening />
       <Text style={st.title}>What do you like to listen to?</Text>
       {group('Languages', 'languages', LANGUAGES)}
       {group('Genres & moods', 'genres', GENRES)}
-      <View style={{ flexDirection: 'row', gap: d(10), marginTop: d(12) }}><Button label="Done" icon="checkmark" onPress={() => onDone(p)} /></View>
+      <View style={{ flexDirection: 'row', gap: d(10), marginTop: d(12) }}><Button main label="Save" icon="checkmark" onPress={() => onDone(p)} />{can && <Button label="Cancel" onPress={() => back.current?.()} />}</View>
     </View>
   );
 }
@@ -444,7 +476,7 @@ function Lines({ onOpen }: { onOpen: () => void }) {
   const at = Math.max(0, active);
   return (
     <View style={{ gap: d(6) }}>
-      <Focusable label="Open the lyrics" onPress={onOpen} style={{ gap: d(6), paddingHorizontal: d(10), paddingVertical: d(6), marginLeft: d(-12) }} focused={{ backgroundColor: C.card }}>
+      <Focusable label="Open the lyrics" onPress={onOpen} style={{ gap: d(6), paddingHorizontal: d(10), paddingVertical: d(6), marginLeft: d(-12), borderRadius: d(20) }} focused={{ backgroundColor: 'rgba(255,255,255,0.12)' }}>
       {[-1, 0, 1, 2].map((k) => {
         const l = lines[at + k];
         const on = at + k === active;
@@ -460,7 +492,7 @@ function Lines({ onOpen }: { onOpen: () => void }) {
 }
 const LyricRow = memo(function LyricRow({ i, text, meaning, weights, on, picked, start, span, pace, words, ends, put }: { i: number; text: string; meaning?: string; weights: Weights; on: boolean; picked: boolean; start: number; span: number; pace: number; words?: number[]; ends?: number; put: (i: number, y: number, h: number) => void }) {
   return (
-    <View onLayout={(e) => put(i, e.nativeEvent.layout.y, e.nativeEvent.layout.height)} style={{ flexDirection: 'row', paddingHorizontal: d(12), paddingVertical: d(7), borderRadius: d(12), borderWidth: d(2), borderColor: picked ? C.text : 'transparent', backgroundColor: picked ? C.cardHover : 'transparent' }}>
+    <View onLayout={(e) => put(i, e.nativeEvent.layout.y, e.nativeEvent.layout.height)} style={{ flexDirection: 'row', paddingHorizontal: d(12), paddingVertical: d(7), borderRadius: d(20), borderWidth: d(2), borderColor: picked ? C.text : 'transparent', backgroundColor: picked ? LIT : 'transparent' }}>
       <SungLine text={text} meaning={meaning} weights={weights} on={on} start={start} span={span} pace={pace} words={words} ends={ends} size={d(25)} line={d(33)} rest={picked ? 1 : undefined} />
     </View>
   );
@@ -532,7 +564,7 @@ function RoundBtn({ icon, label, onPress, on: active, quiet, one }: { icon: Icon
   return (
     <Focusable label={label} onPress={onPress} style={{ width: d(48), height: d(48), borderRadius: d(24), alignItems: 'center', justifyContent: 'center' }} focused={{ backgroundColor: C.text }}>
       {(on) => {
-        const color = active ? (on ? '#D93F2E' : C.green) : on ? '#1A0F14' : quiet ? C.dim : C.text;
+        const color = active ? (on ? '#D93F2E' : C.green) : on ? INK : quiet ? C.dim : C.text;
         return <>
           <Icon name={icon} size={d(quiet ? 22 : 28)} color={color} />
           {one && <Text style={{ position: 'absolute', right: d(7), top: d(5), color, fontSize: d(10), fontWeight: '900' }}>1</Text>}
@@ -559,7 +591,7 @@ function PlayHere() {
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: d(12), marginBottom: d(16) }}>
       <Text numberOfLines={1} style={{ color: C.mint, fontSize: d(15), fontWeight: '700', flexShrink: 1 }}>{remote.state?.playing ? 'Playing' : 'Paused'} on {remote.name}</Text>
-      <Focusable label="Play on this TV" onPress={playHere} style={{ backgroundColor: C.card, borderRadius: d(20), paddingHorizontal: d(16), paddingVertical: d(8) }}>
+      <Focusable label="Play on this TV" onPress={playHere} style={{ backgroundColor: GLASS, borderColor: EDGE, borderRadius: d(20), paddingHorizontal: d(16), paddingVertical: d(8) }} focused={{ backgroundColor: LIT }}>
         <Text style={{ color: C.text, fontSize: d(14), fontWeight: '700' }}>Play on this TV</Text>
       </Focusable>
     </View>
@@ -589,8 +621,16 @@ function ShareCode({ t, onClose }: { t: Track; onClose: () => void }) {
     </View>
   );
 }
-/** The song's colours behind the page, out to the edges of the screen. */
-const Backdrop = ({ title }: { title: string }) => <LinearGradient pointerEvents="none" colors={[softPair(title, 0.38)[0], C.bg]} locations={[0, 0.85]} style={{ position: 'absolute', top: -d(27), bottom: -d(27), left: -d(40), right: -d(40) }} />;
+/** The song's colours behind the page, out to the edges of the screen: its cover, small and blurred once, or else two colours of its own. */
+const Backdrop = memo(function Backdrop({ t }: { t: Track }) {
+  return (
+    <View pointerEvents="none" renderToHardwareTextureAndroid style={{ position: 'absolute', top: -d(27), bottom: -d(27), left: -d(40), right: -d(40), backgroundColor: C.bg, overflow: 'hidden' }}>
+      {t.art ? <Image source={{ uri: artAt(t.art, 120) }} blurRadius={Platform.OS === 'web' ? d(40) : 12} resizeMode="cover" fadeDuration={0} style={{ position: 'absolute', left: -d(60), right: -d(60), top: -d(60), bottom: -d(60), opacity: 0.6 }} />
+        : <LinearGradient colors={softPair(t.title, 0.6)} style={StyleSheet.absoluteFill} />}
+      <LinearGradient colors={['rgba(24,8,30,0.3)', 'rgba(24,8,30,0.8)']} style={StyleSheet.absoluteFill} />
+    </View>
+  );
+});
 function Player({ go, active, lyrics, setLyrics }: { go: Go; active: boolean; lyrics: boolean; setLyrics: (on: boolean) => void }) {
   const t = usePick((s) => s.current), hasVideo = usePick((s) => s.hasVideo);
   const liked = useLiked(t ?? NOTHING), shuffle = usePick((s) => s.shuffle), repeat = usePick((s) => s.repeat);
@@ -598,13 +638,13 @@ function Player({ go, active, lyrics, setLyrics }: { go: Go; active: boolean; ly
   const [code, setCode] = useState<Track | null>(null); // the song whose code is shown
   if (!t) return <Note>Nothing is playing. Press Back and pick a song.</Note>;
   if (video) return <Video />;
-  if (lyrics) return <><Backdrop title={t.title} /><LyricsPage key={t.id} onClose={() => setLyrics(false)} /></>;
-  if (code) return <><Backdrop title={code.title} /><ShareCode t={code} onClose={() => setCode(null)} /></>;
+  if (lyrics) return <><Backdrop t={t} /><LyricsPage key={t.id} onClose={() => setLyrics(false)} /></>;
+  if (code) return <><Backdrop t={code} /><ShareCode t={code} onClose={() => setCode(null)} /></>;
   return (
     <View style={{ flex: 1, justifyContent: 'space-between' }}>
-      <Backdrop title={t.title} />
+      <Backdrop t={t} />
       <View style={{ flexDirection: 'row', gap: d(32), flex: 1, alignItems: 'center' }}>
-        <Enter key={t.id} tv y={0} scale={0.92} ms={260}><Cover uri={t.art} size={250} radius={20} title={t.title} by={t.artist} /></Enter>
+        <Enter key={t.id} tv y={0} scale={0.92} ms={260}><Cover uri={t.art} size={256} radius={36} title={t.title} by={t.artist} /></Enter>
         <View style={{ flex: 1, minWidth: 0 }}>
           <Text numberOfLines={2} style={{ color: C.text, fontSize: d(32), lineHeight: d(38), fontFamily: F.display }}>{t.title}</Text>
           <Text numberOfLines={1} style={{ color: C.dim, fontSize: d(17), marginTop: d(4), marginBottom: d(22) }}>{t.artist}</Text>
@@ -612,9 +652,10 @@ function Player({ go, active, lyrics, setLyrics }: { go: Go; active: boolean; ly
           <Lines onOpen={() => setLyrics(true)} />
         </View>
       </View>
+      <View style={[st.pane, { borderRadius: d(38), paddingHorizontal: d(18), paddingTop: d(4), paddingBottom: d(8), marginHorizontal: d(-8) }]}>
       <SeekBar />
       {/* as on the computer's player bar: what belongs to the song on the left, what opens something on the right, Play in the very middle */}
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: d(14), marginTop: d(8) }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: d(14), marginTop: d(9) }}>
         <View style={st.side}>
           <RoundBtn quiet icon={liked ? 'heart' : 'heart-outline'} label={liked ? 'Unlike' : 'Like'} on={liked} onPress={() => peek().toggleFav(t)} />
           <RoundBtn quiet icon="reader-outline" label="Lyrics" onPress={() => setLyrics(true)} />
@@ -629,6 +670,7 @@ function Player({ go, active, lyrics, setLyrics }: { go: Go; active: boolean; ly
           <RoundBtn quiet icon="share-outline" label="Share" onPress={() => setCode(t)} />
           <RoundBtn quiet icon="list" label="Queue" onPress={() => go.open(UP_NEXT)} />
         </View>
+      </View>
       </View>
     </View>
   );
@@ -672,18 +714,18 @@ const TABS: [Tab, string, IconName][] = [['home', 'Home', 'home-outline'], ['sea
 const Rail = memo(function Rail({ tab, setTab, player }: { tab: Tab; setTab: (t: Tab) => void; player: () => void }) {
   const t = usePick((s) => s.current), playing = usePick((s) => s.playing);
   return (
-    <View style={{ width: d(92), alignItems: 'center', gap: d(4) }}>
-      <AppMark size={d(36)} style={{ marginBottom: d(10) }} />
+    <View style={[st.pane, { width: d(100), alignItems: 'center', gap: d(3), borderRadius: d(34), paddingVertical: d(14), marginLeft: d(-8) }]}>
+      <AppMark size={d(36)} style={{ marginBottom: d(8) }} />
       {TABS.map(([k, label, icon]) => (
-        <Focusable key={k} label={label} onPress={() => setTab(k)} style={st.tab} focused={{ backgroundColor: C.cardHover }}>
-          <Icon name={icon} size={d(20)} color={tab === k ? C.amber : C.dim} />
-          <Text style={{ color: tab === k ? C.amber : C.dim, fontSize: d(11), fontWeight: '700' }}>{label}</Text>
+        <Focusable key={k} label={label} onPress={() => setTab(k)} style={st.tab} focused={{ backgroundColor: LIT }}>
+          <View style={[st.dot, tab === k && { backgroundColor: C.amber }]}><Icon name={icon} size={d(19)} color={tab === k ? C.onAmber : C.dim} /></View>
+          <Text style={{ color: tab === k ? C.text : C.dim, fontSize: d(11), fontWeight: '700' }}>{label}</Text>
         </Focusable>
       ))}
       <View style={{ flex: 1 }} />
       {!!t && (
-        <Focusable label={`Now playing: ${t.title}`} onPress={player} style={{ width: d(84), padding: d(4), alignItems: 'center' }} focused={{ backgroundColor: C.cardHover }}>
-          <Cover key={t.id} uri={t.art} size={56} title={t.title} by={t.artist} />
+        <Focusable label={`Now playing: ${t.title}`} onPress={player} style={{ width: d(84), padding: d(4), alignItems: 'center', borderRadius: d(22) }} focused={{ backgroundColor: LIT }}>
+          <Cover key={t.id} uri={t.art} size={56} radius={16} title={t.title} by={t.artist} />
           <Text numberOfLines={1} style={{ color: playing ? C.green : C.dim, fontSize: d(10), fontWeight: '700', marginTop: d(4) }}>{playing ? 'Playing' : 'Paused'}</Text>
         </Focusable>
       )}
@@ -767,10 +809,11 @@ function Frame() {
     return true;
   });
   if (prefs === undefined) return <View style={{ flex: 1, backgroundColor: C.bg }} />;
-  if (prefs === null || editing) return <Tastes initial={prefs} onDone={(p) => { setPrefs(p); savePrefs(p); setEditing(false); }} />;
+  if (prefs === null || editing) return <Tastes initial={prefs} onDone={(p) => { setPrefs(p); savePrefs(p); setEditing(false); }} onBack={prefs ? () => setEditing(false) : undefined} />;
   const base = !top;
   return (
     <View style={{ flex: 1, backgroundColor: C.bg }}>
+      {!inPlayer && <Evening />}
       {/* the page underneath stays as it was, hidden, so Back returns to the same spot */}
       <View style={[st.screen, { flexDirection: 'row', gap: d(20) }, !base && st.hidden]}>
         <Rail tab={tab} setTab={setTab} player={player} />
@@ -803,7 +846,7 @@ export function TVLogin() {
     try { await signIn(id, pw); } catch (e: any) { setErr(e?.message || 'Couldn’t sign in.'); setBusy(false); }
   };
   const row = (k: 'id' | 'pw', label: string, value: string, hint: string) => (
-    <Focusable label={label} onPress={() => setField(k)} style={{ backgroundColor: C.panel, padding: d(12), gap: d(4) }} focused={{ backgroundColor: C.cardHover }}>
+    <Focusable label={label} onPress={() => setField(k)} style={{ backgroundColor: GLASS, borderColor: field === k ? C.amber : EDGE, borderRadius: d(20), paddingVertical: d(10), paddingHorizontal: d(16), gap: d(4) }} focused={{ backgroundColor: LIT }}>
       <Text style={{ color: field === k ? C.amber : C.dim, fontSize: d(11), fontWeight: '800' }}>{label}{field === k ? ' · typing here' : ''}</Text>
       <Text numberOfLines={1} style={{ color: value ? C.text : C.faint, fontSize: d(17), fontWeight: '600' }}>{value || hint}</Text>
     </Focusable>
@@ -811,6 +854,7 @@ export function TVLogin() {
   return (
     <View style={[st.screen, { flex: 1, backgroundColor: C.bg, flexDirection: 'row', alignItems: 'center', gap: d(48) }]}>
       <StatusBar hidden />
+      <Evening />
       <Keys onChange={field === 'id' ? setId : setPw} extra={['@', '.', '_', '-', '+', '@gmail.com']} />
       <View style={{ flex: 1, gap: d(12) }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: d(12) }}><AppMark size={d(44)} /><Text style={{ color: C.text, fontSize: d(30), fontFamily: F.display }}>Sign in to Mujik</Text></View>
@@ -819,7 +863,7 @@ export function TVLogin() {
         {row('pw', 'PASSWORD', pw.replace(/./g, '•'), 'Password')}
         <Text style={{ color: C.faint, fontSize: d(12), minHeight: d(17) }}>{note}</Text>
         {!!err && <Text style={{ color: '#ff6b6b', fontSize: d(14) }}>{err}</Text>}
-        <View style={{ flexDirection: 'row' }}><Button label={busy ? 'Signing in…' : 'Continue'} on={!!id.trim() && !!pw} onPress={() => { void submit(); }} /></View>
+        <View style={{ flexDirection: 'row' }}><Button label={busy ? 'Signing in…' : 'Continue'} main={!!id.trim() && !!pw} onPress={() => { void submit(); }} /></View>
         <Signature style={{ alignSelf: 'flex-start', marginTop: d(10) }} />
         <Text style={{ color: C.dim, fontSize: d(11), lineHeight: d(16) }}>{SHORT}</Text>
       </View>
@@ -833,9 +877,12 @@ const st = StyleSheet.create({
   hidden: { display: 'none' },
   title: { color: C.text, fontSize: d(30), fontFamily: F.display, marginBottom: d(10) },
   rowTitle: { color: C.text, fontSize: d(17), fontFamily: F.displayB, marginBottom: d(6) },
-  button: { flexDirection: 'row', alignItems: 'center', gap: d(8), height: d(38), paddingHorizontal: d(16), borderRadius: d(19), backgroundColor: C.cardHover },
-  tab: { width: d(84), height: d(50), alignItems: 'center', justifyContent: 'center', gap: d(3) },
-  box: { flexDirection: 'row', alignItems: 'center', gap: d(10), height: d(44), paddingHorizontal: d(16), marginBottom: d(14), borderRadius: d(14), backgroundColor: C.panel },
+  button: { flexDirection: 'row', alignItems: 'center', gap: d(8), height: d(40), paddingHorizontal: d(17), borderRadius: d(20), borderWidth: d(1), borderColor: EDGE, backgroundColor: GLASS },
+  pane: { backgroundColor: GLASS, borderWidth: d(1), borderColor: EDGE },
+  tab: { width: d(84), height: d(54), alignItems: 'center', justifyContent: 'center', gap: d(2), borderRadius: d(20) },
+  dot: { width: d(50), height: d(28), borderRadius: d(14), alignItems: 'center', justifyContent: 'center' },
+  box: { flexDirection: 'row', alignItems: 'center', gap: d(10), height: d(44), paddingHorizontal: d(16), marginBottom: d(14), borderRadius: d(22), backgroundColor: GLASS, borderWidth: d(1), borderColor: EDGE },
+  words: { borderRadius: d(26), paddingHorizontal: d(20), paddingVertical: d(14), gap: d(6) },
   time: { color: C.dim, fontSize: d(12), width: d(40) },
   side: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: d(12) },
 });

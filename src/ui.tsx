@@ -37,23 +37,21 @@ import { addToPlaylist, createPlaylist, deletePlaylist, getPlaylists, removeFrom
 
 /* ---------- Theme ---------- */
 export const C = {
-  // TVs keep their own, darker ones
-  ...(isTV ? { bg: '#15101E', panel: '#1F1830', card: '#1F1830', cardHover: '#2B2142', row: '#2B2142', dim: '#A99DC4', faint: '#7F7399' }
-    : { bg: '#1B0F26', panel: '#271734', card: '#2C1B39', cardHover: '#432D54', row: '#33203F', dim: '#CDBFE0', faint: '#9C8CB3' }),
+  bg: '#1B0F26', panel: '#271734', card: '#2C1B39', cardHover: '#432D54', row: '#33203F', dim: '#CDBFE0', faint: '#9C8CB3',
   text: '#F7F1FF',
   green: '#FF6B5B', // coral: the main accent (name kept so every screen follows)
   amber: '#FFB547',
   mint: '#5CE0C0',
   pink: '#FF7EB6',
   onAmber: '#3A2100',
-  /** the played part of the wave */ wave: isTV ? '#FF6B5B' : '#FFE7DF',
-  rest: isTV ? '#4A3D6B' : 'rgba(255,255,255,0.3)',
+  /** the played part of the wave */ wave: '#FFE7DF',
+  rest: 'rgba(255,255,255,0.3)',
 };
 export const F = { display: 'BricolageGrotesque_800ExtraBold', displayB: 'BricolageGrotesque_700Bold' };
 const DUSK: [string, string][] = [['#FF6B5B', '#7A3BFF'], ['#FFB547', '#FF6B5B'], ['#6FB6FF', '#B79CFF'], ['#5CE0C0', '#2A6BFF'], ['#FF7EB6', '#FFB547'], ['#B79CFF', '#FF7EB6'], ['#6FB6FF', '#5CE0C0'], ['#FF6B5B', '#FFB547']];
 export const duskPair = (seed: string) => DUSK[hash(seed) % DUSK.length];
 /** The same two colours sunk into the background, for large surfaces (cards, tiles, covers) that would glare at full strength. */
-export const sink = (hex: string, keep: number) => '#' + [1, 3, 5].map((i) => Math.round(parseInt(hex.slice(i, i + 2), 16) * keep + parseInt((isTV ? ['15', '10', '1E'] : ['1B', '0F', '26'])[(i - 1) / 2], 16) * (1 - keep)).toString(16).padStart(2, '0')).join('');
+export const sink = (hex: string, keep: number) => '#' + [1, 3, 5].map((i) => Math.round(parseInt(hex.slice(i, i + 2), 16) * keep + parseInt(['1B', '0F', '26'][(i - 1) / 2], 16) * (1 - keep)).toString(16).padStart(2, '0')).join('');
 export const softPair = (seed: string, keep = 0.45): [string, string] => { const [a, b] = duskPair(seed); return [sink(a, keep), sink(b, keep * 0.7)]; };
 const NATIVE = Platform.OS !== 'web';
 export const useWide = () => useWindowDimensions().width >= 900;
