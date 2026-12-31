@@ -1366,7 +1366,7 @@ export function LyricsView({ onClose, withControls, fullscreen, onToggleFull }: 
             <ScrollView key={current.id} ref={scroll} {...hands} style={FADE} scrollEventThrottle={16} contentContainerStyle={{ paddingHorizontal: 18, paddingTop: 18, paddingBottom: Math.max(120, Math.round(tall / 2)), maxWidth: 780, width: '100%', alignSelf: 'center' }} showsVerticalScrollIndicator={false}>
               {lines.length > 0 ? lines.map((l, i) => {
                 return <LyricRow key={i} i={i} text={l.text} meaning={meaning?.[i]} weights={weights[i] ?? NO_WEIGHTS} on={i === active} start={l.t - offset} span={(lines[i + 1]?.t ?? l.t + 6) - l.t} pace={pace} words={l.words} ends={l.ends} act={act} />;
-              }) : (
+              }).concat(data.source ? [<Text key="source" style={{ color: C.dim, fontSize: 12, marginTop: 20, marginHorizontal: 14 }}>{`Lyrics from ${data.source}`}</Text>] : []) : (
                 <>
                   <Text style={{ color: C.amber, fontSize: 12, fontWeight: '800', letterSpacing: 1.2, marginBottom: 14, marginHorizontal: 14 }}>NOT TIME-SYNCED FOR THIS VERSION</Text>
                   <Text style={{ color: 'rgba(247,241,255,0.85)', fontSize: 22, fontFamily: F.displayB, lineHeight: 36, marginHorizontal: 14 }}>{data.plain}</Text>

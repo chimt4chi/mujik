@@ -708,7 +708,7 @@ async function lb(path: string, opts: { token?: string; body?: unknown } = {}): 
 export type LyricLine = { t: number; text: string; words?: number[]; ends?: number };
 /** synced: time-stamped lines (empty when only plain text exists); seconds: length of the recording the lyrics were timed against */
 export type Lyrics = {
-  synced: LyricLine[]; plain: string; seconds?: number; script: Script;
+  synced: LyricLine[]; plain: string; seconds?: number; script: Script; /** who gave them, when it has to be named */ source?: string;
   /** The same song typed out in other letters by people, timed for the same recording. */
   typed: Partial<Record<Script, LyricLine[]>>;
 };
@@ -720,7 +720,7 @@ export function lyricsIn(l: Lyrics, to: Script): Lyrics {
   const change = (x: string) => convertLine(x, l.script, to);
   return { ...l, synced: l.typed[to] ?? l.synced.map((x) => ({ ...x, text: change(x.text) })), plain: l.plain.split('\n').map(change).join('\n') };
 }
-type LrcCand = { duration?: number; syncedLyrics?: string; plainLyrics?: string; timed?: TimedLine[] };
+type LrcCand = { duration?: number; syncedLyrics?: string; plainLyrics?: string; timed?: TimedLine[]; source?: string };
 const lyricsCache = new Map<string, Promise<LrcCand[]>>();
 /** Those that are here, by song: they can be shown without waiting for anything. */
 const lyricsHere = new Map<string, LrcCand[]>();
@@ -794,8 +794,8 @@ async function lrclibAll(title: string, artists: string[], secs: number): Promis
   return found.length ? found : lrclib({ q: `${bareTitle(title)} ${artists[0]}` });
 }
 /** The same by way of our own server, which keeps the answers it has been given. */
-async function ownLyrics(title: string, artists: string[], secs: number): Promise<LrcCand[]> {
-  const r = await verome('/api/lyrics', { title, artist: artists[0], ...(artists[1] ? { others: artists.slice(1).join('|') } : {}), ...(secs > 0 ? { duration: Math.round(secs) } : {}), timed: 2 }, 16_000); // `timed`: not an answer kept from before there were as many
+async function ownLyrics(title: string, artists: string[], secs: number, id = ''): Promise<LrcCand[]> {
+  const r = await verome('/api/lyrics', { title, artist: artists[0], ...(artists[1] ? { others: artists.slice(1).join('|') } : {}), ...(secs > 0 ? { duration: Math.round(secs) } : {}), timed: 2, ...(id ? { id } : {}) }, 16_000); // `timed`: not an answer kept from before there were as many
   if (Array.isArray(r?.results)) return r.results;
   if (!r?.success) throw new Error('Lyrics unavailable');
   return [r];
@@ -856,7 +856,12 @@ function askLyrics(t: Track, playing: number): Promise<LrcCand[]> {
   const title = t.title.replace(/\s*[([][^)\]]*\b(from|feat|ft|with|movie|film|remix|version|remaster(ed)?|soundtrack|official)\b.*?[)\]]|\s+[-–]\s.*\b(from|version|remaster(ed)?|edit)\b.*$|[\s:–-]*\btitle (track|song)\b/gi, '').trim() || t.title;
   const artists = [...new Set((t.artists?.length ? t.artists.map((a) => a.name) : t.artist.split(/,| & /)).map((a) => a.trim()).filter(Boolean))].slice(0, 3);
   const secs = playing || t.ms / 1000;
-  return eitherOf(ownLyrics(title, artists, secs), () => lrclibAll(title, artists, secs), 2500);
+  const own = ownLyrics(title, artists, secs, t.yt);
+  return eitherOf(own, async () => {
+    const found = await lrclibAll(title, artists, secs);
+    // our server also knows songs that nobody has timed there: a text without times is only shown when it has nothing better
+    return found.some((c) => c.syncedLyrics && (!secs || Math.abs((c.duration || 0) - secs) <= 2)) ? found : own.catch(() => found);
+  }, 2500);
 }
 const picked = new WeakMap<LrcCand[], Map<string, Lyrics>>(); // the same choice is the same object, so a page that shows it stays as it is
 function pickLyrics(cands: LrcCand[], t: Track, playing: number): Lyrics | null {
@@ -887,7 +892,7 @@ function pickLyrics(cands: LrcCand[], t: Track, playing: number): Lyrics | null 
       // about as many lines, or it is another edit of the song (or a few words of it)
       if (alike && Math.abs(alike.lines.length - synced.lines.length) <= synced.lines.length * 0.25) { typed[x] = borrow(alike.lines); others.push(cands.indexOf(alike.c)); }
     }
-    return same([cands.indexOf(synced.c), ...others, withWords.length].join(), () => ({ synced: borrow(synced.lines), plain: (synced.c.plainLyrics || synced.lines.map((l) => l.text).join('\n')).trim(), seconds: synced.c.duration, script, typed }));
+    return same([cands.indexOf(synced.c), ...others, withWords.length].join(), () => ({ synced: borrow(synced.lines), plain: (synced.c.plainLyrics || synced.lines.map((l) => l.text).join('\n')).trim(), seconds: synced.c.duration, script, typed, source: synced.c.source }));
   }
   const plain = byGap.find((c) => c.plainLyrics?.trim() || c.syncedLyrics);
   if (!plain) return null;

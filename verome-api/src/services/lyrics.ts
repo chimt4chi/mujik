@@ -1,12 +1,12 @@
 /**
  * Lyrics Service
- * Synced lyrics from LRCLib (free, no API key). It limits how often each internet connection may ask, and says how long to wait
+ * Synced lyrics from LRCLib (free, no API key), and from YouTube Music for recordings nobody has timed there. LRCLib limits how often each internet connection may ask, and says how long to wait
  * when that is too often, so we wait and ask again. "Busy" is an error here, never "this song has no lyrics".
  */
 
 import { sameTiming } from "../../../src/wordtimes.ts";
 
-export type Row = { trackName?: string; artistName?: string; albumName?: string; duration?: number; plainLyrics?: string | null; syncedLyrics?: string | null; /** the same with word times, see src/wordtimes.ts */ lyricsfile?: string | null; hasWordSync?: boolean };
+export type Row = { trackName?: string; artistName?: string; albumName?: string; duration?: number; plainLyrics?: string | null; syncedLyrics?: string | null; /** the same with word times, see src/wordtimes.ts */ lyricsfile?: string | null; hasWordSync?: boolean; /** who gave them, when it is not LRCLib */ source?: string };
 export type Song = { title: string; artists: string[] };
 
 const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -54,6 +54,8 @@ function samePeople(a: string[], b: string[]): boolean {
   const other = words(b);
   return words(a).some((x) => other.some((y) => nearly(x, y)));
 }
+/** The same song by the same people, however they are spelt. */
+export const sameSong = (title: string, artists: string[], other: string, others: string[]) => loose(bare(title)) === loose(bare(other)) && samePeople(namesIn(artists), namesIn(others));
 /** Written in something else than Latin letters. */
 const foreign = (x: string) => /[\u0370-\u1fff\u3040-\ud7ff]/.test(x);
 
@@ -78,9 +80,20 @@ async function withWords(found: Row[], byTitle: Promise<Row[]>, title: string, a
 /**
  * Every version of the song that has a text; they differ in length and timing. Film songs are filed under the composer, a singer
  * or both, so each credited artist is tried until one has a synced version that fits the length.
- * `lookUp` finds the song in YouTube Music's catalogue, for its usual name in Latin letters.
+ * `lookUp` finds the song in YouTube Music's catalogue, for its usual name in Latin letters; `timed` its own lyrics for this very
+ * recording, asked for only when none here fits.
  */
-export async function findLyrics(title: string, credits: string[], duration = 0, lookUp?: (song: Song, duration: number) => Promise<Song | null>): Promise<Row[]> {
+export async function findLyrics(title: string, credits: string[], duration = 0, lookUp?: (song: Song, duration: number) => Promise<Song | null>, timed?: () => Promise<Row | null>): Promise<Row[]> {
+  let out: unknown;
+  const found = await versions(title, credits, duration, lookUp).catch((err): Row[] => { out = err; return []; });
+  if (found.some((r) => r.syncedLyrics && (!duration || Math.abs((r.duration || 0) - duration) <= 2))) return found;
+  const own = await timed?.().catch(() => null);
+  if (own) return [own, ...found];
+  if (out) throw out;
+  return found;
+}
+
+async function versions(title: string, credits: string[], duration: number, lookUp?: (song: Song, duration: number) => Promise<Song | null>): Promise<Row[]> {
   const until = Date.now() + 14_000;
   const fits = (r: Row, by: number) => !!duration && Math.abs((r.duration || 0) - duration) <= by;
 
@@ -116,7 +129,9 @@ export async function findLyrics(title: string, credits: string[], duration = 0,
   }
   const byTitle = duration ? ask({ track_name: bare(title) }, Date.now() + 5000).catch(() => []) : Promise.resolve([]); // must not hold up the lyrics
   const found = await search(title, names);
-  if (found.length) return duration ? withWords(found, byTitle, bare(title), names.slice(0, 1), duration) : found;
+  if (found.some((r) => r.syncedLyrics && fits(r, 2))) return withWords(found, byTitle, bare(title), names.slice(0, 1), duration);
+  // only a text without times: somebody may have timed this recording under other names
+  if (found.length) return [...found, ...(await byTitle).filter((r) => r.syncedLyrics && fits(r, 2) && sameSong(title, names, r.trackName || "", [r.artistName || ""]))];
   const song = await usual();
   return song ? search(song.title, namesIn(song.artists)) : [];
 }

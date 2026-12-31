@@ -220,6 +220,39 @@ var YTMusic = class {
     const hit = results.slice(0, 5).find((x) => seconds > 0 && Math.abs(length(x) - seconds) <= 2);
     return hit ? { title: hit.title.replace(/\s*[([](?:from|feat|ft)\b[^)\]]*[)\]]/gi, "").trim(), artists: (hit.artists || []).map((a) => a.name) } : null;
   }
+  /**
+   * The words of this very recording and when each line is sung, as YouTube Music's own app shows them (it gets them from LyricFind,
+   * Musixmatch and others, named in `source`). null when it does not know. A video's own cut of a song runs differently, so for that, and for uploads
+   * by others, the same song is looked for in the catalogue by title and length.
+   */
+  async timedLyrics(videoId, song, seconds, alike) {
+    const length = (x) => String(x || "").split(":").reduce((sum, n) => sum * 60 + Number(n), 0);
+    const open = async (id) => {
+      const tabs = await this.makeRequest("next", { videoId: id, isAudioOnly: true }).then((d) => {
+        const next = d?.contents?.singleColumnMusicWatchNextResultsRenderer?.tabbedRenderer?.watchNextTabbedResultsRenderer?.tabs || [];
+        const rows2 = next[0]?.tabRenderer?.content?.musicQueueRenderer?.content?.playlistPanelRenderer?.contents || [];
+        const v = rows2.map((r) => r.playlistPanelVideoRenderer || r.playlistPanelVideoWrapperRenderer?.primaryRenderer?.playlistPanelVideoRenderer).find((x) => x?.videoId === id);
+        const kind = v?.navigationEndpoint?.watchEndpoint?.watchEndpointMusicSupportedConfigs?.watchEndpointMusicConfig?.musicVideoType, long = length(v?.lengthText?.runs?.[0]?.text);
+        return kind === "MUSIC_VIDEO_TYPE_ATV" && (!seconds || Math.abs(long - seconds) <= 2) ? next : [];
+      });
+      return tabs.map((t) => t.tabRenderer?.endpoint?.browseEndpoint?.browseId).find((x) => typeof x === "string" && x.startsWith("MPLYt"));
+    };
+    let page3 = videoId ? await open(videoId) : void 0;
+    if (!page3 && seconds) {
+      const { results } = await this.search(`${song.title} ${song.artists[0] || ""}`.trim(), "songs", void 0, false, "IN", "en");
+      const hit = results.slice(0, 8).find((x) => x.videoId !== videoId && Math.abs(length(x.duration) - seconds) <= 2 && alike(x.title || "", (x.artists || []).map((a) => a.name)));
+      if (hit) page3 = await open(hit.videoId);
+    }
+    if (!page3) return null;
+    const data = await this.makeRequestWithContext("browse", { browseId: page3 }, { client: { clientName: "ANDROID_MUSIC", clientVersion: "7.21.50", hl: "en", gl: "US" } });
+    const found = data?.contents?.elementRenderer?.newElement?.type?.componentType?.model?.timedLyricsModel?.lyricsData;
+    const rows = (found?.timedLyricsData || []).map((x) => ({ text: String(x?.lyricLine ?? "").trim(), at: Number(x?.cueRange?.startTimeMilliseconds ?? NaN) })).filter((x) => x.at >= 0);
+    const sung = rows.filter((x) => new RegExp("\\p{L}", "u").test(x.text));
+    if (sung.length < 4 || new Set(sung.map((x) => x.at)).size < sung.length * 0.8) return null;
+    const from = String(found?.sourceMessage || "").replace(/^source:\s*/i, ""), early = /lyricfind/i.test(from) ? 500 : 0;
+    const stamp = (ms) => `[${String(Math.floor(ms / 6e4)).padStart(2, "0")}:${(ms % 6e4 / 1e3).toFixed(2).padStart(5, "0")}]`;
+    return { lrc: rows.map((x) => `${stamp(x.at && x.at + early)} ${new RegExp("\\p{L}", "u").test(x.text) ? x.text : ""}`.trim()).join("\n"), seconds, source: from };
+  }
   async getSearchSuggestions(query) {
     const data = await this.makeRequest("music/get_search_suggestions", { input: query.normalize("NFC") });
     return parseSuggestions(data);
@@ -2021,6 +2054,7 @@ function samePeople(a, b) {
   const other = words(b);
   return words(a).some((x) => other.some((y) => nearly(x, y)));
 }
+var sameSong = (title, artists, other, others) => loose(bare(title)) === loose(bare(other)) && samePeople(namesIn(artists), namesIn(others));
 var foreign = (x) => /[\u0370-\u1fff\u3040-\ud7ff]/.test(x);
 async function withWords(found, byTitle, title, asked, duration) {
   const fits = (r) => Math.abs((r.duration || 0) - duration) <= 2, known3 = found.filter((r) => r.syncedLyrics && fits(r));
@@ -2035,7 +2069,19 @@ async function withWords(found, byTitle, title, asked, duration) {
   }
   return [...found, ...more.filter((r) => r.hasWordSync)];
 }
-async function findLyrics(title, credits, duration = 0, lookUp) {
+async function findLyrics(title, credits, duration = 0, lookUp, timed) {
+  let out2;
+  const found = await versions(title, credits, duration, lookUp).catch((err) => {
+    out2 = err;
+    return [];
+  });
+  if (found.some((r) => r.syncedLyrics && (!duration || Math.abs((r.duration || 0) - duration) <= 2))) return found;
+  const own = await timed?.().catch(() => null);
+  if (own) return [own, ...found];
+  if (out2) throw out2;
+  return found;
+}
+async function versions(title, credits, duration, lookUp) {
   const until = Date.now() + 14e3;
   const fits = (r, by) => !!duration && Math.abs((r.duration || 0) - duration) <= by;
   async function search(title2, names2) {
@@ -2066,7 +2112,8 @@ async function findLyrics(title, credits, duration = 0, lookUp) {
   }
   const byTitle = duration ? ask({ track_name: bare(title) }, Date.now() + 5e3).catch(() => []) : Promise.resolve([]);
   const found = await search(title, names);
-  if (found.length) return duration ? withWords(found, byTitle, bare(title), names.slice(0, 1), duration) : found;
+  if (found.some((r) => r.syncedLyrics && fits(r, 2))) return withWords(found, byTitle, bare(title), names.slice(0, 1), duration);
+  if (found.length) return [...found, ...(await byTitle).filter((r) => r.syncedLyrics && fits(r, 2) && sameSong(title, names, r.trackName || "", [r.artistName || ""]))];
   const song = await usual();
   return song ? search(song.title, namesIn(song.artists)) : [];
 }
@@ -2076,12 +2123,16 @@ async function handleInfoRoutes(pathname, searchParams, ytmusic2) {
   if (pathname === "/api/lyrics") {
     const title = searchParams.get("title"), artist = searchParams.get("artist") || "";
     if (!title) return error("Missing title");
-    const duration = Number(searchParams.get("duration")) || 0;
+    const duration = Number(searchParams.get("duration")) || 0, artists = [artist, ...(searchParams.get("others") || "").split("|").filter(Boolean)];
+    const id = /^[\w-]{11}$/.test(searchParams.get("id") || "") ? searchParams.get("id") : "";
     try {
-      const found = await findLyrics(title, [artist, ...(searchParams.get("others") || "").split("|").filter(Boolean)], duration, (song, seconds) => ytmusic2.usualName(song, seconds));
+      const found = await findLyrics(title, artists, duration, (song, seconds) => ytmusic2.usualName(song, seconds), async () => {
+        const own = await ytmusic2.timedLyrics(id, { title, artists }, duration, (t, by) => sameSong(title, artists, t, by));
+        return own && { trackName: title, artistName: artist, duration: own.seconds || void 0, syncedLyrics: own.lrc, source: own.source || "YouTube Music" };
+      });
       if (!found.length) return json({ success: false, error: "Lyrics not found", results: [] }, 200, keepFor(3600));
       const off = (r) => duration ? Math.abs((r.duration || 0) - duration) : 0;
-      const results = [...new Map(found.map((r) => ({ ...r, timed: r.syncedLyrics ? readTimed(r.lyricsfile) : void 0 })).sort((a, b) => Number(!!a.timed) - Number(!!b.timed)).map((r) => [r.syncedLyrics || r.plainLyrics, r])).values()].sort((a, b) => Number(!!b.syncedLyrics) - Number(!!a.syncedLyrics) || off(a) - off(b)).map(({ trackName, artistName, albumName, duration: duration2, plainLyrics, syncedLyrics, timed }) => ({ trackName, artistName, albumName, duration: duration2, plainLyrics: syncedLyrics ? void 0 : plainLyrics, syncedLyrics, timed }));
+      const results = [...new Map(found.map((r) => ({ ...r, timed: r.syncedLyrics ? readTimed(r.lyricsfile) : void 0 })).sort((a, b) => Number(!!a.timed) - Number(!!b.timed)).map((r) => [r.syncedLyrics || r.plainLyrics, r])).values()].sort((a, b) => Number(!!b.syncedLyrics) - Number(!!a.syncedLyrics) || off(a) - off(b)).map(({ trackName, artistName, albumName, duration: duration2, plainLyrics, syncedLyrics, timed, source }) => ({ trackName, artistName, albumName, duration: duration2, plainLyrics: syncedLyrics ? void 0 : plainLyrics, syncedLyrics, timed, source }));
       return json({ success: true, ...results[0], results }, 200, keepFor(results[0].syncedLyrics ? 7 * 86400 : 3600));
     } catch (err) {
       return json({ success: false, error: `Lyrics are out of reach: ${err}` }, 503);
@@ -2943,7 +2994,7 @@ async function handleAccountRoutes(req, pathname) {
   }
 }
 
-// ../node_modules/qrcode-generator/dist/qrcode.mjs
+// ../../../../../../../../Desktop/code/projects/mujik/mujik-app/node_modules/qrcode-generator/dist/qrcode.mjs
 var qrcode = function(typeNumber, errorCorrectionLevel) {
   const PAD0 = 236;
   const PAD1 = 17;
