@@ -3,6 +3,10 @@
 Written for listeners: the update window in the app shows these lines (src/changelog.ts). New lines go under a heading `## Next`,
 which gets its version number when it is committed (scripts/bump-version.mjs). Short sentences, the most interesting one first.
 
+## 1.1.121
+
+- The line being sung stays in the middle of the lyrics, and comes back there by itself after you scroll.
+
 ## 1.1.120
 
 - A new look: frosted glass for the tabs, the player and search, with bolder colours and larger covers.

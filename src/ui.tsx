@@ -1172,18 +1172,20 @@ function glide(view: unknown, to: number): boolean {
   });
   return true;
 }
-/** Keeps the line being sung in view with one slow, even movement. Scrolling by hand is left alone for a few seconds. */
-function useFollow(trackId?: string) {
+/** Keeps the line being sung in the middle of the page with one slow, even movement. Scrolling by hand is left alone for a few
+ * seconds; then the page goes back to that line by itself, also when no new line starts. */
+function useFollow(trackId: string | undefined, active: number) {
   const scroll = useRef<React.ComponentRef<typeof ScrollView>>(null);
-  const room = useRef(useWindowDimensions().height * 0.7), at = useRef(0), byHand = useRef(0), frame = useRef(0);
-  useEffect(() => () => cancelAnimationFrame(frame.current), []);
-  useEffect(() => {
-    cancelAnimationFrame(frame.current);
-    byHand.current = at.current = 0;
-  }, [trackId]);
-  const follow = useCallback((lineY: number, now?: boolean) => {
-    if (!now && Date.now() - byHand.current < 4000) return;
-    const to = Math.max(0, lineY - Math.max(90, room.current * 0.34)), from = at.current;
+  const [tall, setTall] = useState(useWindowDimensions().height * 0.7);
+  const room = useRef(tall), at = useRef(0), byHand = useRef(false), frame = useRef(0), back = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const rows = useRef<{ y: number; h: number }[]>([]), line = useRef(active);
+  const centre = useCallback((now?: boolean) => {
+    if (byHand.current && !now) return;
+    // a browser does not tell when a line has only moved, so there the page itself is asked
+    const el = Platform.OS === 'web' ? ((scroll.current as { getScrollableNode?: () => HTMLElement } | null)?.getScrollableNode?.()?.firstElementChild?.children[line.current] as HTMLElement | undefined) : undefined;
+    const row = el ? { y: el.offsetTop, h: el.offsetHeight } : rows.current[line.current];
+    if (line.current < 0 || !row) return;
+    const to = Math.max(0, row.y + row.h / 2 - room.current / 2), from = at.current;
     cancelAnimationFrame(frame.current);
     if (!now && Platform.OS === 'web' && !calm() && glide(scroll.current, to)) return;
     if (now || calm()) { at.current = to; scroll.current?.scrollTo({ y: to, animated: false }); return; }
@@ -1195,21 +1197,34 @@ function useFollow(trackId?: string) {
     };
     frame.current = requestAnimationFrame(step);
   }, []);
+  useEffect(() => () => { cancelAnimationFrame(frame.current); clearTimeout(back.current); }, []);
+  useEffect(() => {
+    cancelAnimationFrame(frame.current); clearTimeout(back.current);
+    byHand.current = false; at.current = 0; rows.current = [];
+  }, [trackId]);
+  useEffect(() => { line.current = active; centre(); }, [active, centre]);
   const hands = useMemo(() => {
-    const touched = () => { byHand.current = Date.now(); cancelAnimationFrame(frame.current); };
+    const touched = () => {
+      byHand.current = true; cancelAnimationFrame(frame.current); clearTimeout(back.current);
+      back.current = setTimeout(() => { byHand.current = false; centre(); }, 3500);
+    };
     return {
       onScroll: (e: { nativeEvent: { contentOffset: { y: number } } }) => { at.current = e.nativeEvent.contentOffset.y; },
-      onLayout: (e: { nativeEvent: { layout: { height: number } } }) => { room.current = e.nativeEvent.layout.height; },
-      onScrollBeginDrag: touched, onTouchMove: touched, onWheel: touched,
+      onLayout: (e: { nativeEvent: { layout: { height: number } } }) => { room.current = e.nativeEvent.layout.height; setTall(room.current); centre(true); },
+      onScrollBeginDrag: touched, onScrollEndDrag: touched, onTouchMove: touched, onWheel: touched,
     } as object;
-  }, []);
-  return { scroll, follow, hands };
+  }, [centre]);
+  /** A line has been placed; the one being sung brings the page along the first time. */
+  const put = useCallback((i: number, y: number, h: number) => { rows.current[i] = { y, h }; }, []);
+  /** Someone asked for another place in the song: the page goes there at once. */
+  const release = useCallback(() => { byHand.current = false; clearTimeout(back.current); }, []);
+  return { scroll, centre, hands, put, release, tall };
 }
-type RowDo = { seek: (i: number) => void; hold?: (i: number) => void; put: (i: number, y: number) => void };
+type RowDo = { seek: (i: number) => void; hold?: (i: number) => void; put: (i: number, y: number, h: number) => void };
 /** One line of the page. Its box never changes size, so nothing jumps when the next line starts; and only the lines whose looks change are drawn again. */
 const LyricRow = memo(function LyricRow({ i, text, meaning, weights, on, start, span, pace, words, ends, act }: { i: number; text: string; meaning?: string; weights: Weights; on: boolean; start: number; span: number; pace: number; words?: number[]; ends?: number; act: RowDo }) {
   return (
-    <Pressable accessibilityLabel={(text || 'Music') + (meaning ? `. ${meaning}` : '')} onPress={() => act.seek(i)} delayLongPress={380} onLongPress={act.hold && (() => act.hold!(i))} onLayout={(e) => act.put(i, e.nativeEvent.layout.y)}
+    <Pressable accessibilityLabel={(text || 'Music') + (meaning ? `. ${meaning}` : '')} onPress={() => act.seek(i)} delayLongPress={380} onLongPress={act.hold && (() => act.hold!(i))} onLayout={(e) => act.put(i, e.nativeEvent.layout.y, e.nativeEvent.layout.height)}
       style={({ hovered }: any) => [{ flexDirection: 'row', paddingVertical: 11, paddingHorizontal: 14, borderRadius: 22 }, hovered && !on && { backgroundColor: 'rgba(247,241,255,0.04)' }]}>
       <SungLine text={text} meaning={meaning} weights={weights} on={on} start={start} span={span} pace={pace} words={words} ends={ends} size={28} line={37} />
     </Pressable>
@@ -1258,39 +1273,39 @@ export function LyricsView({ onClose, withControls, fullscreen, onToggleFull }: 
   const { data, failed, lines, offset, nudgeKey, active, refresh, scripts, script, written } = useLyrics();
   const { to, weights, meaning, state, same, again } = useMeaning(written);
   const pace = useMemo(() => paceOf(lines), [lines]);
-  const { scroll, follow, hands } = useFollow(current?.id);
+  const { scroll, centre, hands, put, release, tall } = useFollow(current?.id, active);
   const [asking, setAsking] = useState(false); // which language
   const [share, setShare] = useState<number | null>(null); // the line a picture is made from
-  const ys = useRef<number[]>([]);
   const opened = useRef(false);
   // on desktop the lyrics take the place of the video; on the phone they open over it and it plays on
   useEffect(() => { if (!withControls) setVideoOpen(false); }, [withControls]);
-  useEffect(() => { ys.current = []; opened.current = false; }, [data]);
-  // the translation makes the lines taller: the page opens at the line being sung again
-  useEffect(() => { opened.current = false; }, [meaning]);
+  // other lyrics or letters, or a translation that makes the lines taller: the page goes straight to the line being sung again
+  useEffect(() => {
+    opened.current = false;
+    const f = requestAnimationFrame(() => centre(true));
+    return () => cancelAnimationFrame(f);
+  }, [data, meaning, centre]);
   const nudge = (d: number) => {
     lyricOffsets.set(nudgeKey, Math.round(((lyricOffsets.get(nudgeKey) || 0) + d) * 10) / 10);
     AsyncStorage.setItem(OFFSETS_KEY, JSON.stringify(Object.fromEntries(lyricOffsets))).catch(() => {});
     refresh();
   };
-  useEffect(() => {
-    if (active >= 0 && ys.current[active] !== undefined) follow(ys.current[active]);
-  }, [active, follow]);
   // what the lines do, without drawing them all again when something else changes
   const doing = useRef({ active, lines, offset, seek });
   useEffect(() => { doing.current = { active, lines, offset, seek }; });
   const act = useMemo((): RowDo => ({
-    seek: (i) => { const { lines, offset, seek } = doing.current; seek(Math.max(0, lines[i].t - offset)); },
+    seek: (i) => { const { lines, offset, seek } = doing.current; release(); seek(Math.max(0, lines[i].t - offset)); },
     hold: canDraw && withControls ? setShare : undefined,
-    put: (i, y) => {
-      ys.current[i] = y;
-      if (i === doing.current.active && !opened.current) { opened.current = true; follow(y, true); } // open at the line being sung
+    put: (i, y, h) => {
+      put(i, y, h);
+      if (i === doing.current.active && !opened.current) { opened.current = true; centre(true); } // open at the line being sung
     },
-  }), [follow, withControls]);
+  }), [centre, put, release, withControls]);
   if (!current) return null;
   const [c1, c2] = duskPair(current.title);
   return (
-    <View style={{ flex: 1, backgroundColor: C.bg, overflow: 'hidden', borderRadius: withControls ? 0 : 28 }}>
+    <View style={{ flex: 1, backgroundColor: C.bg, overflow: 'hidden', borderRadius: withControls ? 0 : 38 }}>
+      <Drift colors={[c1, c2]} />
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingVertical: 10 }}>
         <Art uri={current.art} seed={current.title} by={current.artist} size={42} radius={8} />
         <View accessible accessibilityLabel={`${current.title}, ${current.artist}`} style={{ flex: 1, minWidth: 0 }}>
@@ -1318,7 +1333,6 @@ export function LyricsView({ onClose, withControls, fullscreen, onToggleFull }: 
         {onToggleFull && <IconBtn name={fullscreen ? 'contract-outline' : 'expand-outline'} size={22} color={C.text} onPress={onToggleFull} />}
       </View>
       <View style={{ flex: 1, minHeight: 0 }}>
-        <Drift colors={[c1, c2]} />
         {!!data && lines.length > 0 && !!to && same && (
           <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, bottom: 18, zIndex: 2, alignItems: 'center' }}>
             <Text accessibilityLiveRegion="polite" style={{ color: C.text, fontSize: 13, fontWeight: '600', backgroundColor: 'rgba(44,27,57,0.94)', borderRadius: 999, overflow: 'hidden', paddingHorizontal: 16, paddingVertical: 9 }}>{`Already in ${TONGUES[to]}`}</Text>
@@ -1342,7 +1356,7 @@ export function LyricsView({ onClose, withControls, fullscreen, onToggleFull }: 
         {failed ? <EmptyState icon="reader-outline" title="Couldn’t load the lyrics" text="Check your connection. Trying again…" /> : data === undefined ? <LinesGhost />
           : !data ? <EmptyState icon="reader-outline" title="No lyrics found" text="We couldn’t find lyrics for this song." />
           : (
-            <ScrollView key={current.id} ref={scroll} {...hands} scrollEventThrottle={16} contentContainerStyle={{ paddingHorizontal: 18, paddingTop: 18, paddingBottom: 320, maxWidth: 780, width: '100%', alignSelf: 'center' }} showsVerticalScrollIndicator={false}>
+            <ScrollView key={current.id} ref={scroll} {...hands} scrollEventThrottle={16} contentContainerStyle={{ paddingHorizontal: 18, paddingTop: 18, paddingBottom: Math.max(120, Math.round(tall / 2)), maxWidth: 780, width: '100%', alignSelf: 'center' }} showsVerticalScrollIndicator={false}>
               {lines.length > 0 ? lines.map((l, i) => {
                 return <LyricRow key={i} i={i} text={l.text} meaning={meaning?.[i]} weights={weights[i] ?? NO_WEIGHTS} on={i === active} start={l.t - offset} span={(lines[i + 1]?.t ?? l.t + 6) - l.t} pace={pace} words={l.words} ends={l.ends} act={act} />;
               }) : (
@@ -1353,7 +1367,7 @@ export function LyricsView({ onClose, withControls, fullscreen, onToggleFull }: 
               )}
             </ScrollView>
           )}
-        <LinearGradient pointerEvents="none" colors={['rgba(27,15,38,0)', C.bg]} style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: 90 }} />
+        <LinearGradient pointerEvents="none" colors={['rgba(27,15,38,0)', 'rgba(27,15,38,0.7)']} style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: 70 }} />
       </View>
       {withControls && (
         <View style={{ paddingHorizontal: 24, paddingBottom: 16 }}><PlayerControls /></View>
