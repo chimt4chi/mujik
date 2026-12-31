@@ -7,19 +7,19 @@ import { DeviceEventEmitter, Platform } from 'react-native';
 import { shown } from './position';
 
 export type Act = 'toggle' | 'next' | 'prev' | 'forward' | 'back' | 'forward5' | 'back5' | 'louder' | 'quieter' | 'mute' | 'shuffle' | 'repeat'
-  | 'like' | 'search' | 'lyrics' | 'queue' | 'video' | 'home' | 'liked' | 'playlists' | 'talk' | 'help' | 'close';
+  | 'like' | 'search' | 'lyrics' | 'queue' | 'video' | 'home' | 'liked' | 'playlists' | 'talk' | 'help' | 'close' | 'full';
 
 const ACTS: Record<string, Act> = {
   ' ': 'toggle', k: 'toggle', 'ctrl+arrowright': 'next', n: 'next', 'ctrl+arrowleft': 'prev', p: 'prev',
   'shift+arrowright': 'forward', 'shift+arrowleft': 'back', arrowright: 'forward5', arrowleft: 'back5', arrowup: 'louder', arrowdown: 'quieter',
   m: 'mute', s: 'shuffle', r: 'repeat', f: 'like', '/': 'search', 'ctrl+k': 'search', l: 'lyrics', q: 'queue', v: 'video',
-  video: 'video', 1: 'home', 2: 'search', 3: 'liked', 4: 'playlists', t: 'talk', '?': 'help', escape: 'close',
+  video: 'video', 1: 'home', 2: 'search', 3: 'liked', 4: 'playlists', t: 'talk', e: 'full', '?': 'help', escape: 'close',
 };
 export const actFor = (key: string): Act | undefined => ACTS[key];
 /** What the help window lists. */
 export const HELP: [string, [string, string[]][]][] = [
   ['Playing', [['Play or pause', ['Space']], ['Next song', ['Ctrl', '→']], ['Previous song', ['Ctrl', '←']], ['Skip 5 seconds', ['←', '→']], ['Skip 10 seconds', ['Shift', '← →']], ['Volume', ['↑', '↓']], ['Mute', ['M']], ['Shuffle', ['S']], ['Repeat', ['R']], ['Like this song', ['F']]]],
-  ['Going places', [['Search', ['Ctrl', 'K']], ['Search by voice', ['T']], ['Lyrics', ['L']], ['Queue', ['Q']], ['Video', ['V']], ['Home', ['1']], ['Liked songs', ['3']], ['Playlists', ['4']], ['Close what is open', ['Esc']], ['These shortcuts', ['?']]]],
+  ['Going places', [['Search', ['Ctrl', 'K']], ['Search by voice', ['T']], ['Lyrics', ['L']], ['Queue', ['Q']], ['Full screen', ['E']], ['Video', ['V']], ['Home', ['1']], ['Liked songs', ['3']], ['Playlists', ['4']], ['Close what is open', ['Esc']], ['These shortcuts', ['?']]]],
 ];
 
 /** The same for a phone. */

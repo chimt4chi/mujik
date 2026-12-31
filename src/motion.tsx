@@ -183,10 +183,10 @@ export function Sparks({ size, done }: { size: number; done: () => void }) {
   );
 }
 /** One ring spreading from a round button, for the moment the music starts. */
-export function Ring({ size, radius, color, done }: { size: number; radius: number; color: string; done: () => void }) {
+export function Ring({ size, width = size, radius, color, done }: { size: number; width?: number; radius: number; color: string; done: () => void }) {
   const v = useOnce(620, done);
   if (still) return null;
-  return <Animated.View pointerEvents="none" style={{ position: 'absolute', left: 0, top: 0, width: size, height: size, borderRadius: radius, borderWidth: 2.5, borderColor: color, opacity: v.interpolate({ inputRange: [0, 1], outputRange: [0.8, 0] }), transform: [{ scale: v.interpolate({ inputRange: [0, 1], outputRange: [1, 1.75] }) }] }} />;
+  return <Animated.View pointerEvents="none" style={{ position: 'absolute', left: 0, top: 0, width, height: size, borderRadius: radius, borderWidth: 2.5, borderColor: color, opacity: v.interpolate({ inputRange: [0, 1], outputRange: [0.8, 0] }), transform: [{ scale: v.interpolate({ inputRange: [0, 1], outputRange: [1, 1.75] }) }] }} />;
 }
 
 /** The highlight behind the chosen one of several buttons; it glides to the next one. `at`: where that button is. */

@@ -423,7 +423,7 @@ export function RemoteBar() {
   const { remote, playHere, setOpen } = useContext(Ctx);
   if (!remote?.state) return null;
   return (
-    <View style={{ marginHorizontal: 12, marginBottom: 8, paddingVertical: 6, paddingLeft: 14, paddingRight: 6, borderRadius: 18, backgroundColor: '#1F3A3A', flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+    <View style={{ marginHorizontal: 14, marginBottom: 10, paddingVertical: 6, paddingLeft: 14, paddingRight: 6, borderRadius: 18, backgroundColor: '#1F3A3A', flexDirection: 'row', alignItems: 'center', gap: 10 }}>
       <Pressable onPress={() => setOpen(true)} style={{ flex: 1, minWidth: 0 }}>
         <Text numberOfLines={1} style={{ color: C.mint, fontWeight: '700', fontSize: 13 }}>{remote.state.video ? 'Video on' : remote.state.playing ? 'Playing on' : 'Paused on'} {remote.name}</Text>
       </Pressable>
@@ -435,7 +435,8 @@ export function RemoteBar() {
 }
 
 /** Opens the device list; green while another device is playing. */
-export function DevicesButton({ size }: { size?: number }) {
+export function DevicesButton({ size, tonal }: { size?: number; /** draws the button itself */ tonal?: (press: () => void, on: boolean) => React.ReactNode }) {
   const { devices, setOpen } = useContext(Ctx);
-  return <IconBtn name="phone-portrait-outline" size={size} color={devices.some((d) => d.state?.playing) ? C.green : C.dim} onPress={() => setOpen(true)} />;
+  if (tonal) return tonal(() => setOpen(true), devices.some((d) => d.state?.playing));
+  return <IconBtn name="phone-portrait-outline" label="Devices" size={size} color={devices.some((d) => d.state?.playing) ? C.amber : C.text} onPress={() => setOpen(true)} />;
 }

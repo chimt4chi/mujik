@@ -7,7 +7,7 @@ import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from '
 import { Animated, Easing, FlatList, Image, Platform, StyleSheet, Text, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { StatusBar } from 'expo-status-bar';
-import { Group, SearchAll, Track, albumTracks, artistPage, audiusTrending, findCover, resolveArtistId, searchAll, suggest, trending } from './api';
+import { Group, SearchAll, Track, albumTracks, artistPage, audiusTrending, findCover, follow, resolveArtistId, searchAll, suggest, trending } from './api';
 import { signIn, useSignInInfo, signOut, useAuth, userLabel } from './auth';
 import { pushBack } from './back';
 import { useConnect } from './connect';
@@ -279,7 +279,7 @@ function Search({ go, active }: { go: Go; active: boolean }) {
     asked.current = x;
     setRes({ q: x, r: null });
     const show = (r: SearchAll) => { if (asked.current === x) setRes({ q: x, r }); };
-    searchAll(x).then((r) => { show(r); void r.later?.then(show); }).catch(() => { if (asked.current === x) setRes({ q: x, r: null, err: true }); });
+    searchAll(x).then((r) => { show(r); void follow(r, show).catch(() => {}); }).catch(() => { if (asked.current === x) setRes({ q: x, r: null, err: true }); });
   };
   // Speaking: the system asks for it in a window of its own, and the answer is shown here.
   const [talk, setTalk] = useState<Talk | null>(null);

@@ -55,6 +55,42 @@ export class YTMusic {
     return hit ? { title: hit.title.replace(/\s*[([](?:from|feat|ft)\b[^)\]]*[)\]]/gi, "").trim(), artists: (hit.artists || []).map((a: any) => a.name) } : null;
   }
 
+  /**
+   * The words of this very recording and when each line is sung, as YouTube Music's own app shows them (it gets them from LyricFind,
+   * Musixmatch and others, named in `source`). null when it does not know. A video's own cut of a song runs differently, so for that, and for uploads
+   * by others, the same song is looked for in the catalogue by title and length.
+   */
+  async timedLyrics(videoId: string, song: { title: string; artists: string[] }, seconds: number, alike: (title: string, artists: string[]) => boolean): Promise<{ lrc: string; seconds: number; source: string } | null> {
+    const length = (x: unknown) => String(x || "").split(":").reduce((sum, n) => sum * 60 + Number(n), 0);
+    const open = async (id: string) => {
+      const tabs: any[] = (await this.makeRequest("next", { videoId: id, isAudioOnly: true }).then((d) => {
+        const next = d?.contents?.singleColumnMusicWatchNextResultsRenderer?.tabbedRenderer?.watchNextTabbedResultsRenderer?.tabs || [];
+        const rows: any[] = next[0]?.tabRenderer?.content?.musicQueueRenderer?.content?.playlistPanelRenderer?.contents || [];
+        const v = rows.map((r) => r.playlistPanelVideoRenderer || r.playlistPanelVideoWrapperRenderer?.primaryRenderer?.playlistPanelVideoRenderer).find((x) => x?.videoId === id);
+        const kind = v?.navigationEndpoint?.watchEndpoint?.watchEndpointMusicSupportedConfigs?.watchEndpointMusicConfig?.musicVideoType, long = length(v?.lengthText?.runs?.[0]?.text);
+        return kind === "MUSIC_VIDEO_TYPE_ATV" && (!seconds || Math.abs(long - seconds) <= 2) ? next : [];
+      }));
+      return tabs.map((t) => t.tabRenderer?.endpoint?.browseEndpoint?.browseId).find((x) => typeof x === "string" && x.startsWith("MPLYt")) as string | undefined;
+    };
+    let page = videoId ? await open(videoId) : undefined;
+    if (!page && seconds) {
+      const { results } = await this.search(`${song.title} ${song.artists[0] || ""}`.trim(), "songs", undefined, false, "IN", "en");
+      const hit = (results as any[]).slice(0, 8).find((x) => x.videoId !== videoId && Math.abs(length(x.duration) - seconds) <= 2 && alike(x.title || "", (x.artists || []).map((a: any) => a.name)));
+      if (hit) page = await open(hit.videoId);
+    }
+    if (!page) return null;
+    // only the phone app's answer has the times
+    const data = await this.makeRequestWithContext("browse", { browseId: page }, { client: { clientName: "ANDROID_MUSIC", clientVersion: "7.21.50", hl: "en", gl: "US" } });
+    const found = data?.contents?.elementRenderer?.newElement?.type?.componentType?.model?.timedLyricsModel?.lyricsData;
+    const rows = ((found?.timedLyricsData || []) as any[]).map((x) => ({ text: String(x?.lyricLine ?? "").trim(), at: Number(x?.cueRange?.startTimeMilliseconds ?? NaN) })).filter((x) => x.at >= 0);
+    const sung = rows.filter((x) => /\p{L}/u.test(x.text));
+    if (sung.length < 4 || new Set(sung.map((x) => x.at)).size < sung.length * 0.8) return null;
+    // LyricFind's lines come up about half a second before they are sung (measured against LRCLib's), and here the words light up as they are sung
+    const from = String(found?.sourceMessage || "").replace(/^source:\s*/i, ""), early = /lyricfind/i.test(from) ? 500 : 0;
+    const stamp = (ms: number) => `[${String(Math.floor(ms / 60000)).padStart(2, "0")}:${((ms % 60000) / 1000).toFixed(2).padStart(5, "0")}]`;
+    return { lrc: rows.map((x) => `${stamp(x.at && x.at + early)} ${/\p{L}/u.test(x.text) ? x.text : ""}`.trim()).join("\n"), seconds, source: from };
+  }
+
   async getSearchSuggestions(query: string): Promise<string[]> {
     const data = await this.makeRequest("music/get_search_suggestions", { input: query.normalize("NFC") });
     return parseSuggestions(data);

@@ -12,9 +12,9 @@ import { note } from './log';
 import { pausedWhenAway, useLockScreen } from './lockscreen';
 import * as Q from './queue';
 import { track as ping } from './analytics';
-import { extendListen, getHistory, loadHistory, recordListen } from './stats';
+import { extendListen, getHistory, loadHistory, recordListen, trackOf } from './stats';
 import { loadTaste, recordSkip, setLiked, suggestSongs } from './taste';
-import { loadDoc, saveDoc, flushDocs } from './persist';
+import { loadDoc, localDoc, onMerged, saveDoc, saveLike, flushDocs } from './persist';
 import { loadPlaylists } from './playlists';
 import { beforeRestart, wasPlaying } from './restart';
 import { shareSound } from './sound';
@@ -156,6 +156,7 @@ const SESSION = 'mujik.session';
 /** Where to go on in the song's music video: at the same spot, unless that cut is over by then (the next song would start). */
 const spotIn = (v: YTVideo, pos: number) => (v.secs && pos > v.secs - 15 ? 0 : pos);
 const MAX_FAILS = 3;
+const FINDING = 'Finding the next song…';
 const STOPPED = 'Several songs wouldn’t play, so playback stopped. Pick a song to try again.';
 
 const seekYt = (s: number, where = '') => { note(`moved to ${Math.round(s)} s${where}`); yt.send({ t: 'seek', s }); videoJumped(); };
@@ -221,7 +222,11 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     loadHistory();
     void loadTaste();
     void loadPlaylists();
-    loadDoc<Track[]>('favs').then((v) => Array.isArray(v) && setFavs(v));
+    // the device's own copy at once, then the server's
+    let answered = false;
+    localDoc<Track[]>('favs').then((v) => { if (!answered && Array.isArray(v)) setFavs((now) => (now.length ? now : v)); }).catch(() => {});
+    loadDoc<Track[]>('favs').then((v) => { answered = true; if (Array.isArray(v)) setFavs(v); });
+    onMerged('favs', (v) => setFavs(v as Track[]));
     loadDoc<any>('session').then((v) => {
       if (!v || queueRef.current.length) return;
       try {
@@ -361,7 +366,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     const all = favsRef.current, liked = all.some((f) => f.id === t.id);
     const nf = liked ? all.filter((f) => f.id !== t.id) : [...all, t];
     favsRef.current = nf; // a second press may come before the next render
-    setFavs(nf); saveDoc('favs', nf);
+    setFavs(nf); saveLike(t, !liked);
     ping(liked ? 'unlike' : 'like', { title: t.title, artist: t.artist });
   }, []);
   const refilling = useRef<Promise<number> | null>(null);
@@ -426,12 +431,32 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     }
     return i + 1 < q.length ? i + 1 : repeatRef.current === 'all' && q.length ? 0 : -1;
   }, []);
+  const seeking = useRef<Track | null>(null); // the last song of the queue, while what comes after it is looked for
   const next = useCallback(() => {
     if (!queueRef.current.length) return;
     const i = upNext();
     if (i >= 0) return void playAt(i);
-    const last = indexRef.current;
-    void refill().then((c) => { if (indexRef.current !== last) return; if (c) playAt(last + 1); else if (!started.current) setWant(false); }); // autoplay: keep the music going
+    // autoplay: keep the music going
+    const last = queueRef.current[indexRef.current];
+    if (!last || seeking.current === last) return;
+    seeking.current = last;
+    setMessage(FINDING);
+    void (async () => {
+      const here = () => queueRef.current[indexRef.current] === last, more = () => queueRef.current.length > indexRef.current + 1;
+      const find = () => Promise.race([refill(), new Promise<number>((r) => { after(6000, () => r(0)); })]);
+      if (!(await find()) && here() && !more()) await find();
+      if (here() && !more()) { // no suggestions: something they like, or played before
+        const lately = new Set(getHistory().slice(0, 15).map((l) => l.id)), seen = new Set(queueRef.current.map((t) => t.id));
+        const pool = [...favsRef.current, ...getHistory().slice(0, 300).map(trackOf)].filter((t) => !lately.has(t.id) && !seen.has(t.id) && !!seen.add(t.id));
+        const some = Array.from({ length: Math.min(10, pool.length) }, () => ({ ...pool.splice(Math.floor(Math.random() * pool.length), 1)[0], auto: true }));
+        if (some.length) { queueRef.current = [...queueRef.current, ...some]; setQueue(queueRef.current); }
+      }
+      if (seeking.current === last) seeking.current = null;
+      if (!here()) return;
+      if (more()) { setMessage((m) => (m === FINDING ? '' : m)); void playAt(indexRef.current + 1); return; }
+      setMessage('No more songs found. Search for something to play next.');
+      if (!started.current) setWant(false);
+    })();
   }, [playAt, refill, upNext, setWant]);
   /** When a track ends: repeat-one replays it, otherwise advance. */
   const onEnded = useCallback(() => {
@@ -830,11 +855,11 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
   // Keep a few suggestions queued after the current song.
   useEffect(() => {
-    if (index >= 0 && queue.length - index - 1 < 3) void refill();
+    if (index >= 0 && queue.length - index - 1 < 6) void refill();
   }, [index, queue.length, refill]);
 
   // A message has been read after a few seconds.
-  useEffect(() => (message ? after(message === STOPPED ? 12_000 : 5000, () => setMessage('')) : undefined), [message]);
+  useEffect(() => (message ? after(message === STOPPED || message === FINDING ? 12_000 : 5000, () => setMessage('')) : undefined), [message]);
 
   // Remember the queue and spot so a refresh or crash can pick up where it left off.
   const lastSave = useRef(0);

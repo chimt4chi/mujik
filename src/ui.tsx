@@ -8,8 +8,10 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Ionicons } from '@expo/vector-icons';
 import { Icon } from './icon';
 import { setVideoOpen, useVideoOpen } from './video';
+import { Glass, rowShape, useFloor } from './glass';
+import { openFull, useRest } from './full';
 import { Ghost, LinesGhost, Loader } from './loading';
-import { Enter, Pop, Press, Ring, SWIPED, Sparks, Turning, calm, justSwiped, useSwipe } from './motion';
+import { Show, Enter, Pop, Press, Ring, SWIPED, Sparks, Turning, calm, justSwiped, useSwipe } from './motion';
 import { useAt, usePosition } from './position';
 import { addFiles, save, savedSize, unsave, useKept, useSaved } from './saved';
 import { canKeep, canPick } from './files';
@@ -22,7 +24,7 @@ import { TONGUES, Weights, setTongue, useMeaning } from './meaning';
 import { LOOKS, LOOK_KEYS, setLook, useLook } from './looks';
 import { Drift, SungLine, paceOf } from './sung';
 import { artAt } from './art';
-import { Download, UserError, Credit, artistCredits, resolveArtistId, ArtistPage, Group, Playlist, SearchAll, Track, albumTracks, artistPage, artistPhoto, releaseTracks, findArtistId, playlistTracks, findCover, getLyrics, lyricScripts, lyricsIn, Lyrics, lyricsNow, findAudio, artistInfo, ArtistInfo, tasteSongs , SongStats, songStats, downloadLink, freeSongs } from './api';
+import { Download, follow, UserError, Credit, artistCredits, resolveArtistId, ArtistPage, Group, Playlist, SearchAll, Track, albumTracks, artistPage, artistPhoto, releaseTracks, findArtistId, playlistTracks, findCover, getLyrics, lyricScripts, lyricsIn, Lyrics, lyricsNow, findAudio, artistInfo, ArtistInfo, tasteSongs , SongStats, songStats, downloadLink, freeSongs } from './api';
 import { peek, useIsOn, useLiked, useStore } from './store';
 import { DevicesButton, deviceName, useConnect } from './connect';
 import { ShareBody, ShareButton, ShareSheet, shareBack } from './ShareSheet';
@@ -35,24 +37,23 @@ import { addToPlaylist, createPlaylist, deletePlaylist, getPlaylists, removeFrom
 
 /* ---------- Theme ---------- */
 export const C = {
-  bg: '#15101E',
-  panel: '#1F1830',
-  card: '#1F1830',
-  cardHover: '#2B2142',
-  row: '#2B2142',
+  // TVs keep their own, darker ones
+  ...(isTV ? { bg: '#15101E', panel: '#1F1830', card: '#1F1830', cardHover: '#2B2142', row: '#2B2142', dim: '#A99DC4', faint: '#7F7399' }
+    : { bg: '#1B0F26', panel: '#271734', card: '#2C1B39', cardHover: '#432D54', row: '#33203F', dim: '#CDBFE0', faint: '#9C8CB3' }),
   text: '#F7F1FF',
-  dim: '#A99DC4',
-  faint: '#7F7399',
   green: '#FF6B5B', // coral: the main accent (name kept so every screen follows)
   amber: '#FFB547',
   mint: '#5CE0C0',
   pink: '#FF7EB6',
+  onAmber: '#3A2100',
+  /** the played part of the wave */ wave: isTV ? '#FF6B5B' : '#FFE7DF',
+  rest: isTV ? '#4A3D6B' : 'rgba(255,255,255,0.3)',
 };
 export const F = { display: 'BricolageGrotesque_800ExtraBold', displayB: 'BricolageGrotesque_700Bold' };
 const DUSK: [string, string][] = [['#FF6B5B', '#7A3BFF'], ['#FFB547', '#FF6B5B'], ['#6FB6FF', '#B79CFF'], ['#5CE0C0', '#2A6BFF'], ['#FF7EB6', '#FFB547'], ['#B79CFF', '#FF7EB6'], ['#6FB6FF', '#5CE0C0'], ['#FF6B5B', '#FFB547']];
 export const duskPair = (seed: string) => DUSK[hash(seed) % DUSK.length];
 /** The same two colours sunk into the background, for large surfaces (cards, tiles, covers) that would glare at full strength. */
-const sink = (hex: string, keep: number) => '#' + [1, 3, 5].map((i) => Math.round(parseInt(hex.slice(i, i + 2), 16) * keep + parseInt(['15', '10', '1E'][(i - 1) / 2], 16) * (1 - keep)).toString(16).padStart(2, '0')).join('');
+export const sink = (hex: string, keep: number) => '#' + [1, 3, 5].map((i) => Math.round(parseInt(hex.slice(i, i + 2), 16) * keep + parseInt((isTV ? ['15', '10', '1E'] : ['1B', '0F', '26'])[(i - 1) / 2], 16) * (1 - keep)).toString(16).padStart(2, '0')).join('');
 export const softPair = (seed: string, keep = 0.45): [string, string] => { const [a, b] = duskPair(seed); return [sink(a, keep), sink(b, keep * 0.7)]; };
 const NATIVE = Platform.OS !== 'web';
 export const useWide = () => useWindowDimensions().width >= 900;
@@ -152,14 +153,15 @@ export function IconBtn({ name, label, onPress, size = 22, color = C.dim, style,
   );
 }
 /** The heart of a song. Liking it makes the heart jump and throws off a few sparks. */
-export function Heart({ t, size = 20, color = C.dim }: { t: Track; size?: number; /** while it is not liked */ color?: string }) {
+export function Heart({ t, size = 20, color = C.dim, box }: { t: Track; size?: number; /** while it is not liked */ color?: string; /** as a button with a ground of its own */ box?: boolean }) {
   const { toggleFav } = useStore('toggleFav');
   const on = useLiked(t);
   const [burst, setBurst] = useState(0);
   return (
     <View>
       {burst > 0 && <Sparks key={burst} size={size * 1.35} done={() => setBurst(0)} />}
-      <IconBtn pop label={on ? 'Remove from Liked Songs' : 'Add to Liked Songs'} name={on ? 'heart' : 'heart-outline'} size={size} color={on ? C.green : color}
+      <IconBtn pop label={on ? 'Remove from Liked Songs' : 'Add to Liked Songs'} name={on ? 'heart' : 'heart-outline'} size={size} color={on ? (box ? C.onAmber : C.green) : color}
+        style={box ? { width: 48, height: 48, borderRadius: 16, backgroundColor: on ? C.amber : 'rgba(255,255,255,0.12)' } : undefined}
         onPress={() => { if (!on) setBurst((n) => n + 1); tapFeedback(true); toggleFav(t); }} />
     </View>
   );
@@ -167,8 +169,8 @@ export function Heart({ t, size = 20, color = C.dim }: { t: Track; size?: number
 
 export function Pill({ label, active, onPress }: { label: string; active: boolean; onPress: () => void }) {
   return (
-    <Press onPress={onPress} style={({ hovered }) => [s.pill, active ? { backgroundColor: C.green } : { backgroundColor: hovered ? '#3A2E57' : '#2B2142' }]}>
-      <Text style={{ color: active ? '#1A0F14' : C.text, fontWeight: '600', fontSize: 14 }}>{label}</Text>
+    <Press onPress={onPress} style={({ hovered }) => [s.pill, active ? { backgroundColor: C.amber, borderColor: C.amber } : hovered && { backgroundColor: 'rgba(247,241,255,0.1)' }]}>
+      <Text style={{ color: active ? C.onAmber : C.text, fontWeight: '600', fontSize: 14 }}>{label}</Text>
     </Press>
   );
 }
@@ -176,7 +178,7 @@ export function Pill({ label, active, onPress }: { label: string; active: boolea
 export function GreenPlay({ onPress, size = 48, icon = 'play' }: { onPress: () => void; size?: number; icon?: IconName }) {
   return (
     <Press depth={0.9} onPress={onPress} style={({ hovered }) => [
-      { width: size, height: size, borderRadius: size / 2, backgroundColor: C.green, alignItems: 'center', justifyContent: 'center' },
+      { width: size, height: size, borderRadius: size * 0.33, backgroundColor: C.green, alignItems: 'center', justifyContent: 'center' },
       hovered && { transform: [{ scale: 1.06 }] },
     ]}>
       <Pop k={icon}><Icon name={icon} size={size * 0.5} color="#1A0F14" style={icon === 'play' ? { marginLeft: size * 0.05 } : undefined} /></Pop>
@@ -203,7 +205,7 @@ export function Equalizer({ active }: { active: boolean }) {
   );
 }
 
-function Skeleton({ rows = 8 }: { rows?: number }) {
+export function Skeleton({ rows = 8 }: { rows?: number }) {
   const [o] = useState(() => new Animated.Value(0.3));
   useEffect(() => {
     const l = Animated.loop(Animated.sequence([
@@ -216,9 +218,9 @@ function Skeleton({ rows = 8 }: { rows?: number }) {
     <View style={{ paddingTop: 8 }}>
       {Array.from({ length: rows }).map((_, i) => (
         <Animated.View key={i} style={[s.trackRow, { opacity: o }]}>
-          <View style={{ width: 44, height: 44, borderRadius: 4, backgroundColor: '#2B2142' }} />
+          <View style={{ width: 44, height: 44, borderRadius: 4, backgroundColor: C.cardHover }} />
           <View style={{ flex: 1, gap: 8 }}>
-            <View style={{ height: 12, width: `${50 + ((i * 13) % 35)}%`, borderRadius: 6, backgroundColor: '#2B2142' }} />
+            <View style={{ height: 12, width: `${50 + ((i * 13) % 35)}%`, borderRadius: 6, backgroundColor: C.cardHover }} />
             <View style={{ height: 10, width: '30%', borderRadius: 5, backgroundColor: '#222' }} />
           </View>
         </Animated.View>
@@ -246,15 +248,15 @@ export function EmptyState({ icon, title, text }: { icon: IconName; title: strin
 const warm = (t: Track) => () => { void findAudio(t).catch(() => {}); };
 
 export function QuickPick({ t, onPress }: { t: Track; onPress: () => void }) {
-  const on = useIsOn(t.id), active = on > 0, playing = on > 1;
+  const on = useIsOn(t.id), active = on > 0, playing = on > 1, tall = useWide() ? 76 : 64;
   const { hold, sheet } = useSongMenu({ t });
   return (
     <>
-    <Press onPressIn={warm(t)} onPress={onPress} {...hold(true)} style={({ hovered }) => [s.quick, hovered && { backgroundColor: 'rgba(255,255,255,0.2)' }]}>
+    <Press onPressIn={warm(t)} onPress={onPress} {...hold(true)} style={({ hovered }) => [s.quick, { height: tall, backgroundColor: sink(duskPair(t.title)[0], hovered ? 0.42 : 0.3) }]}>
       {({ hovered }: any) => (
         <>
-          <Art uri={t.art} seed={t.title} by={t.artist} size={56} radius={0} />
-          <Text numberOfLines={2} style={[s.quickTitle, active && { color: C.green }]}>{t.title}</Text>
+          <Art uri={t.art} seed={t.title} by={t.artist} size={tall} radius={0} />
+          <Text numberOfLines={2} style={[s.quickTitle, active && { color: C.amber }]}>{t.title}</Text>
           {active && playing ? <View style={{ marginRight: 14 }}><Equalizer active /></View>
             : hovered ? <Enter x={10} y={0} ms={220} style={{ marginRight: 8 }}><GreenPlay size={36} onPress={onPress} /></Enter> : null}
         </>
@@ -265,25 +267,26 @@ export function QuickPick({ t, onPress }: { t: Track; onPress: () => void }) {
   );
 }
 
-export function Card({ title, sub, art, round, onPress, size = 160, track }: {
+export function Card({ title, sub, art, round, onPress, size: own, track }: {
   title: string; sub: string; art?: string; round?: boolean; onPress: () => void; size?: number; /** the song it stands for */ track?: Track;
 }) {
+  const wide = useWide(), size = own ?? (wide ? 168 : 148);
   const on = useIsOn(track?.id ?? ''), active = on > 0, playing = on > 1;
   const { hold, sheet } = useSongMenu(track ? { t: track } : null);
   return (
     <>
-    <Press depth={0.97} onPressIn={track && warm(track)} onPress={onPress} {...hold(true)} style={({ hovered }) => [s.card, { width: size + 24 }, hovered && { backgroundColor: C.cardHover }]}>
+    <Press depth={0.97} onPressIn={track && warm(track)} onPress={onPress} {...hold(true)} style={({ hovered }) => [s.card, { width: size }]}>
       {({ hovered }: any) => (
         <>
           <View style={[s.cover, hovered && { transform: [{ translateY: -4 }, { scale: 1.02 }] }]}>
-            <Art uri={art} seed={title} by={track?.artist} size={size} round={round} radius={8} />
+            <Art uri={art} seed={title} by={track?.artist} size={size} round={round} radius={wide ? 36 : 32} />
             {(hovered || active) && (
               <Enter y={12} ms={240} style={s.cardPlay}>
                 <GreenPlay size={44} onPress={onPress} icon={active && playing ? 'pause' : 'play'} />
               </Enter>
             )}
             {!!track && (
-              <View style={{ position: 'absolute', top: 6, right: 6, borderRadius: 20, backgroundColor: 'rgba(0,0,0,0.6)', opacity: hovered || Platform.OS !== 'web' ? 1 : 0 }}><MoreButton t={track} /></View>
+              <View style={{ position: 'absolute', top: 8, right: 8, borderRadius: 20, backgroundColor: 'rgba(38,16,46,0.72)', opacity: hovered || Platform.OS !== 'web' ? 1 : 0 }}><MoreButton t={track} /></View>
             )}
           </View>
           <Text numberOfLines={1} style={[s.cardTitle, active && { color: C.green }]}>{title}</Text>
@@ -300,7 +303,7 @@ export function Shelf({ title, children }: { title: string; children: React.Reac
   return (
     <View style={{ marginTop: 26 }}>
       <Enter y={8}><Text style={s.shelfTitle}>{title}</Text></Enter>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 12 }}>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 18, paddingTop: 6, gap: 14 }}>
         {/* the cards that can be seen at first arrive one after another */}
         {React.Children.toArray(children).map((card, i) => <Enter key={(card as React.ReactElement).key} i={i} off={i > 8} x={22} y={0}>{card}</Enter>)}
       </ScrollView>
@@ -438,7 +441,7 @@ function SongMenu({ t, nowPlaying, onRemove, open, onClose }: MenuFor & { open: 
         {view === 'share' ? <ShareBody t={t} onClose={close} /> : (
         <Pressable onPress={close} style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.55)', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
           <Enter y={24} scale={0.94} ms={300} style={{ width: '100%', maxWidth: 340, maxHeight: '80%' }}>
-          <Pressable onPress={() => {}} style={{ flexShrink: 1, backgroundColor: '#2B2142', borderRadius: 28, overflow: 'hidden', paddingVertical: 8, borderWidth: 1, borderColor: 'rgba(247,241,255,0.1)' }}>
+          <Pressable onPress={() => {}} style={{ flexShrink: 1, backgroundColor: C.panel, borderRadius: 28, overflow: 'hidden', paddingVertical: 8, borderWidth: 1, borderColor: 'rgba(247,241,255,0.1)' }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, borderBottomWidth: 1, borderBottomColor: 'rgba(255,255,255,0.08)' }}>
               {view === 'playlists' && <IconBtn name="chevron-back" size={22} color={C.text} onPress={() => setView('main')} style={{ width: 28, height: 28 }} />}
               <Art uri={t.art} seed={t.title} by={t.artist} size={44} />
@@ -526,14 +529,14 @@ function useSongStats(t: Track) {
   return stats;
 }
 
-const TrackRow = memo(function TrackRow({ t, i, tracks, wide }: { t: Track; i: number; tracks: Track[]; wide: boolean }) {
+const TrackRow = memo(function TrackRow({ t, i, tracks, wide, n = tracks.length }: { t: Track; i: number; tracks: Track[]; wide: boolean; /** how many rows are shown */ n?: number }) {
   const stats = useSongStats(t);
   const { playList, playRadio } = useStore('playList', 'playRadio');
   const radio = React.useContext(RadioCtx);
   const on = useIsOn(t.id), active = on > 0, playing = on > 1;
   const fav = useLiked(t);
   return (
-    <SongPress menu={{ t }} wide={wide} onPress={() => (radio ? playRadio(t) : playList(tracks, i))} style={({ hovered, pressed }: any) => [s.trackRow, hovered && { backgroundColor: 'rgba(255,255,255,0.1)' }, pressed && s.pressed]}>
+    <SongPress menu={{ t }} wide={wide} onPress={() => (radio ? playRadio(t) : playList(tracks, i))} style={({ hovered, pressed }: any) => [s.trackRow, s.tonal, rowShape(!i, i === n - 1), (hovered || pressed) && { backgroundColor: C.cardHover }]}>
       {({ hovered }: any) => (
         <>
           {wide && (
@@ -568,7 +571,7 @@ const TrackRow = memo(function TrackRow({ t, i, tracks, wide }: { t: Track; i: n
 });
 
 /** A song in search results: cover, title and artist. Everything else waits for the pointer or the menu. */
-function SongRow({ t }: { t: Track }) {
+export function SongRow({ t, first, last }: { t: Track; /** its place in the group of rows */ first: boolean; last: boolean }) {
   const { playRadio } = useStore('playRadio');
   const wide = useWide();
   const on = useIsOn(t.id), active = on > 0, playing = on > 1;
@@ -577,9 +580,9 @@ function SongRow({ t }: { t: Track }) {
   const [hovered, setHovered] = useState(false);
   return (
     <View {...({ onMouseEnter: () => setHovered(true), onMouseLeave: () => setHovered(false) } as object)}>
-    <SongPress menu={{ t }} wide={wide} onPress={() => playRadio(t)} style={({ pressed }) => [s.trackRow, { paddingVertical: 6 }, wide && hovered && { backgroundColor: 'rgba(255,255,255,0.08)' }, pressed && s.pressed]}>
+    <SongPress menu={{ t }} wide={wide} onPress={() => playRadio(t)} style={({ pressed }) => [s.trackRow, s.tonal, rowShape(first, last), ((wide && hovered) || pressed) && { backgroundColor: C.cardHover }]}>
           <View>
-            <Art uri={t.art} seed={t.title} by={t.artist} size={48} />
+            <Art uri={t.art} seed={t.title} by={t.artist} size={48} radius={14} />
             {(active && playing) || (wide && hovered) ? <View style={s.eqOverlay}>{active && playing ? <Equalizer active /> : <Icon name="play" size={18} color="#fff" />}</View> : null}
           </View>
           <View style={{ flex: 1, minWidth: 0 }}>
@@ -637,7 +640,8 @@ const inMB = (n: number) => (n < 1e6 ? `${Math.max(1, Math.round(n / 1e3))} KB` 
 export type Items = { tracks: Track[] } | { groups: Group[] } | { playlists: Playlist[] } | { all: SearchAll } | { artist: ArtistPage };
 export type Page = { title: string; /** search results: songs start a radio */ radio?: boolean; load: () => Promise<Items>; label?: string; /** id of one of the listener's own playlists this page shows */ playlistId?: string; /** reload whenever the listener's playlists change */ live?: boolean; /** the same page again with newer contents: what it shows stays until they are here */ keep?: string; header?: React.ReactNode };
 
-export function Browser({ root, empty, header }: { root: Page | null; empty?: React.ReactNode; header?: React.ReactNode }) {
+export function Browser({ root, empty, header, top = 0 }: { root: Page | null; empty?: React.ReactNode; /** above the first page */ header?: React.ReactNode; /** what floats over its top */ top?: number }) {
+  const floor = useFloor();
   // Pages drilled into on top of `root`. Tying them to the root they came from
   // means a new root clears them on its own, with no reset effect.
   const [over, setOver] = useState<{ root: Page | null; pages: Page[] }>({ root, pages: [] });
@@ -657,7 +661,7 @@ export function Browser({ root, empty, header }: { root: Page | null; empty?: Re
       .then((r) => {
         if (!live) return;
         setRes({ page, items: r, err: '' });
-        if ('all' in r) void r.all.later?.then((all) => { if (live) setRes({ page, items: { all }, err: '' }); });
+        if ('all' in r) void follow(r.all, (all) => { if (live) setRes({ page, items: { all }, err: '' }); }).catch(() => {});
       })
       .catch((e) => { if (live) setRes({ page, items: null, err: e instanceof UserError ? e.message : 'Check your connection and try again.' }); });
     return () => { live = false; };
@@ -698,12 +702,12 @@ export function Browser({ root, empty, header }: { root: Page | null; empty?: Re
 
   if (items && 'tracks' in items) {
     const tracks = items.tracks; list = tracks;
-    render = (t: Track, i) => (page?.radio ? <SongRow t={t} /> : <TrackRow t={t} i={i} tracks={tracks} wide={wide} />);
+    render = (t: Track, i) => (page?.radio ? <SongRow t={t} first={!i} last={i === tracks.length - 1} /> : <TrackRow t={t} i={i} tracks={tracks} wide={wide} />);
     if (drilled && tracks.length && page) {
       hero = (
         <View>
-          <LinearGradient colors={[tint(page.title), 'rgba(21,16,30,0)']} style={[s.hero, !wide && { flexDirection: 'column', alignItems: 'flex-start' }]}>
-            <Art uri={tracks[0].art} seed={page.title} size={wide ? 190 : 150} radius={6} />
+          <LinearGradient colors={[tint(page.title), 'rgba(27,15,38,0)']} style={[s.hero, !wide && { flexDirection: 'column', alignItems: 'flex-start' }]}>
+            <Art uri={tracks[0].art} seed={page.title} size={wide ? 190 : 150} radius={40} />
             <View style={{ flex: 1, justifyContent: 'flex-end', gap: 6 }}>
               <Text style={{ color: C.text, fontSize: 12, fontWeight: '700' }}>{(page.label || 'ALBUM').toUpperCase()}</Text>
               <Text numberOfLines={2} style={{ color: C.text, fontSize: wide ? 48 : 30, fontWeight: '900', letterSpacing: -1 }}>{page.title}</Text>
@@ -716,9 +720,10 @@ export function Browser({ root, empty, header }: { root: Page | null; empty?: Re
     }
   } else if (items && 'groups' in items) {
     list = items.groups;
-    render = (g: Group) => (
+    const last = list.length - 1;
+    render = (g: Group, i) => (
       <Pressable onPress={() => openGroup(g)}
-        style={({ hovered, pressed }: any) => [s.trackRow, { paddingVertical: 8 }, hovered && { backgroundColor: 'rgba(255,255,255,0.1)' }, pressed && s.pressed]}>
+        style={({ hovered, pressed }: any) => [s.trackRow, s.tonal, rowShape(!i, i === last), (hovered || pressed) && { backgroundColor: C.cardHover }]}>
         <Art uri={g.art} seed={g.title} size={56} round={g.kind === 'artist'} />
         <View style={{ flex: 1, minWidth: 0 }}>
           <Text numberOfLines={1} style={s.title}>{g.title}</Text>
@@ -729,9 +734,10 @@ export function Browser({ root, empty, header }: { root: Page | null; empty?: Re
     );
   } else if (items && 'playlists' in items) {
     list = items.playlists;
-    render = (p: Playlist) => (
+    const last = list.length - 1;
+    render = (p: Playlist, i) => (
       <Pressable onPress={() => push(p.title, async () => ({ tracks: await playlistTracks(p.id) }), 'Playlist', p.id.startsWith('local:') ? { playlistId: p.id.slice(6), live: true } : undefined)}
-        style={({ hovered, pressed }: any) => [s.trackRow, { paddingVertical: 8 }, hovered && { backgroundColor: 'rgba(255,255,255,0.1)' }, pressed && s.pressed]}>
+        style={({ hovered, pressed }: any) => [s.trackRow, s.tonal, rowShape(!i, i === last), (hovered || pressed) && { backgroundColor: C.cardHover }]}>
         <Art seed={p.title} size={56} />
         <View style={{ flex: 1, minWidth: 0 }}>
           <Text numberOfLines={1} style={s.title}>{p.title}</Text>
@@ -752,14 +758,14 @@ export function Browser({ root, empty, header }: { root: Page | null; empty?: Re
     <RadioCtx.Provider value={!!page?.radio}>
     <View style={{ flex: 1 }}>
       {pushed.length > 0 && (
-        <View style={s.crumb}>
+        <View style={[s.crumb, { paddingTop: top + 8 }]}>
           <Pressable onPress={goBack} style={s.back}>
             <Icon name="chevron-back" size={22} color={C.text} />
           </Pressable>
         </View>
       )}
       {!!err && (
-        <View style={{ alignItems: 'center' }}>
+        <View style={{ alignItems: 'center', paddingTop: pushed.length ? 0 : top }}>
           <EmptyState icon="cloud-offline-outline" title="Couldn’t load that" text={err} />
           <Pressable accessibilityRole="button" onPress={() => { setRes({ page: null, items: null, err: '' }); setTries((n) => n + 1); }} style={{ paddingHorizontal: 24, paddingVertical: 12, borderRadius: 999, backgroundColor: C.cardHover }}>
             <Text style={{ color: C.text, fontWeight: '700' }}>Try again</Text>
@@ -768,9 +774,9 @@ export function Browser({ root, empty, header }: { root: Page | null; empty?: Re
       )}
       {!loading && !err && !page && empty}
       <FlatList data={list} keyExtractor={(x, i) => keys[i] ?? x.id + ':' + i} renderItem={({ item, index }) => <Enter i={index} off={index > 9}>{render(item, index)}</Enter>}
-        ListHeaderComponent={<>{header}{page?.header}{hero}</>}
+        ListHeaderComponent={<>{!pushed.length && !err && <View style={{ height: top }} />}{!pushed.length && header}{page?.header}{hero}</>}
         ListEmptyComponent={loading ? <Skeleton /> : !err && items && !isAll ? <EmptyState icon="albums-outline" title="Nothing here yet" /> : <></>}
-        contentContainerStyle={{ paddingBottom: 24 }} showsVerticalScrollIndicator={false} />
+        contentContainerStyle={{ paddingBottom: 24 + floor }} showsVerticalScrollIndicator={false} />
     </View>
     </RadioCtx.Provider>
     </PlaylistCtx.Provider>
@@ -832,7 +838,7 @@ function ArtistView({ a, open }: { a: ArtistPage; open: (g: Group) => void }) {
   }, [a.id, a.name]);
   return (
     <View>
-      <LinearGradient colors={[tint(a.name), 'rgba(21,16,30,0)']} style={[s.hero, !wide && { flexDirection: 'column', alignItems: 'flex-start' }]}>
+      <LinearGradient colors={[tint(a.name), 'rgba(27,15,38,0)']} style={[s.hero, !wide && { flexDirection: 'column', alignItems: 'flex-start' }]}>
         <Art uri={photo} seed={a.name} size={wide ? 190 : 130} round />
         <View style={{ flex: 1, justifyContent: 'flex-end', gap: 6 }}>
           <Text style={{ color: C.text, fontSize: 12, fontWeight: '700' }}>ARTIST</Text>
@@ -844,7 +850,7 @@ function ArtistView({ a, open }: { a: ArtistPage; open: (g: Group) => void }) {
         <>
           <View style={{ paddingHorizontal: 20, paddingBottom: 4 }}><GreenPlay size={56} onPress={() => playList(songs || a.songs, 0)} /></View>
           <SectionTitle>Popular</SectionTitle>
-          {songs ? songs.slice(0, 10).map((t, i) => <Enter key={t.id + i} i={i}><TrackRow t={t} i={i} tracks={songs} wide={wide} /></Enter>)
+          {songs ? songs.slice(0, 10).map((t, i) => <Enter key={t.id + i} i={i}><TrackRow t={t} i={i} tracks={songs} wide={wide} n={Math.min(10, songs.length)} /></Enter>)
             : a.songs.slice(0, 10).map((t) => <View key={t.id} style={{ paddingHorizontal: 20, paddingVertical: 8 }}><Ghost height={44} /></View>)}
         </>
       )}
@@ -880,7 +886,8 @@ function AllResults({ r, open }: { r: SearchAll; open: (g: Group) => void }) {
       {!!r.albums.length && <Shelf title="Albums">{r.albums.map((g) => <Card key={g.id} title={g.title} sub={g.sub.replace(/ • Album$/, '')} art={g.art} onPress={() => open(g)} />)}</Shelf>}
     </>
   );
-  // Phones: one plain list, best match first.
+  const plain = r.songs.filter((t) => !!topA || t.id !== topT?.id).slice(0, 6);
+  // Phones: the best match, then the songs.
   if (!wide) return (
     <View style={{ paddingBottom: 8 }}>
       {topA && (
@@ -893,7 +900,21 @@ function AllResults({ r, open }: { r: SearchAll; open: (g: Group) => void }) {
           <Icon name="chevron-forward" size={20} color={C.faint} />
         </Pressable>
       )}
-      {r.songs.slice(0, 6).map((t, i) => <Enter key={t.id + i} i={i}><SongRow t={t} /></Enter>)}
+      {topT && !topA && (
+        <Enter>
+          <SongPress menu={{ t: topT }} wide={false} onPress={() => playRadio(topT)} style={({ pressed }) => [{ marginHorizontal: 18, marginTop: 6, borderRadius: 32, padding: 18, flexDirection: 'row', alignItems: 'center', gap: 16, backgroundColor: sink(duskPair(topT.title)[0], pressed ? 0.45 : 0.34) }]}>
+            <Art uri={photo} seed={topT.title} by={topT.artist} size={104} radius={28} />
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text style={{ color: '#FFE9E2', fontSize: 13 }}>Top result</Text>
+              <Text numberOfLines={2} style={{ color: C.text, fontSize: 23, lineHeight: 26, fontFamily: F.display, letterSpacing: -0.5, marginTop: 4 }}>{topT.title}</Text>
+              <Text numberOfLines={1} style={{ color: '#FFE9E2', fontSize: 14, marginTop: 4 }}>{topT.artist}</Text>
+            </View>
+            <View style={{ alignSelf: 'flex-end' }}><GreenPlay size={52} onPress={() => playRadio(topT)} /></View>
+          </SongPress>
+        </Enter>
+      )}
+      {(plain.length > 0 || coming) && <SectionTitle>Songs</SectionTitle>}
+      {plain.map((t, i) => <Enter key={t.id + i} i={i}><SongRow t={t} first={!i} last={i === plain.length - 1} /></Enter>)}
       {coming && <Skeleton rows={5} />}
       {more}
     </View>
@@ -906,24 +927,22 @@ function AllResults({ r, open }: { r: SearchAll; open: (g: Group) => void }) {
           <Enter style={{ flex: 2, minWidth: 0 }}>
             <SectionTitle>Top result</SectionTitle>
             <Pressable onPress={() => (topA ? open(topA) : topT && playRadio(topT))}
-              style={({ hovered }: any) => [{ marginHorizontal: 20, padding: 20, height: 236, borderRadius: 18, backgroundColor: C.card, justifyContent: 'space-between' }, hovered && { backgroundColor: C.cardHover }]}>
-              {({ hovered }: any) => (
+              style={({ hovered }: any) => ({ marginHorizontal: 20, padding: 20, height: 272, borderRadius: 36, backgroundColor: sink(duskPair(topA?.title || topT?.title || '')[0], hovered ? 0.42 : 0.32), justifyContent: 'space-between' })}>
                 <>
-                  <Art uri={photo} seed={topA?.title || topT?.title || ''} size={96} round={!!topA} />
+                  <Art uri={photo} seed={topA?.title || topT?.title || ''} size={116} round={!!topA} radius={32} />
                   <View style={{ paddingRight: 64 }}>
-                    <Text numberOfLines={2} style={{ color: C.text, fontSize: 28, lineHeight: 34, fontWeight: '800', letterSpacing: -0.6 }}>{topA?.title || topT?.title}</Text>
-                    <Text numberOfLines={1} style={[s.sub, { fontSize: 14, marginTop: 4 }]}>{topA ? 'Artist' : `Song · ${topT?.artist}`}</Text>
+                    <Text numberOfLines={2} style={{ color: C.text, fontSize: 30, lineHeight: 34, fontFamily: F.display, letterSpacing: -0.7 }}>{topA?.title || topT?.title}</Text>
+                    <Text numberOfLines={1} style={[s.sub, { fontSize: 14, marginTop: 4, color: '#FFE9E2' }]}>{topA ? 'Artist' : `Song · ${topT?.artist}`}</Text>
                   </View>
-                  {!!topT && <View pointerEvents="box-none" style={{ position: 'absolute', right: 18, bottom: 18, opacity: hovered ? 1 : 0 }}><GreenPlay size={48} onPress={() => playRadio(topT)} /></View>}
+                  {!!topT && <View pointerEvents="box-none" style={{ position: 'absolute', right: 18, bottom: 18 }}><GreenPlay size={56} onPress={() => playRadio(topT)} /></View>}
                 </>
-              )}
             </Pressable>
           </Enter>
         )}
         {(!!songs.length || coming) && (
           <View style={{ flex: 3, minWidth: 0 }}>
             <SectionTitle>Songs</SectionTitle>
-            {coming ? <Skeleton rows={4} /> : songs.map((t, i) => <Enter key={t.id + i} i={i + 1}><SongRow t={t} /></Enter>)}
+            {coming ? <Skeleton rows={4} /> : songs.map((t, i) => <Enter key={t.id + i} i={i + 1}><SongRow t={t} first={!i} last={i === songs.length - 1} /></Enter>)}
           </View>
         )}
       </View>
@@ -936,11 +955,11 @@ function AllResults({ r, open }: { r: SearchAll; open: (g: Group) => void }) {
 const BARS = Array.from({ length: 88 }, (_, i) => 8 + Math.abs(Math.sin(i * 1.7) * 20 + Math.sin(i * 0.55) * 12));
 const WaveBar = memo(function WaveBar({ height, radius, color }: { height: number; radius: number; color: string }) { return <View style={{ flex: 1, height, borderRadius: radius, backgroundColor: color }} />; });
 /** The song as a wave, played up to `pct`: the seek bar of every player. Only the bars that change colour are drawn again. */
-export function Wave({ pct, aim = null, small, unit = 1, bars = 44 }: { bars?: 44 | 88; pct: number; /** where the pointer is */ aim?: number | null; /** a lower one, for the mini player */ small?: boolean; /** TVs: how much larger than on a phone */ unit?: number }) {
+export function Wave({ pct, aim = null, small, unit = 1, bars = 44 }: { bars?: 28 | 44 | 88; pct: number; /** where the pointer is */ aim?: number | null; /** a lower one, for the mini player */ small?: boolean; /** TVs: how much larger than on a phone */ unit?: number }) {
   const k = ((small ? 24 : 44) / 44) * unit;
   return (
     <View style={{ height: 44 * k, flexDirection: 'row', alignItems: 'center', gap: (small ? 2 : 3) * unit }}>
-      {BARS.slice(0, bars).map((h, i) => <WaveBar key={i} height={h * k} radius={3 * unit} color={i / bars < pct ? C.green : aim !== null && i / bars < aim ? '#8A74B8' : '#4A3D6B'} />)}
+      {BARS.slice(0, bars).map((h, i) => <WaveBar key={i} height={h * k} radius={3 * unit} color={i / bars < pct ? C.wave : aim !== null && i / bars < aim ? '#B79CFF' : C.rest} />)}
       <View pointerEvents="none" style={{ position: 'absolute', left: `${pct * 100}%`, marginLeft: (small ? -1.5 : -2) * unit, top: 2 * k, width: (small ? 3 : 4) * unit, height: 40 * k, borderRadius: 2 * unit, backgroundColor: C.text }} />
     </View>
   );
@@ -992,10 +1011,10 @@ export function Slider({ value, onChange, height = 4, knob = true, wave = false,
         </View>
       )}
       {wave ? (
-        <Wave pct={pct} aim={aim} small={small} />
+        <Wave pct={pct} aim={aim} small={small} bars={w > 1 && w < 260 ? 28 : 44} />
       ) : (() => { const hovered = drag !== null; return (
         <View>
-          <View style={{ height, borderRadius: height, backgroundColor: '#4A3D6B', overflow: 'hidden' }}>
+          <View style={{ height, borderRadius: height, backgroundColor: C.rest, overflow: 'hidden' }}>
             <View style={{ height, width: `${pct * 100}%`, backgroundColor: hovered ? C.green : C.text }} />
           </View>
           {knob && hovered && <View style={{ position: 'absolute', left: Math.max(0, pct * w - 6), top: (height - 12) / 2, width: 12, height: 12, borderRadius: 6, backgroundColor: '#fff' }} />}
@@ -1019,13 +1038,14 @@ export function useLong(on: boolean, ms = 900): boolean {
 export function PlayButton({ size }: { size: number }) {
   const { playing, togglePlay, busy } = useStore('playing', 'togglePlay', 'busy');
   const slow = useLong(busy);
-  const icon = Math.round(size * (size > 50 ? 0.5 : 0.55)), radius = size > 50 ? size * 0.41 : size / 2;
+  // tall it is a rounded square, on the players it is wider than tall
+  const wide = size > 50, width = wide ? Math.round(size * 1.35) : size, icon = Math.round(size * (wide ? 0.5 : 0.55)), radius = Math.round(size * (wide ? 0.38 : 0.34));
   const [ring, setRing] = useState(0);
   return (
     <View>
-      {ring > 0 && <Ring key={ring} size={size} radius={radius} color={C.green} done={() => setRing(0)} />}
+      {ring > 0 && <Ring key={ring} size={size} width={width} radius={radius} color={C.green} done={() => setRing(0)} />}
       <Press depth={0.88} accessibilityLabel={playing ? 'Pause' : 'Play'} onPress={() => { if (!playing) setRing((n) => n + 1); tapFeedback(); togglePlay(); }} style={({ hovered }) => [{
-        width: size, height: size, borderRadius: radius, backgroundColor: C.green, alignItems: 'center', justifyContent: 'center',
+        width, height: size, borderRadius: radius, backgroundColor: C.green, alignItems: 'center', justifyContent: 'center',
       }, hovered && { transform: [{ scale: 1.06 }] }]}>
         {slow ? <Loader size={Math.round(size * 0.42)} color="#1A0F14" /> : <Pop k={playing}><Icon name={playing ? 'pause' : 'play'} size={icon} color="#1A0F14" style={playing ? undefined : { marginLeft: size > 50 ? 4 : 2 }} /></Pop>}
       </Press>
@@ -1061,18 +1081,18 @@ export function PlayerControls() {
   );
 }
 
-export function Transport({ big, spread }: { big?: boolean; /** across the whole width */ spread?: boolean }) {
+export function Transport({ big, spread, low }: { big?: boolean; /** above the wave, where there is no room beside it */ low?: boolean; /** across the whole width */ spread?: boolean }) {
   const { next, prev, shuffle, repeat, toggleShuffle, cycleRepeat } = useStore('next', 'prev', 'shuffle', 'repeat', 'toggleShuffle', 'cycleRepeat');
-  const sz = big ? 34 : 22;
+  const sz = big ? 32 : 26;
   return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', ...(spread ? { justifyContent: 'space-between' as const, marginHorizontal: -8 } : { gap: big ? 24 : 16 }) }}>
-      <IconBtn name="shuffle" size={big ? 26 : 20} color={shuffle ? C.green : C.dim} onPress={toggleShuffle} />
-      <IconBtn name="play-skip-back" size={sz} color={big ? C.text : C.dim} onPress={() => { tapFeedback(); prev(); }} />
-      <PlayButton size={big ? 68 : 36} />
-      <IconBtn name="play-skip-forward" size={sz} color={big ? C.text : C.dim} onPress={() => { tapFeedback(); next(); }} />
+    <View style={{ flexDirection: 'row', alignItems: 'center', ...(spread ? { justifyContent: 'space-between' as const, marginHorizontal: -8 } : { gap: big ? 24 : 10 }) }}>
+      <IconBtn name="shuffle" label="Shuffle" size={big ? 24 : 21} color={shuffle ? C.amber : C.text} onPress={toggleShuffle} />
+      <IconBtn name="play-skip-back" label="Previous" size={sz} color={C.text} onPress={() => { tapFeedback(); prev(); }} />
+      <PlayButton size={big ? 68 : low ? 44 : 56} />
+      <IconBtn name="play-skip-forward" label="Next" size={sz} color={C.text} onPress={() => { tapFeedback(); next(); }} />
       <View>
-        <IconBtn name="repeat" size={big ? 26 : 20} color={repeat === 'off' ? C.dim : C.green} onPress={cycleRepeat} />
-        {repeat === 'one' && <Text style={{ position: 'absolute', right: -2, top: -2, color: C.green, fontSize: 10, fontWeight: '900' }}>1</Text>}
+        <IconBtn name="repeat" label="Repeat" size={big ? 24 : 21} color={repeat === 'off' ? C.text : C.amber} onPress={cycleRepeat} />
+        {repeat === 'one' && <Text style={{ position: 'absolute', right: -2, top: -2, color: C.amber, fontSize: 10, fontWeight: '900' }}>1</Text>}
       </View>
     </View>
   );
@@ -1153,18 +1173,20 @@ function glide(view: unknown, to: number): boolean {
   });
   return true;
 }
-/** Keeps the line being sung in view with one slow, even movement. Scrolling by hand is left alone for a few seconds. */
-function useFollow(trackId?: string) {
+/** Keeps the line being sung in the middle of the page with one slow, even movement. Scrolling by hand is left alone for a few
+ * seconds; then the page goes back to that line by itself, also when no new line starts. */
+function useFollow(trackId: string | undefined, active: number) {
   const scroll = useRef<React.ComponentRef<typeof ScrollView>>(null);
-  const room = useRef(useWindowDimensions().height * 0.7), at = useRef(0), byHand = useRef(0), frame = useRef(0);
-  useEffect(() => () => cancelAnimationFrame(frame.current), []);
-  useEffect(() => {
-    cancelAnimationFrame(frame.current);
-    byHand.current = at.current = 0;
-  }, [trackId]);
-  const follow = useCallback((lineY: number, now?: boolean) => {
-    if (!now && Date.now() - byHand.current < 4000) return;
-    const to = Math.max(0, lineY - Math.max(90, room.current * 0.34)), from = at.current;
+  const [tall, setTall] = useState(useWindowDimensions().height * 0.7);
+  const room = useRef(tall), at = useRef(0), byHand = useRef(false), frame = useRef(0), back = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const rows = useRef<{ y: number; h: number }[]>([]), line = useRef(active);
+  const centre = useCallback((now?: boolean) => {
+    if (byHand.current && !now) return;
+    // a browser does not tell when a line has only moved, so there the page itself is asked
+    const el = Platform.OS === 'web' ? ((scroll.current as { getScrollableNode?: () => HTMLElement } | null)?.getScrollableNode?.()?.firstElementChild?.children[line.current] as HTMLElement | undefined) : undefined;
+    const row = el ? { y: el.offsetTop, h: el.offsetHeight } : rows.current[line.current];
+    if (line.current < 0 || !row) return;
+    const to = Math.max(0, row.y + row.h / 2 - room.current / 2), from = at.current;
     cancelAnimationFrame(frame.current);
     if (!now && Platform.OS === 'web' && !calm() && glide(scroll.current, to)) return;
     if (now || calm()) { at.current = to; scroll.current?.scrollTo({ y: to, animated: false }); return; }
@@ -1176,21 +1198,34 @@ function useFollow(trackId?: string) {
     };
     frame.current = requestAnimationFrame(step);
   }, []);
+  useEffect(() => () => { cancelAnimationFrame(frame.current); clearTimeout(back.current); }, []);
+  useEffect(() => {
+    cancelAnimationFrame(frame.current); clearTimeout(back.current);
+    byHand.current = false; at.current = 0; rows.current = [];
+  }, [trackId]);
+  useEffect(() => { line.current = active; centre(); }, [active, centre]);
   const hands = useMemo(() => {
-    const touched = () => { byHand.current = Date.now(); cancelAnimationFrame(frame.current); };
+    const touched = () => {
+      byHand.current = true; cancelAnimationFrame(frame.current); clearTimeout(back.current);
+      back.current = setTimeout(() => { byHand.current = false; centre(); }, 3500);
+    };
     return {
       onScroll: (e: { nativeEvent: { contentOffset: { y: number } } }) => { at.current = e.nativeEvent.contentOffset.y; },
-      onLayout: (e: { nativeEvent: { layout: { height: number } } }) => { room.current = e.nativeEvent.layout.height; },
-      onScrollBeginDrag: touched, onTouchMove: touched, onWheel: touched,
+      onLayout: (e: { nativeEvent: { layout: { height: number } } }) => { room.current = e.nativeEvent.layout.height; setTall(room.current); centre(true); },
+      onScrollBeginDrag: touched, onScrollEndDrag: touched, onTouchMove: touched, onWheel: touched,
     } as object;
-  }, []);
-  return { scroll, follow, hands };
+  }, [centre]);
+  /** A line has been placed; the one being sung brings the page along the first time. */
+  const put = useCallback((i: number, y: number, h: number) => { rows.current[i] = { y, h }; }, []);
+  /** Someone asked for another place in the song: the page goes there at once. */
+  const release = useCallback(() => { byHand.current = false; clearTimeout(back.current); }, []);
+  return { scroll, centre, hands, put, release, tall };
 }
-type RowDo = { seek: (i: number) => void; hold?: (i: number) => void; put: (i: number, y: number) => void };
+type RowDo = { seek: (i: number) => void; hold?: (i: number) => void; put: (i: number, y: number, h: number) => void };
 /** One line of the page. Its box never changes size, so nothing jumps when the next line starts; and only the lines whose looks change are drawn again. */
 const LyricRow = memo(function LyricRow({ i, text, meaning, weights, on, start, span, pace, words, ends, act }: { i: number; text: string; meaning?: string; weights: Weights; on: boolean; start: number; span: number; pace: number; words?: number[]; ends?: number; act: RowDo }) {
   return (
-    <Pressable accessibilityLabel={(text || 'Music') + (meaning ? `. ${meaning}` : '')} onPress={() => act.seek(i)} delayLongPress={380} onLongPress={act.hold && (() => act.hold!(i))} onLayout={(e) => act.put(i, e.nativeEvent.layout.y)}
+    <Pressable accessibilityLabel={(text || 'Music') + (meaning ? `. ${meaning}` : '')} onPress={() => act.seek(i)} delayLongPress={380} onLongPress={act.hold && (() => act.hold!(i))} onLayout={(e) => act.put(i, e.nativeEvent.layout.y, e.nativeEvent.layout.height)}
       style={({ hovered }: any) => [{ flexDirection: 'row', paddingVertical: 11, paddingHorizontal: 14, borderRadius: 22 }, hovered && !on && { backgroundColor: 'rgba(247,241,255,0.04)' }]}>
       <SungLine text={text} meaning={meaning} weights={weights} on={on} start={start} span={span} pace={pace} words={words} ends={ends} size={28} line={37} />
     </Pressable>
@@ -1232,87 +1267,107 @@ function LyricsOptions({ scripts, script, to, onClose }: { scripts: Script[]; sc
     </Modal>
   );
 }
+const ON_AMBER = '#2A1A00';
+/** Browser: lines fade away at the top and bottom of the page, so there is no edge under the header. Elsewhere a shade at the bottom does it. */
+const FADE = Platform.OS === 'web' ? ({ maskImage: 'linear-gradient(transparent, #000 44px, #000 calc(100% - 72px), transparent)' } as object) : undefined;
 /** The lyrics themselves. Desktop shows this in place of the page content (the real player bar stays below); mobile wraps it in a modal. */
 export function LyricsView({ onClose, withControls, fullscreen, onToggleFull }: { onClose: () => void; withControls?: boolean; fullscreen?: boolean; onToggleFull?: () => void }) {
   const { current, seek } = useStore('current', 'seek');
   const { data, failed, lines, offset, nudgeKey, active, refresh, scripts, script, written } = useLyrics();
-  const { to, weights, meaning, state, same } = useMeaning(written);
+  const { to, weights, meaning, state, same, again } = useMeaning(written);
   const pace = useMemo(() => paceOf(lines), [lines]);
-  const { scroll, follow, hands } = useFollow(current?.id);
+  const { scroll, centre, hands, put, release, tall } = useFollow(current?.id, active);
   const [asking, setAsking] = useState(false); // which language
+  const [oneRow, setOneRow] = useState(!withControls); // room for the song and the buttons beside each other
   const [share, setShare] = useState<number | null>(null); // the line a picture is made from
-  const ys = useRef<number[]>([]);
   const opened = useRef(false);
   // on desktop the lyrics take the place of the video; on the phone they open over it and it plays on
   useEffect(() => { if (!withControls) setVideoOpen(false); }, [withControls]);
-  useEffect(() => { ys.current = []; opened.current = false; }, [data]);
-  // the translation makes the lines taller: the page opens at the line being sung again
-  useEffect(() => { opened.current = false; }, [meaning]);
+  // other lyrics or letters, or a translation that makes the lines taller: the page goes straight to the line being sung again
+  useEffect(() => {
+    opened.current = false;
+    const f = requestAnimationFrame(() => centre(true));
+    return () => cancelAnimationFrame(f);
+  }, [data, meaning, centre]);
   const nudge = (d: number) => {
     lyricOffsets.set(nudgeKey, Math.round(((lyricOffsets.get(nudgeKey) || 0) + d) * 10) / 10);
     AsyncStorage.setItem(OFFSETS_KEY, JSON.stringify(Object.fromEntries(lyricOffsets))).catch(() => {});
     refresh();
   };
-  useEffect(() => {
-    if (active >= 0 && ys.current[active] !== undefined) follow(ys.current[active]);
-  }, [active, follow]);
   // what the lines do, without drawing them all again when something else changes
   const doing = useRef({ active, lines, offset, seek });
   useEffect(() => { doing.current = { active, lines, offset, seek }; });
   const act = useMemo((): RowDo => ({
-    seek: (i) => { const { lines, offset, seek } = doing.current; seek(Math.max(0, lines[i].t - offset)); },
+    seek: (i) => { const { lines, offset, seek } = doing.current; release(); seek(Math.max(0, lines[i].t - offset)); },
     hold: canDraw && withControls ? setShare : undefined,
-    put: (i, y) => {
-      ys.current[i] = y;
-      if (i === doing.current.active && !opened.current) { opened.current = true; follow(y, true); } // open at the line being sung
+    put: (i, y, h) => {
+      put(i, y, h);
+      if (i === doing.current.active && !opened.current) { opened.current = true; centre(true); } // open at the line being sung
     },
-  }), [follow, withControls]);
+  }), [centre, put, release, withControls]);
   if (!current) return null;
   const [c1, c2] = duskPair(current.title);
+  const tools = (
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+      {(scripts.length > 1 || lines.length > 0) && (
+        <Pressable accessibilityRole="button" accessibilityLabel="Lyrics options" hitSlop={6} onPress={() => setAsking(true)}
+          style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 6, height: 40, paddingHorizontal: 12, borderRadius: 999, backgroundColor: 'rgba(247,241,255,0.08)', opacity: pressed ? 0.6 : 1 })}>
+          <Icon name="options-outline" size={16} color={to ? C.amber : C.text} />
+          <Text style={{ color: to ? C.amber : C.text, fontSize: 13, fontWeight: '700' }}>{to ? TONGUES[to] : scripts.length > 1 ? SCRIPT_NAMES[script] : 'Options'}</Text>
+        </Pressable>
+      )}
+      {lines.length > 0 && (
+        <View style={{ flexDirection: 'row', alignItems: 'center', borderRadius: 999, backgroundColor: 'rgba(247,241,255,0.08)' }}>
+          <IconBtn name="remove" size={18} color={C.text} onPress={() => nudge(-0.2)} />
+          <Text style={{ color: C.dim, fontSize: 12, fontWeight: '700', minWidth: 36, textAlign: 'center' }}>{offset ? `${offset}s` : 'Sync'}</Text>
+          <IconBtn name="add" size={18} color={C.text} onPress={() => nudge(0.2)} />
+        </View>
+      )}
+      {!!data && <IconBtn name="share-outline" label="Share the lyrics" size={20} color={C.text} onPress={() => { if (canDraw) setShare(active); else void handLink(current.title, current.artist, songLink(current)).catch(() => {}); }} />}
+      {onToggleFull && <IconBtn name={fullscreen ? 'contract-outline' : 'expand-outline'} size={22} color={C.text} onPress={onToggleFull} />}
+    </View>
+  );
   return (
-    <View style={{ flex: 1, backgroundColor: C.bg, overflow: 'hidden', borderRadius: withControls ? 0 : 28 }}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingVertical: 10 }}>
-        <Art uri={current.art} seed={current.title} by={current.artist} size={42} radius={8} />
+    <View onLayout={(e) => setOneRow(e.nativeEvent.layout.width >= 640)} style={{ flex: 1, backgroundColor: C.bg, overflow: 'hidden', borderRadius: withControls ? 0 : 38 }}>
+      <Drift colors={[c1, c2]} />
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, ...(oneRow ? { paddingLeft: 22, paddingRight: 16, paddingTop: 16, paddingBottom: 10 } : { paddingHorizontal: 16, paddingVertical: 10 }) }}>
+        <Art uri={current.art} seed={current.title} by={current.artist} size={oneRow ? 48 : 42} radius={14} />
         <View accessible accessibilityLabel={`${current.title}, ${current.artist}`} style={{ flex: 1, minWidth: 0 }}>
           <Text numberOfLines={1} style={{ color: C.text, fontSize: 16, fontWeight: '800' }}>{current.title}</Text>
           <Text numberOfLines={1} style={{ color: C.dim, fontSize: 13, marginTop: 2 }}>{current.artist}</Text>
         </View>
+        {oneRow && tools}
         <IconBtn name="close" label="Close" size={24} color={C.text} onPress={onClose} />
       </View>
-      <View style={{ flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'center', gap: 4, paddingHorizontal: 8, paddingBottom: 6 }}>
-        {(scripts.length > 1 || lines.length > 0) && (
-          <Pressable accessibilityRole="button" accessibilityLabel="Lyrics options" hitSlop={6} onPress={() => setAsking(true)}
-            style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 6, height: 40, paddingHorizontal: 12, borderRadius: 999, backgroundColor: 'rgba(247,241,255,0.08)', opacity: pressed ? 0.6 : 1 })}>
-            <Icon name="options-outline" size={16} color={to ? C.amber : C.text} />
-            <Text style={{ color: to ? C.amber : C.text, fontSize: 13, fontWeight: '700' }}>{to ? TONGUES[to] : scripts.length > 1 ? SCRIPT_NAMES[script] : 'Options'}</Text>
-          </Pressable>
-        )}
-        {lines.length > 0 && (
-          <View style={{ flexDirection: 'row', alignItems: 'center', borderRadius: 999, backgroundColor: 'rgba(247,241,255,0.08)' }}>
-            <IconBtn name="remove" size={18} color={C.text} onPress={() => nudge(-0.2)} />
-            <Text style={{ color: C.dim, fontSize: 12, fontWeight: '700', minWidth: 36, textAlign: 'center' }}>{offset ? `${offset}s` : 'Sync'}</Text>
-            <IconBtn name="add" size={18} color={C.text} onPress={() => nudge(0.2)} />
+      {!oneRow && <View style={{ flexDirection: 'row', justifyContent: 'flex-end', paddingHorizontal: 8, paddingBottom: 6 }}>{tools}</View>}
+      <View style={{ flex: 1, minHeight: 0 }}>
+        {!!data && lines.length > 0 && !!to && same && (
+          <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, bottom: 18, zIndex: 2, alignItems: 'center' }}>
+            <Text accessibilityLiveRegion="polite" style={{ color: C.text, fontSize: 13, fontWeight: '600', backgroundColor: 'rgba(44,27,57,0.94)', borderRadius: 999, overflow: 'hidden', paddingHorizontal: 16, paddingVertical: 9 }}>{`Already in ${TONGUES[to]}`}</Text>
           </View>
         )}
-        {!!data && <IconBtn name="share-outline" label="Share the lyrics" size={20} color={C.text} onPress={() => { if (canDraw) setShare(active); else void handLink(current.title, current.artist, songLink(current)).catch(() => {}); }} />}
-        {onToggleFull && <IconBtn name={fullscreen ? 'contract-outline' : 'expand-outline'} size={22} color={C.text} onPress={onToggleFull} />}
-      </View>
-      <View style={{ flex: 1, minHeight: 0 }}>
-        <Drift colors={[c1, c2]} />
-        {!!data && lines.length > 0 && !!to && (state === 'loading' || state === 'failed' || same) && (
-          <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, bottom: 18, zIndex: 2, alignItems: 'center' }}>
-            <Text accessibilityLiveRegion="polite" style={{ color: C.text, fontSize: 13, fontWeight: '600', backgroundColor: 'rgba(31,24,48,0.92)', borderRadius: 999, overflow: 'hidden', paddingHorizontal: 16, paddingVertical: 9 }}>
-              {state === 'loading' ? 'Translating…' : same ? `Already in ${TONGUES[to]}` : 'No translation right now'}
-            </Text>
+        {!!data && lines.length > 0 && !!to && (state === 'loading' || state === 'failed') && (
+          <View pointerEvents="box-none" style={{ position: 'absolute', left: 12, right: 12, top: 10, zIndex: 2, alignItems: 'center' }}>
+            <Enter key={state} y={-14} ms={260}>
+              <View accessibilityLiveRegion="polite" style={{ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 52, paddingLeft: 18, paddingRight: state === 'failed' ? 8 : 20, borderRadius: 26, backgroundColor: C.amber, boxShadow: '0 8px 24px rgba(0,0,0,0.35)' }}>
+                {state === 'loading' && <Loader size={22} color={ON_AMBER} />}
+                <Text style={{ color: ON_AMBER, fontSize: 15, fontWeight: '800', flexShrink: 1 }}>{state === 'loading' ? `Translating to ${TONGUES[to]}…` : 'Couldn’t translate this song'}</Text>
+                {state === 'failed' && (
+                  <Pressable accessibilityRole="button" accessibilityLabel="Try the translation again" onPress={again} style={({ pressed }) => ({ height: 38, justifyContent: 'center', paddingHorizontal: 16, borderRadius: 19, backgroundColor: ON_AMBER, opacity: pressed ? 0.7 : 1 })}>
+                    <Text style={{ color: C.amber, fontSize: 14, fontWeight: '800' }}>Try again</Text>
+                  </Pressable>
+                )}
+              </View>
+            </Enter>
           </View>
         )}
         {failed ? <EmptyState icon="reader-outline" title="Couldn’t load the lyrics" text="Check your connection. Trying again…" /> : data === undefined ? <LinesGhost />
           : !data ? <EmptyState icon="reader-outline" title="No lyrics found" text="We couldn’t find lyrics for this song." />
           : (
-            <ScrollView key={current.id} ref={scroll} {...hands} scrollEventThrottle={16} contentContainerStyle={{ paddingHorizontal: 18, paddingTop: 18, paddingBottom: 320, maxWidth: 780, width: '100%', alignSelf: 'center' }} showsVerticalScrollIndicator={false}>
+            <ScrollView key={current.id} ref={scroll} {...hands} style={FADE} scrollEventThrottle={16} contentContainerStyle={{ paddingHorizontal: 18, paddingTop: 18, paddingBottom: Math.max(120, Math.round(tall / 2)), maxWidth: 780, width: '100%', alignSelf: 'center' }} showsVerticalScrollIndicator={false}>
               {lines.length > 0 ? lines.map((l, i) => {
                 return <LyricRow key={i} i={i} text={l.text} meaning={meaning?.[i]} weights={weights[i] ?? NO_WEIGHTS} on={i === active} start={l.t - offset} span={(lines[i + 1]?.t ?? l.t + 6) - l.t} pace={pace} words={l.words} ends={l.ends} act={act} />;
-              }) : (
+              }).concat(data.source ? [<Text key="source" style={{ color: C.dim, fontSize: 12, marginTop: 20, marginHorizontal: 14 }}>{`Lyrics from ${data.source}`}</Text>] : []) : (
                 <>
                   <Text style={{ color: C.amber, fontSize: 12, fontWeight: '800', letterSpacing: 1.2, marginBottom: 14, marginHorizontal: 14 }}>NOT TIME-SYNCED FOR THIS VERSION</Text>
                   <Text style={{ color: 'rgba(247,241,255,0.85)', fontSize: 22, fontFamily: F.displayB, lineHeight: 36, marginHorizontal: 14 }}>{data.plain}</Text>
@@ -1320,7 +1375,7 @@ export function LyricsView({ onClose, withControls, fullscreen, onToggleFull }: 
               )}
             </ScrollView>
           )}
-        <LinearGradient pointerEvents="none" colors={['rgba(21,16,30,0)', C.bg]} style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: 90 }} />
+        {!FADE && <LinearGradient pointerEvents="none" colors={['rgba(27,15,38,0)', 'rgba(27,15,38,0.7)']} style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: 70 }} />}
       </View>
       {withControls && (
         <View style={{ paddingHorizontal: 24, paddingBottom: 16 }}><PlayerControls /></View>
@@ -1385,7 +1440,7 @@ export function QueueSearch({ onSearching }: { onSearching: (b: boolean) => void
   const inQueue = (t: Track) => added.has(t.id) || queue.some((x) => x.id === t.id);
   return (
     <>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginHorizontal: 16, marginBottom: 8, paddingHorizontal: 12, height: 38, borderRadius: 19, backgroundColor: '#2B2142' }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginHorizontal: 16, marginBottom: 8, paddingHorizontal: 12, height: 38, borderRadius: 19, backgroundColor: C.cardHover }}>
         <Icon name="search" size={16} color={C.dim} />
         <TextInput value={text} onChangeText={setText} placeholder="Search songs to add" placeholderTextColor={C.faint} autoCapitalize="none"
           style={{ flex: 1, color: C.text, fontSize: 14, outlineStyle: 'none' } as object} />
@@ -1441,13 +1496,14 @@ export function QueuePanel() {
   const dnd = { drag, over, setDrag, setOver };
   const [adding, setAdding] = useState(false);
   const [searching, setSearching] = useState(false); // search results are showing instead of the queue
+  const floor = useFloor();
   const upcoming = queue.slice(index + 1);
   const picked = upcoming.map((t, i) => ({ t, i })).filter((x) => !x.t.auto);
   const auto = upcoming.map((t, i) => ({ t, i })).filter((x) => x.t.auto);
   return (
-    <View style={{ width: 340, backgroundColor: C.panel, borderRadius: 8, overflow: 'hidden' }}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', padding: 16, paddingBottom: 8 }}>
-        <Text style={{ color: C.text, fontSize: 18, fontWeight: '800' }}>Queue</Text>
+    <Glass style={{ width: 340, marginTop: 16, marginRight: 16, marginBottom: floor, borderRadius: 38, overflow: 'hidden' }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', padding: 18, paddingLeft: 22, paddingBottom: 8 }}>
+        <Text style={{ color: C.text, fontSize: 22, fontFamily: F.displayB, letterSpacing: -0.4 }}>Queue</Text>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
           {!!current && <RefreshQueue size={18} />}
           <IconBtn name={adding ? 'checkmark' : 'add'} label={adding ? 'Done' : 'Add songs'} size={22} color={adding ? C.green : C.dim} onPress={() => setAdding((v) => !v)} />
@@ -1473,7 +1529,7 @@ export function QueuePanel() {
           </>
         ) : <EmptyState icon="list" title="Your queue is empty" text="Play a song to start a queue." />}
       </ScrollView>}
-    </View>
+    </Glass>
   );
 }
 /** The switch at the end of a menu row. The row is what gets pressed. */
@@ -1490,16 +1546,53 @@ export function Toggle({ on }: { on: boolean }) {
 export function VideoButton({ size }: { size?: number }) {
   const { hasVideo, videoOn, showVideo } = useStore('hasVideo', 'videoOn', 'showVideo');
   if (!hasVideo) return null;
-  return <IconBtn name="videocam-outline" size={size} label="Video" color={videoOn ? C.green : C.dim} onPress={() => showVideo(!videoOn)} />;
+  return <IconBtn name="videocam-outline" size={size} label="Video" color={videoOn ? C.amber : C.text} onPress={() => showVideo(!videoOn)} />;
 }
 
 /* ---------- Desktop: the player docked along the bottom ---------- */
+/** What is left of the bar while the mouse is elsewhere: the song, how far it is, and the button to stop it. */
+function RestingBar() {
+  const { current, duration, next } = useStore('current', 'duration', 'next');
+  const position = usePosition();
+  if (!current) return null;
+  return (
+    <View style={{ height: REST.height, flexDirection: 'row', alignItems: 'center', gap: 12, paddingLeft: 12, paddingRight: 12 }}>
+      <View style={{ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+        <Art uri={current.art} seed={current.title} by={current.artist} size={48} radius={16} />
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Text numberOfLines={1} style={s.title}>{current.title}</Text>
+          <Text numberOfLines={1} style={s.sub}>{current.artist}</Text>
+        </View>
+      </View>
+      {/* in the middle, as in the whole bar: it stays under the mouse that comes for it */}
+      <PlayButton size={46} />
+      <View style={{ flex: 1, flexDirection: 'row', justifyContent: 'flex-end' }}>
+        <IconBtn name="play-skip-forward" label="Next" size={24} color={C.text} onPress={() => { tapFeedback(); next(); }} />
+        <Heart key={'h' + current.id} t={current} color={C.text} />
+      </View>
+      <View pointerEvents="none" style={{ position: 'absolute', left: 30, right: 30, bottom: 2, height: 2, borderRadius: 1, backgroundColor: 'rgba(255,255,255,0.18)' }}>
+        <View style={{ width: `${duration > 0 ? Math.min(100, (position / duration) * 100) : 0}%`, height: 2, borderRadius: 1, backgroundColor: C.wave }} />
+      </View>
+    </View>
+  );
+}
+const REST = { width: 480, height: 70 };
+
 export function PlayBar() {
   const { current, volume, setVolume, message, preview, requestOpen, lyricsOpen, setLyricsOpen, queueOpen, setQueueOpen } = useStore('current', 'volume', 'setVolume', 'message', 'preview', 'requestOpen', 'lyricsOpen', 'setLyricsOpen', 'queueOpen', 'setQueueOpen');
+  const { width } = useWindowDimensions(), beside = width > 1360; // the wave beside the buttons, or under them
+  const [rest, hover] = useRest(4000, !!current), [room, setRoom] = useState(0);
+  const ease = calm() ? {} : { transition: 'width 0.5s cubic-bezier(0.22,1,0.36,1), height 0.5s cubic-bezier(0.22,1,0.36,1), border-radius 0.5s' };
+  const full = () => { if (current) openFull(() => setLyricsOpen(false)); };
   return (
-    <View style={s.bar}>
+    // it keeps its height while the bar is small, so that the page behind does not move
+    <View pointerEvents="box-none" onLayout={(e) => setRoom(e.nativeEvent.layout.width)} style={{ height: 92, alignItems: 'center', justifyContent: beside ? 'center' : 'flex-start' }}>
+    {!!message && <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, bottom: 100, alignItems: 'center' }}><Enter key={message} y={12}><Text numberOfLines={1} style={s.toast}>{message}</Text></Enter></View>}
+    <Glass {...hover} style={[{ width: rest ? REST.width : '100%', height: rest ? REST.height : 92, borderRadius: rest ? 34 : 38, overflow: 'hidden' }, ease] as object}>
+    {/* laid out for the whole width all the time: it is uncovered, not squeezed */}
+    <View aria-hidden={rest} style={[s.bar, { position: 'absolute', left: '50%', top: '50%', marginTop: -47, width: room ? room - 2 : '100%', marginLeft: room ? -(room - 2) / 2 : '-50%', opacity: rest ? 0 : 1, visibility: rest ? 'hidden' : 'visible', ...(calm() ? {} : { transition: rest ? 'opacity 0.3s, visibility 0.3s' : 'opacity 0.3s' /* there for a click at once */ }) } as object]}>
       <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 12, minWidth: 0 }}>
-        {current && <Enter key={'c' + current.id} y={0} scale={0.7} ms={460} spring><Art uri={current.art} seed={current.title} by={current.artist} size={56} /></Enter>}
+        {current && <Enter key={'c' + current.id} y={0} scale={0.7} ms={460} spring><Press accessibilityLabel="Open the full screen player" onPress={full}><Art uri={current.art} seed={current.title} by={current.artist} size={60} radius={20} /></Press></Enter>}
         <Enter key={current?.id ?? ''} x={-10} y={0} style={{ minWidth: 0, flexShrink: 1 }}>
           <Pressable disabled={!current || !(current.rgId || current.releaseId)} onPress={() => current && requestOpen('album', current)} style={{ alignSelf: 'flex-start', maxWidth: '100%' }}>
             {({ hovered }: any) => <Text numberOfLines={1} style={[s.title, hovered && current && (current.rgId || current.releaseId) ? { textDecorationLine: 'underline' } : null]}>{current?.title ?? ''}</Text>}
@@ -1508,20 +1601,21 @@ export function PlayBar() {
         </Enter>
         {current && <View style={{ flexDirection: 'row' }}><Heart key={'h' + current.id} t={current} /><ShareButton t={current} size={18} /></View>}
       </View>
-      <View style={{ flex: 1.4, alignItems: 'center', gap: 6, maxWidth: 640 }}>
-        <Transport />
-        <SeekRow />
-      </View>
-      <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 8 }}>
-        {!!message && <Enter key={message} x={12} y={0} style={{ flexShrink: 1, minWidth: 0 }}><Text numberOfLines={1} style={[s.sub, { marginTop: 0 }]}>{message}</Text></Enter>}
+      {beside ? <Transport /> : <View style={{ flex: 1.2, alignItems: 'center' }}><Transport low /><SeekRow small /></View>}
+      <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: beside ? 4 : 0 }}>
+        {beside && <View style={{ flex: 1, minWidth: 0, marginRight: 6 }}><SeekRow /></View>}
         {current && preview && <Text style={s.tag}>PREVIEW</Text>}
         <VideoButton />
         <DevicesButton />
-        <IconBtn name="reader-outline" color={lyricsOpen ? C.green : C.dim} onPress={() => current && setLyricsOpen(!lyricsOpen)} />
-        <IconBtn name="list" color={queueOpen ? C.green : C.dim} onPress={() => setQueueOpen(!queueOpen)} />
-        <IconBtn name={volume === 0 ? 'volume-mute' : volume < 0.5 ? 'volume-low' : 'volume-high'} onPress={() => setVolume(volume === 0 ? 1 : 0)} />
-        <View style={{ width: 100 }}><Slider value={volume} onChange={setVolume} /></View>
+        <IconBtn name="reader-outline" label="Lyrics" color={lyricsOpen ? C.amber : C.text} onPress={() => current && setLyricsOpen(!lyricsOpen)} />
+        <IconBtn name="list" label="Queue" color={queueOpen ? C.amber : C.text} onPress={() => setQueueOpen(!queueOpen)} />
+        <IconBtn name={volume === 0 ? 'volume-mute' : volume < 0.5 ? 'volume-low' : 'volume-high'} label={volume === 0 ? 'Sound on' : 'Mute'} color={C.text} onPress={() => setVolume(volume === 0 ? 1 : 0)} />
+        {beside && <View style={{ width: 84 }}><Slider value={volume} onChange={setVolume} /></View>}
+        <IconBtn name="expand-outline" label="Full screen" size={20} color={C.text} onPress={full} />
       </View>
+    </View>
+    <Show on={rest} style={{ position: 'absolute', left: 0, right: 0, bottom: 0 }}><RestingBar /></Show>
+    </Glass>
     </View>
   );
 }
@@ -1529,27 +1623,29 @@ export function PlayBar() {
 export const s = StyleSheet.create({
   iconBtn: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center', transition: 'transform 0.18s cubic-bezier(0.34,1.56,0.64,1)' } as object,
   cover: { transition: 'transform 0.28s cubic-bezier(0.22,1,0.36,1)' } as object,
-  pill: { borderRadius: 999, paddingHorizontal: 18, paddingVertical: 10 },
+  pill: { height: 40, justifyContent: 'center', borderRadius: 12, paddingHorizontal: 18, borderWidth: 1, borderColor: 'rgba(247,241,255,0.28)' },
   crumb: { paddingHorizontal: 16, paddingTop: 8 },
   back: { width: 40, height: 40, borderRadius: 20, backgroundColor: 'rgba(247,241,255,0.1)', alignItems: 'center', justifyContent: 'center' },
   hero: { flexDirection: 'row', alignItems: 'flex-end', gap: 22, padding: 24, paddingTop: 36 },
   pressed: { backgroundColor: 'rgba(247,241,255,0.16)' },
   under: { flexDirection: 'row', alignItems: 'center' },
   trackRow: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 8, paddingHorizontal: 12, marginHorizontal: 8, borderRadius: 18 },
+  /** a row in a group, see rowShape */
+  tonal: { backgroundColor: C.row, marginHorizontal: 18, marginBottom: 3, minHeight: 66 },
   eqOverlay: { ...StyleSheet.absoluteFill, borderRadius: 10, backgroundColor: 'rgba(0,0,0,0.6)', alignItems: 'center', justifyContent: 'center' },
   title: { color: C.text, fontSize: 15, fontWeight: '700' },
   sub: { color: C.dim, fontSize: 13, marginTop: 2 },
-  quick: { flexDirection: 'row', alignItems: 'center', gap: 12, height: 60, borderRadius: 18, overflow: 'hidden', backgroundColor: 'rgba(247,241,255,0.07)', flex: 1, minWidth: 0 },
+  quick: { flexDirection: 'row', alignItems: 'center', gap: 12, borderRadius: 22, overflow: 'hidden', flex: 1, minWidth: 0 },
   quickTitle: { color: C.text, fontWeight: '700', fontSize: 14, flex: 1, minWidth: 0, paddingRight: 8 },
-  card: { padding: 12, borderRadius: 24, backgroundColor: C.card },
+  card: { borderRadius: 32 },
   cardPlay: { position: 'absolute', right: 8, bottom: 8 },
   cardTitle: { color: C.text, fontWeight: '700', fontSize: 15, marginTop: 12 },
   cardSub: { color: C.dim, fontSize: 13, marginTop: 4, lineHeight: 18 },
-  shelfTitle: { color: C.text, fontSize: 24, fontFamily: F.displayB, paddingHorizontal: 20, marginBottom: 10, letterSpacing: -0.5 },
-  bar: { height: 100, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 20, gap: 20, backgroundColor: C.panel, borderRadius: 28 },
-  time: { color: C.dim, fontSize: 11.5, width: 40, textAlign: 'center', fontVariant: ['tabular-nums'] },
+  shelfTitle: { color: C.text, fontSize: 23, fontFamily: F.displayB, paddingHorizontal: 18, marginBottom: 8, letterSpacing: -0.5 },
+  bar: { height: 92, flexDirection: 'row', alignItems: 'center', paddingLeft: 16, paddingRight: 20, gap: 20, borderRadius: 38 },
+  time: { color: isTV ? C.dim : '#EADFF7', fontSize: 11.5, width: 40, textAlign: 'center', fontVariant: ['tabular-nums'] },
   tag: { color: C.amber, fontSize: 10, fontWeight: '800', letterSpacing: 1.2, backgroundColor: 'rgba(255,181,71,0.14)', borderRadius: 999, paddingHorizontal: 10, paddingVertical: 4, overflow: 'hidden' },
   toast: { color: C.text, alignSelf: 'center', backgroundColor: C.cardHover, borderWidth: 1, borderColor: 'rgba(247,241,255,0.12)', borderRadius: 999, paddingHorizontal: 16, paddingVertical: 8, fontSize: 12.5, fontWeight: '600', marginBottom: 8, overflow: 'hidden' },
-  mini: { marginHorizontal: 12, marginBottom: 8, padding: 10, paddingBottom: 8, borderRadius: 30 },
+  mini: { marginHorizontal: 14, marginBottom: 10, paddingHorizontal: 10, height: 68, justifyContent: 'center', borderRadius: 28 },
   artShadow: { borderRadius: 8, ...(Platform.OS === 'web' ? ({ boxShadow: '0 16px 50px rgba(0,0,0,0.6)' } as object) : { elevation: 16, shadowColor: '#1A0F14', shadowOpacity: 0.5, shadowRadius: 24, shadowOffset: { width: 0, height: 12 } }) },
 });

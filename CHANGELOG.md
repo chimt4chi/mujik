@@ -3,6 +3,54 @@
 Written for listeners: the update window in the app shows these lines (src/changelog.ts). New lines go under a heading `## Next`,
 which gets its version number when it is committed (scripts/bump-version.mjs). Short sentences, the most interesting one first.
 
+## 1.1.128
+
+- Search answers sooner when you have typed the whole name.
+- Clearing the search and typing again quickly no longer closes the app.
+- Hindi lyrics are no longer cut off at the top in the full screen player.
+
+## 1.1.127
+
+- The small player opens only when you point at it.
+
+## 1.1.126
+
+- On computers the player shrinks to the song and its buttons when you are not using it.
+- New full screen player: a cover that follows the mouse, a spinning record and big lyrics. Press E.
+
+## 1.1.125
+
+- Choosing your tastes is quicker, and you can go back without changing anything.
+
+## 1.1.124
+
+- Settings are easier to find your way in, with a live preview of the lyrics animations.
+
+## 1.1.123
+
+- Many more songs have lyrics that follow the singer.
+- A tidier top of the lyrics page.
+
+## 1.1.121
+
+- The line being sung stays in the middle of the lyrics, and comes back there by itself after you scroll.
+
+## 1.1.120
+
+- A new look: frosted glass for the tabs, the player and search, with bolder colours and larger covers.
+- The home page has a mix made for you today, and shows songs in your languages and genres with one tap.
+- Lyrics, Queue and Devices have their own buttons under the player.
+
+## 1.1.119
+
+- Search answers sooner: it starts looking as soon as you pause typing.
+- Liked songs no longer go missing, even with hundreds of them or without a connection.
+- Double-tap the cover to jump 10 seconds back or forward.
+- Japanese lyrics follow the singer more closely.
+- The lyrics page tells you when it is translating, and lets you try again if that fails.
+- Next keeps the music going when the queue runs out.
+- See how many songs you have liked.
+
 ## 1.1.111
 
 - You can save more songs for offline listening when their artists share a download through Mujik.

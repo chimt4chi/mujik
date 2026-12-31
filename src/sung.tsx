@@ -28,7 +28,7 @@ const PACKED = /[\u3040-\u30ff\u3400-\u9fff]/; // written without spaces
 const APART = /^[\u0021-\u058f\u10a0-\u10ff\u1e00-\u206f\uac00-\ud7a3]{2,16}$/;
 
 /** `at`, `takes`: seconds into the line, and how long it is sung. */
-type Piece = { x: string; letters: string[]; /** no space after it */ tight: boolean; heavy: 0 | 1 | 2; at: number; takes: number };
+type Piece = { x: string; /** the word it belongs to */ word: number; letters: string[]; /** no space after it */ tight: boolean; heavy: 0 | 1 | 2; at: number; takes: number };
 type Row = { look: Look; pieces: Piece[]; size: number; line: number; on: boolean; rest: number };
 
 const unitsOf = (text: string) => wordsOf(text).reduce((n, w) => n + (PACKED.test(w) ? [...w].length * 3 : w.length + 2), 0);
@@ -41,15 +41,21 @@ function piecesOf(text: string, weights: Weights, span: number, pace: number, ti
   const heavies = new Map(weights);
   const parts = wordsOf(text || '♪').flatMap((w, i) => {
     const heavy: Piece['heavy'] = heavies.get(i) ?? 0;
-    return PACKED.test(w) ? [...w].map((x, k, all) => ({ x, letters: [x], tight: k < all.length - 1, heavy })) : [{ x: w, letters: APART.test(w) ? w.normalize('NFC').match(/[^\u0300-\u036f][\u0300-\u036f]*/g) ?? [w] : [w], tight: false, heavy }];
+    return PACKED.test(w) ? [...w].map((x, k, all) => ({ x, word: i, letters: [x], tight: k < all.length - 1, heavy })) : [{ x: w, word: i, letters: APART.test(w) ? w.normalize('NFC').match(/[^\u0300-\u036f][\u0300-\u036f]*/g) ?? [w] : [w], tight: false, heavy }];
   });
   // a heavy word is held a little longer
   const long = parts.map((p) => (PACKED.test(p.x) ? 3 : p.x.length + 2) * (1 + p.heavy * 0.2)), all = long.reduce((a, b) => a + b, 0);
   const time = Math.max(0.4, Math.min((ends ?? span) * 0.94, all * pace));
-  if (times?.length === parts.length) {
+  if (times?.length && times.length === wordsOf(text).length) {
     const over = Math.max(times[times.length - 1], Math.min(span, ends ?? span));
-    // until the next word starts, unless that is a pause: then as long as a word that is held
-    return parts.map((p, i) => ({ ...p, at: times[i], takes: Math.max(i < parts.length - 1 ? 0.08 : 0.25, Math.min((times[i + 1] ?? over) - times[i], Math.max(1.2, long[i] * pace * 3))) }));
+    // until the next word starts, unless that is a pause: then as long as a word that is held. A word in letters without spaces between
+    // them (Japanese: it may be half the line) is shared out among its letters.
+    return times.flatMap((from, w) => {
+      const own = parts.flatMap((p, i) => (p.word === w ? [i] : [])), size = own.reduce((n, i) => n + long[i], 0);
+      const takes = Math.max(w < times.length - 1 ? 0.08 : 0.25, Math.min((times[w + 1] ?? over) - from, Math.max(1.2, size * pace * 3)));
+      let at = from;
+      return own.map((i) => { const piece = { ...parts[i], at, takes: (long[i] / size) * takes }; at += piece.takes; return piece; });
+    });
   }
   let at = 0;
   return parts.map((p, i) => { const takes = (long[i] / all) * time, piece = { ...p, at, takes }; at += takes; return piece; });

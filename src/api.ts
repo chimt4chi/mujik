@@ -376,10 +376,15 @@ async function ytSongs(q: string): Promise<Track[]> {
 }
 /** While the last word is still being typed ("blindi"), YouTube Music looks for that very word. Returns the search its suggestions
  *  complete it to ("blinding lights"), or '' when the results already contain the word as typed so far. */
+/** The first suggestion that goes on with the last word itself. None when the words as typed are suggested, alone or with more after them: they are whole. */
+function ending(typed: string, suggestions: string[]): string {
+  const all = suggestions.map(norm);
+  return all.some((s) => s === typed || s.startsWith(typed + ' ')) ? '' : suggestions[all.findIndex((s) => s.startsWith(typed))] ?? '';
+}
 async function completed(q: string, results: string[], suggestions: Promise<string[]>): Promise<string> {
   const typed = norm(q), last = typed.split(' ').pop() || '';
   if (last.length < 2 || results.some((r) => norm(r).split(' ').some((w) => w.startsWith(last)))) return '';
-  return (await suggestions).find((s) => norm(s).startsWith(typed) && norm(s) !== typed) || '';
+  return ending(typed, await suggestions);
 }
 const suggestCache = new Map<string, Promise<string[]>>();
 /** What a half-typed search is likely to become; empty when unknown. */
@@ -519,33 +524,48 @@ const artistGroup = (a: any): Group => ({
 
 export type SearchAll = {
   top: { track?: Track; artist?: Group }; songs: Track[]; artists: Group[]; albums: Group[];
-  /** The same with what takes longer to find: albums, and more songs of the artist. */ later?: Promise<SearchAll>;
+  /** The same with what takes longer to find: albums, and more songs of the artist. */ later?: Promise<SearchAll | undefined>;
 };
+
+/** Shows what a search finds later on, as it arrives. */
+export async function follow(r: SearchAll, show: (r: SearchAll) => void): Promise<void> {
+  for (let next = await r.later; next; next = await next.later) show(next);
+}
 
 /** Spotify-style "All" search: a Top result, then Songs, Artists and Albums sections. */
 export function searchAll(q: string): Promise<SearchAll> {
+  return searchCache.get(searchKey('all', q)) ?? keepAll(q, nextSearch(), false);
+}
+/** `final`: these are the words, not the start of some. */
+function keepAll(q: string, gen: number, final: boolean): Promise<SearchAll> {
   const key = searchKey('all', q), hit = searchCache.get(key);
   if (hit) return hit;
-  const gen = nextSearch();
-  const p = cachedSearch(key, gen, () => searchAllNow(q, { gen }));
-  p.then(async (r) => { const all = await r.later; if (all && searchCache.get(key) === p) searchCache.set(key, Promise.resolve(all)); }).catch(() => {});
+  let kept: Promise<SearchAll>;
+  const p = kept = cachedSearch(key, gen, () => searchAllNow(q, { gen }, final));
+  p.then((r) => follow(r, (all) => { if (searchCache.get(key) === kept) searchCache.set(key, kept = Promise.resolve(all)); })).catch(() => {});
   return p;
 }
-/** Starts a search while the finger is still on it. */
+/** Starts a search before it is asked for: while the finger is still on it, or once the typing pauses. */
 export const expectSearch = (q: string): void => { if (tidy(q).length > 1) void searchAll(q).catch(() => {}); };
 const soon = <T,>(p: Promise<T>, ms: number): Promise<T | undefined> => Promise.race([p, sleep(ms).then(() => undefined)]);
 
 async function searchAllNow(q: string, o: MbOpts, final = false): Promise<SearchAll> {
   const hints = final ? Promise.resolve([]) : suggest(q);
+  const typed = norm(q), whole = (full: string) => keepAll(full, o.gen ?? searchGen, true);
+  // the last word is still being typed: what it becomes is most likely what will be shown, so it is searched for right away
+  if (!final) void hints.then((l) => { const s = typed.length > 2 && ending(typed, l); if (s) void whole(s).catch(() => {}); });
   const people = ytArtists(q).catch(() => [] as Group[]), records = ytAlbums(q).catch(() => [] as Group[]);
   const card = verome('/api/search', { q, fallback: 0 }).then((d) => (d.results || []).find((x: any) => x.isTopResult)).catch(() => undefined);
   // the artist's name was searched for, most likely: their page is fetched while the rest arrives
   void people.then((a) => { if (a[0] && sameName(q, a[0].title)) void artistData(a[0].id).catch(() => {}); });
   const songs = await ytSongs(q).catch(() => [] as Track[]);
   // One slow answer out of four does not hold back the songs.
-  const [artists, best] = await Promise.all(songs.length ? [soon(people, 600), soon(card, 600)] : [people, card]);
+  const [artists, best] = await Promise.all(songs.length ? [soon(people, 250), soon(card, 250)] : [people, card]);
   const full = final ? '' : await completed(q, [...headlines(songs), ...(artists ?? []).slice(0, 2).map((a) => a.title)], soon(hints, 600).then((x) => x ?? []));
-  if (full) return searchAllNow(full, o, true);
+  if (full) {
+    const better = whole(full), quick = await soon(better, songs.length ? 700 : 20_000);
+    return quick ?? { ...arrange(q, songs, artists ?? [], best), later: better.catch(() => undefined) }; // slow today: what there is, meanwhile
+  }
   if (!songs.length && !artists?.length) return searchAllElsewhere(q, o);
   const later = (async (): Promise<SearchAll> => {
     const [who, top, albums] = await Promise.all([people, card, records]);
@@ -702,7 +722,7 @@ async function lb(path: string, opts: { token?: string; body?: unknown } = {}): 
 export type LyricLine = { t: number; text: string; words?: number[]; ends?: number };
 /** synced: time-stamped lines (empty when only plain text exists); seconds: length of the recording the lyrics were timed against */
 export type Lyrics = {
-  synced: LyricLine[]; plain: string; seconds?: number; script: Script;
+  synced: LyricLine[]; plain: string; seconds?: number; script: Script; /** who gave them, when it has to be named */ source?: string;
   /** The same song typed out in other letters by people, timed for the same recording. */
   typed: Partial<Record<Script, LyricLine[]>>;
 };
@@ -714,7 +734,7 @@ export function lyricsIn(l: Lyrics, to: Script): Lyrics {
   const change = (x: string) => convertLine(x, l.script, to);
   return { ...l, synced: l.typed[to] ?? l.synced.map((x) => ({ ...x, text: change(x.text) })), plain: l.plain.split('\n').map(change).join('\n') };
 }
-type LrcCand = { duration?: number; syncedLyrics?: string; plainLyrics?: string; timed?: TimedLine[] };
+type LrcCand = { duration?: number; syncedLyrics?: string; plainLyrics?: string; timed?: TimedLine[]; source?: string };
 const lyricsCache = new Map<string, Promise<LrcCand[]>>();
 /** Those that are here, by song: they can be shown without waiting for anything. */
 const lyricsHere = new Map<string, LrcCand[]>();
@@ -788,8 +808,8 @@ async function lrclibAll(title: string, artists: string[], secs: number): Promis
   return found.length ? found : lrclib({ q: `${bareTitle(title)} ${artists[0]}` });
 }
 /** The same by way of our own server, which keeps the answers it has been given. */
-async function ownLyrics(title: string, artists: string[], secs: number): Promise<LrcCand[]> {
-  const r = await verome('/api/lyrics', { title, artist: artists[0], ...(artists[1] ? { others: artists.slice(1).join('|') } : {}), ...(secs > 0 ? { duration: Math.round(secs) } : {}), timed: 2 }, 16_000); // `timed`: not an answer kept from before there were as many
+async function ownLyrics(title: string, artists: string[], secs: number, id = ''): Promise<LrcCand[]> {
+  const r = await verome('/api/lyrics', { title, artist: artists[0], ...(artists[1] ? { others: artists.slice(1).join('|') } : {}), ...(secs > 0 ? { duration: Math.round(secs) } : {}), timed: 2, ...(id ? { id } : {}) }, 16_000); // `timed`: not an answer kept from before there were as many
   if (Array.isArray(r?.results)) return r.results;
   if (!r?.success) throw new Error('Lyrics unavailable');
   return [r];
@@ -850,7 +870,12 @@ function askLyrics(t: Track, playing: number): Promise<LrcCand[]> {
   const title = t.title.replace(/\s*[([][^)\]]*\b(from|feat|ft|with|movie|film|remix|version|remaster(ed)?|soundtrack|official)\b.*?[)\]]|\s+[-–]\s.*\b(from|version|remaster(ed)?|edit)\b.*$|[\s:–-]*\btitle (track|song)\b/gi, '').trim() || t.title;
   const artists = [...new Set((t.artists?.length ? t.artists.map((a) => a.name) : t.artist.split(/,| & /)).map((a) => a.trim()).filter(Boolean))].slice(0, 3);
   const secs = playing || t.ms / 1000;
-  return eitherOf(ownLyrics(title, artists, secs), () => lrclibAll(title, artists, secs), 2500);
+  const own = ownLyrics(title, artists, secs, t.yt);
+  return eitherOf(own, async () => {
+    const found = await lrclibAll(title, artists, secs);
+    // our server also knows songs that nobody has timed there: a text without times is only shown when it has nothing better
+    return found.some((c) => c.syncedLyrics && (!secs || Math.abs((c.duration || 0) - secs) <= 2)) ? found : own.catch(() => found);
+  }, 2500);
 }
 const picked = new WeakMap<LrcCand[], Map<string, Lyrics>>(); // the same choice is the same object, so a page that shows it stays as it is
 function pickLyrics(cands: LrcCand[], t: Track, playing: number): Lyrics | null {
@@ -881,7 +906,7 @@ function pickLyrics(cands: LrcCand[], t: Track, playing: number): Lyrics | null 
       // about as many lines, or it is another edit of the song (or a few words of it)
       if (alike && Math.abs(alike.lines.length - synced.lines.length) <= synced.lines.length * 0.25) { typed[x] = borrow(alike.lines); others.push(cands.indexOf(alike.c)); }
     }
-    return same([cands.indexOf(synced.c), ...others, withWords.length].join(), () => ({ synced: borrow(synced.lines), plain: (synced.c.plainLyrics || synced.lines.map((l) => l.text).join('\n')).trim(), seconds: synced.c.duration, script, typed }));
+    return same([cands.indexOf(synced.c), ...others, withWords.length].join(), () => ({ synced: borrow(synced.lines), plain: (synced.c.plainLyrics || synced.lines.map((l) => l.text).join('\n')).trim(), seconds: synced.c.duration, script, typed, source: synced.c.source }));
   }
   const plain = byGap.find((c) => c.plainLyrics?.trim() || c.syncedLyrics);
   if (!plain) return null;

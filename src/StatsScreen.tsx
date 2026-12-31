@@ -7,6 +7,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { useFloor } from './glass';
 import { Art, C, F, Card, EmptyState, GreenPlay, Pill, Shelf, useWide } from './ui';
 import { Enter } from './motion';
 import { useStore } from './store';
@@ -90,7 +91,7 @@ function RankRow({ c, i, onPress }: { c: Count; i: number; onPress: () => void }
 }
 
 export function StatsScreen() {
-  const wide = useWide();
+  const wide = useWide(), floor = useFloor();
   const { playList } = useStore('playList');
   const { history, ready } = useHistory();
   const [range, setRange] = useState<Range>('30d');
@@ -118,7 +119,7 @@ export function StatsScreen() {
   const top = stats.topTracks.slice(0, 20);
 
   return (
-    <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 30 }}>
+    <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 30 + floor }}>
       <View style={st.head}>
         <Text style={st.sub}>Counted on this device from what you play — {stats.plays === 0 ? 'nothing yet in this period' : `${stats.plays} ${stats.plays === 1 ? 'play' : 'plays'}`}.</Text>
       </View>
