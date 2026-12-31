@@ -24,7 +24,7 @@ import { TONGUES, Weights, setTongue, useMeaning } from './meaning';
 import { LOOKS, LOOK_KEYS, setLook, useLook } from './looks';
 import { Drift, SungLine, paceOf } from './sung';
 import { artAt } from './art';
-import { Download, UserError, Credit, artistCredits, resolveArtistId, ArtistPage, Group, Playlist, SearchAll, Track, albumTracks, artistPage, artistPhoto, releaseTracks, findArtistId, playlistTracks, findCover, getLyrics, lyricScripts, lyricsIn, Lyrics, lyricsNow, findAudio, artistInfo, ArtistInfo, tasteSongs , SongStats, songStats, downloadLink, freeSongs } from './api';
+import { Download, follow, UserError, Credit, artistCredits, resolveArtistId, ArtistPage, Group, Playlist, SearchAll, Track, albumTracks, artistPage, artistPhoto, releaseTracks, findArtistId, playlistTracks, findCover, getLyrics, lyricScripts, lyricsIn, Lyrics, lyricsNow, findAudio, artistInfo, ArtistInfo, tasteSongs , SongStats, songStats, downloadLink, freeSongs } from './api';
 import { peek, useIsOn, useLiked, useStore } from './store';
 import { DevicesButton, deviceName, useConnect } from './connect';
 import { ShareBody, ShareButton, ShareSheet, shareBack } from './ShareSheet';
@@ -661,7 +661,7 @@ export function Browser({ root, empty, header, top = 0 }: { root: Page | null; e
       .then((r) => {
         if (!live) return;
         setRes({ page, items: r, err: '' });
-        if ('all' in r) void r.all.later?.then((all) => { if (live) setRes({ page, items: { all }, err: '' }); });
+        if ('all' in r) void follow(r.all, (all) => { if (live) setRes({ page, items: { all }, err: '' }); }).catch(() => {});
       })
       .catch((e) => { if (live) setRes({ page, items: null, err: e instanceof UserError ? e.message : 'Check your connection and try again.' }); });
     return () => { live = false; };

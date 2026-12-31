@@ -7,7 +7,7 @@ import { artAt } from './art';
 import { pushBack } from './back';
 import { closeFull, useIdle } from './full';
 import { Glass } from './glass';
-import { Enter, Melt, Press, calm } from './motion';
+import { Enter, Melt, calm } from './motion';
 import { actFor, useKeys } from './shortcuts';
 import { useLiked, usePick, useStore } from './store';
 import { after } from './timers';
@@ -17,7 +17,6 @@ const WEB = Platform.OS === 'web';
 type Look = 'cover' | 'vinyl' | 'words';
 const LOOKS: [Look, string][] = [['cover', 'Cover'], ['vinyl', 'Vinyl'], ['words', 'Lyrics']];
 const KEPT = 'mujik.fullLook';
-const REACTIONS: [string, string][] = [['🔥', 'Fire'], ['💜', 'Love'], ['😭', 'Crying'], ['✨', 'Sparkles'], ['💃', 'Dance']];
 
 /** Something that goes on moving, run by the browser itself. It stands still while `on` is false and for those who asked for less movement. */
 function useLoop(frames: object[], ms: number, on: boolean, back = false) {
@@ -38,8 +37,8 @@ function Blob({ color, at, to, ms, on }: { color: string; at: object; to: string
   return <View ref={ref} style={[{ position: 'absolute', width: '70%', height: '90%', backgroundImage: `radial-gradient(closest-side, ${color}88, ${color}00)` } as object, at]} />;
 }
 
-/** One reaction on its way up. */
-function Floating({ emoji, x, done }: { emoji: string; x: number; done: () => void }) {
+/** One heart on its way up, after a song was liked. */
+function Floating({ x, done }: { x: number; done: () => void }) {
   const [v] = useState(() => new Animated.Value(0)), [way] = useState(() => (Math.random() - 0.5) * 160), [size] = useState(() => 38 + Math.random() * 26);
   const end = useRef(done);
   useEffect(() => { end.current = done; });
@@ -52,7 +51,7 @@ function Floating({ emoji, x, done }: { emoji: string; x: number; done: () => vo
   return (
     <Animated.Text aria-hidden style={{ position: 'absolute', left: x, bottom: 150, fontSize: size, opacity: v.interpolate({ inputRange: [0, 0.1, 0.7, 1], outputRange: [0, 1, 1, 0] }), transform: [
       { translateY: v.interpolate({ inputRange: [0, 1], outputRange: [0, -460 * far] }) }, { translateX: v.interpolate({ inputRange: [0, 0.5, 1], outputRange: [0, way * far, way * 0.4 * far] }) },
-      { scale: v.interpolate({ inputRange: [0, 0.12, 1], outputRange: [0.3, 1.15, 0.95] }) }] }}>{emoji}</Animated.Text>
+      { scale: v.interpolate({ inputRange: [0, 0.12, 1], outputRange: [0.3, 1.15, 0.95] }) }] }}>💜</Animated.Text>
   );
 }
 
@@ -101,7 +100,7 @@ function Stage() {
   const { current, playing, message, toggleFav, requestOpen, queue, index, shuffle, volume, setVolume } = useStore('current', 'playing', 'message', 'toggleFav', 'requestOpen', 'queue', 'index', 'shuffle', 'volume', 'setVolume');
   const { width, height } = useWindowDimensions();
   const { lines, active } = useLyrics();
-  const [look, setLook] = useState<Look>('cover'), [flying, setFlying] = useState<{ id: number; emoji: string; x: number }[]>([]);
+  const [look, setLook] = useState<Look>('cover'), [flying, setFlying] = useState<{ id: number; x: number }[]>([]);
   const count = useRef(0), idle = useIdle(3500);
   useEffect(() => { AsyncStorage.getItem(KEPT).then((v) => { if (LOOKS.some(([k]) => k === v)) setLook(v as Look); }).catch(() => {}); }, []);
   const choose = (v: Look) => { setLook(v); void AsyncStorage.setItem(KEPT, v).catch(() => {}); };
@@ -119,23 +118,25 @@ function Stage() {
     if (a && ['search', 'queue', 'video', 'home', 'liked', 'playlists', 'talk', 'help'].includes(a)) closeFull(); // they lead to a page behind this one
     return false;
   });
-  const react = (emoji: string, x = width / 2 + (Math.random() - 0.5) * width * 0.5, n = 1) => {
-    const more = Array.from({ length: n }, () => ({ id: ++count.current, emoji, x: x + (n > 1 ? (Math.random() - 0.5) * 220 : 0) }));
-    setFlying((all) => [...all, ...more].slice(-24));
-  };
   const liked = useLikedNow();
   if (!current) return null;
-  const like = () => { if (!liked) toggleFav(current); react('💜', width * (look === 'words' ? 0.5 : 0.3), 7); };
+  const like = () => {
+    if (!liked) toggleFav(current);
+    const more = Array.from({ length: 7 }, () => ({ id: ++count.current, x: width * 0.3 + (Math.random() - 0.5) * 220 }));
+    setFlying((all) => [...all, ...more].slice(-24));
+  };
   const [one, two] = duskPair(current.title), next = shuffle ? undefined : queue[index + 1];
   const words = look === 'words', cover = Math.round(Math.min(width * 0.36, height * 0.56, 620));
   const now = lines[active]?.text || '♪', then = lines[active + 1]?.text, big = words ? Math.min(76, width * 0.045) : Math.min(34, width * 0.022);
   const ease = calm() ? {} : { transition: 'opacity 0.5s, transform 0.6s cubic-bezier(0.22,1,0.36,1)' };
   const chrome = (from: number) => ({ ...ease, opacity: idle ? 0 : 1, visibility: idle ? 'hidden' : 'visible', transitionProperty: 'opacity, transform, visibility', transform: [{ translateY: idle ? from : 0 }] }) as object;
+  // room for what Hindi letters carry above and below the line: text with a limited number of lines is cut at its edge
+  const room = (size: number, above = 0) => ({ paddingVertical: size * 0.3, marginTop: above - size * 0.3, marginBottom: -size * 0.3 });
   const sung = lines.length > 0 ? (
     <View style={{ marginTop: words ? 0 : 34, minHeight: big * (words ? 4.4 : 3.2) }}>
       <Enter key={active} y={12} ms={300}>
-        <Text numberOfLines={3} style={{ color: C.text, fontSize: big, lineHeight: big * 1.22, fontFamily: F.display, letterSpacing: -big * 0.02 }}>{now}</Text>
-        {!!then && <Text numberOfLines={words ? 2 : 1} style={{ color: 'rgba(247,241,255,0.62)', fontSize: big * 0.66, lineHeight: big * 0.9, marginTop: big * 0.4, fontFamily: F.displayB }}>{then}</Text>}
+        <Text numberOfLines={3} style={{ color: C.text, fontSize: big, lineHeight: big * 1.22, fontFamily: F.display, letterSpacing: -big * 0.02, ...room(big) }}>{now}</Text>
+        {!!then && <Text numberOfLines={words ? 2 : 1} style={{ color: 'rgba(247,241,255,0.62)', fontSize: big * 0.66, lineHeight: big * 0.9, fontFamily: F.displayB, ...room(big * 0.66, big * 0.4) }}>{then}</Text>}
       </Enter>
     </View>
   ) : words ? <Text style={{ color: C.dim, fontSize: 24, fontFamily: F.displayB }}>No timed lyrics for this song</Text> : null;
@@ -159,7 +160,7 @@ function Stage() {
             </View>
           ) : (
             <Enter key={current.id} y={18} ms={460}>
-              <Text numberOfLines={3} style={{ color: C.text, fontSize: Math.min(72, width * 0.043), lineHeight: Math.min(78, width * 0.047), fontFamily: F.display, letterSpacing: -1.5 }}>{current.title}</Text>
+              <Text numberOfLines={3} style={{ color: C.text, fontSize: Math.min(72, width * 0.043), lineHeight: Math.min(78, width * 0.047), fontFamily: F.display, letterSpacing: -1.5, ...room(Math.min(72, width * 0.043)) }}>{current.title}</Text>
               <View style={{ marginTop: 10 }}><ArtistLinks t={current} style={{ color: '#EADFF7', fontSize: 20 }} onOpen={(c) => { closeFull(); requestOpen('artist', current, c); }} /></View>
             </Enter>
           )}
@@ -177,14 +178,7 @@ function Stage() {
             </Pressable>
           ))}
         </Glass>
-        <Glass style={{ flexDirection: 'row', borderRadius: 28, padding: 5 }}>
-          {REACTIONS.map(([emoji, name]) => (
-            <Press key={name} depth={0.7} accessibilityLabel={`React: ${name}`} onPress={() => react(emoji, undefined, 3)}
-              style={({ hovered }) => [{ width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' }, hovered && { backgroundColor: 'rgba(247,241,255,0.14)', transform: [{ scale: 1.15 }] }]}>
-              <Text style={{ fontSize: 22 }}>{emoji}</Text>
-            </Press>
-          ))}
-        </Glass>
+        <View style={{ width: 54 }} />
       </View>
 
       <View pointerEvents="box-none" style={[{ position: 'absolute', left: 24, right: 24, bottom: 24, alignItems: 'center' }, chrome(40)]}>
@@ -199,7 +193,7 @@ function Stage() {
         </Glass>
       </View>
 
-      <View pointerEvents="none" style={StyleSheet.absoluteFill}>{flying.map((f) => <Floating key={f.id} emoji={f.emoji} x={f.x} done={() => setFlying((all) => all.filter((o) => o.id !== f.id))} />)}</View>
+      <View pointerEvents="none" style={StyleSheet.absoluteFill}>{flying.map((f) => <Floating key={f.id} x={f.x} done={() => setFlying((all) => all.filter((o) => o.id !== f.id))} />)}</View>
       {!!message && <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, top: 96, alignItems: 'center' }}><Enter key={message} y={-10}><Text numberOfLines={1} style={s.toast}>{message}</Text></Enter></View>}
     </View>
   );

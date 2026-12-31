@@ -376,10 +376,15 @@ async function ytSongs(q: string): Promise<Track[]> {
 }
 /** While the last word is still being typed ("blindi"), YouTube Music looks for that very word. Returns the search its suggestions
  *  complete it to ("blinding lights"), or '' when the results already contain the word as typed so far. */
+/** The first suggestion that goes on with the last word itself. None when the words as typed are suggested, alone or with more after them: they are whole. */
+function ending(typed: string, suggestions: string[]): string {
+  const all = suggestions.map(norm);
+  return all.some((s) => s === typed || s.startsWith(typed + ' ')) ? '' : suggestions[all.findIndex((s) => s.startsWith(typed))] ?? '';
+}
 async function completed(q: string, results: string[], suggestions: Promise<string[]>): Promise<string> {
   const typed = norm(q), last = typed.split(' ').pop() || '';
   if (last.length < 2 || results.some((r) => norm(r).split(' ').some((w) => w.startsWith(last)))) return '';
-  return (await suggestions).find((s) => norm(s).startsWith(typed) && norm(s) !== typed) || '';
+  return ending(typed, await suggestions);
 }
 const suggestCache = new Map<string, Promise<string[]>>();
 /** What a half-typed search is likely to become; empty when unknown. */
@@ -519,8 +524,13 @@ const artistGroup = (a: any): Group => ({
 
 export type SearchAll = {
   top: { track?: Track; artist?: Group }; songs: Track[]; artists: Group[]; albums: Group[];
-  /** The same with what takes longer to find: albums, and more songs of the artist. */ later?: Promise<SearchAll>;
+  /** The same with what takes longer to find: albums, and more songs of the artist. */ later?: Promise<SearchAll | undefined>;
 };
+
+/** Shows what a search finds later on, as it arrives. */
+export async function follow(r: SearchAll, show: (r: SearchAll) => void): Promise<void> {
+  for (let next = await r.later; next; next = await next.later) show(next);
+}
 
 /** Spotify-style "All" search: a Top result, then Songs, Artists and Albums sections. */
 export function searchAll(q: string): Promise<SearchAll> {
@@ -530,8 +540,9 @@ export function searchAll(q: string): Promise<SearchAll> {
 function keepAll(q: string, gen: number, final: boolean): Promise<SearchAll> {
   const key = searchKey('all', q), hit = searchCache.get(key);
   if (hit) return hit;
-  const p = cachedSearch(key, gen, () => searchAllNow(q, { gen }, final));
-  p.then(async (r) => { const all = await r.later; if (all && searchCache.get(key) === p) searchCache.set(key, Promise.resolve(all)); }).catch(() => {});
+  let kept: Promise<SearchAll>;
+  const p = kept = cachedSearch(key, gen, () => searchAllNow(q, { gen }, final));
+  p.then((r) => follow(r, (all) => { if (searchCache.get(key) === kept) searchCache.set(key, kept = Promise.resolve(all)); })).catch(() => {});
   return p;
 }
 /** Starts a search before it is asked for: while the finger is still on it, or once the typing pauses. */
@@ -542,7 +553,7 @@ async function searchAllNow(q: string, o: MbOpts, final = false): Promise<Search
   const hints = final ? Promise.resolve([]) : suggest(q);
   const typed = norm(q), whole = (full: string) => keepAll(full, o.gen ?? searchGen, true);
   // the last word is still being typed: what it becomes is most likely what will be shown, so it is searched for right away
-  if (!final) void hints.then((l) => { const s = l.find((x) => norm(x).startsWith(typed)); if (s && typed.length > 2 && !l.some((x) => norm(x) === typed) && !norm(s).startsWith(typed + ' ')) void whole(s).catch(() => {}); });
+  if (!final) void hints.then((l) => { const s = typed.length > 2 && ending(typed, l); if (s) void whole(s).catch(() => {}); });
   const people = ytArtists(q).catch(() => [] as Group[]), records = ytAlbums(q).catch(() => [] as Group[]);
   const card = verome('/api/search', { q, fallback: 0 }).then((d) => (d.results || []).find((x: any) => x.isTopResult)).catch(() => undefined);
   // the artist's name was searched for, most likely: their page is fetched while the rest arrives
@@ -551,7 +562,10 @@ async function searchAllNow(q: string, o: MbOpts, final = false): Promise<Search
   // One slow answer out of four does not hold back the songs.
   const [artists, best] = await Promise.all(songs.length ? [soon(people, 250), soon(card, 250)] : [people, card]);
   const full = final ? '' : await completed(q, [...headlines(songs), ...(artists ?? []).slice(0, 2).map((a) => a.title)], soon(hints, 600).then((x) => x ?? []));
-  if (full) return whole(full);
+  if (full) {
+    const better = whole(full), quick = await soon(better, songs.length ? 700 : 20_000);
+    return quick ?? { ...arrange(q, songs, artists ?? [], best), later: better.catch(() => undefined) }; // slow today: what there is, meanwhile
+  }
   if (!songs.length && !artists?.length) return searchAllElsewhere(q, o);
   const later = (async (): Promise<SearchAll> => {
     const [who, top, albums] = await Promise.all([people, card, records]);

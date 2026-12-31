@@ -3,6 +3,12 @@
 Written for listeners: the update window in the app shows these lines (src/changelog.ts). New lines go under a heading `## Next`,
 which gets its version number when it is committed (scripts/bump-version.mjs). Short sentences, the most interesting one first.
 
+## 1.1.128
+
+- Search answers sooner when you have typed the whole name.
+- Clearing the search and typing again quickly no longer closes the app.
+- Hindi lyrics are no longer cut off at the top in the full screen player.
+
 ## 1.1.127
 
 - The small player opens only when you point at it.
@@ -10,7 +16,7 @@ which gets its version number when it is committed (scripts/bump-version.mjs). S
 ## 1.1.126
 
 - On computers the player shrinks to the song and its buttons when you are not using it.
-- New full screen player: a cover that follows the mouse, a spinning record, big lyrics and reactions. Press E.
+- New full screen player: a cover that follows the mouse, a spinning record and big lyrics. Press E.
 
 ## 1.1.125
 
