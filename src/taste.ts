@@ -8,6 +8,7 @@
  *  - Songs to choose from come from YouTube Music's radios of songs you like; the model puts them in order for you, with a little
  *    curiosity: the less it knows about a song's artist, the more willing it is to give it a try.
  */
+import { isTV } from './tv';
 import { onUserChange } from './auth';
 import { Features, Model, Example, Prior, bell, fit, seeded } from './learn';
 import { Track, artistCredits, artistGenre, knownRadios, norm, scriptOf, songRadio, songsLike } from './api';
@@ -20,7 +21,7 @@ type Song = Pick<Listen, 'id' | 'title' | 'artist' | 'artists' | 'len'>;
 type Skip = Song & { played: number; at: number; auto?: boolean; no?: boolean };
 type Taste = { skips: Skip[]; genres: Record<string, string> };
 
-const MAX_SKIPS = 400, MAX_GENRES = 500, MAX_LISTENS = 700, MAX_LIKES = 300;
+const MAX_SKIPS = 400, MAX_GENRES = 500, MAX_LISTENS = isTV ? 250 : 700, MAX_LIKES = isTV ? 150 : 300; // learning from more keeps a TV busy for seconds
 const EMPTY: Taste = { skips: [], genres: {} };
 let taste = EMPTY; // skips: newest first
 let liked: Track[] = [];

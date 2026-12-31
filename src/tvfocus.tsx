@@ -6,6 +6,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { DeviceEventEmitter, Platform, Pressable, StyleProp, View, ViewStyle } from 'react-native';
 import { d } from './tv';
+import { remoteUsed } from './quiet';
 import { C } from './ui';
 
 export type Key = 'left' | 'right' | 'up' | 'down' | 'play' | 'pause' | 'playPause' | 'next' | 'previous' | 'forward' | 'rewind' | 'info' | Color;
@@ -74,7 +75,7 @@ function moveFocus(k: 'left' | 'right' | 'up' | 'down') {
   best?.scrollIntoView({ block: 'center', inline: 'nearest' });
 }
 
-/** A button for the remote. `grab`: takes the focus when it appears, or when this turns true. */
+/** A button for the remote. Children that are not a function are not drawn again when the focus comes and goes. `grab`: takes the focus when it appears, or when this turns true. */
 export function Focusable({ onPress, onFocus, onBlur, grab, label, id, style, focused, children }: {
   id?: string;
   onPress?: () => void; onFocus?: () => void; onBlur?: () => void; grab?: boolean; label?: string; style?: StyleProp<ViewStyle>;
@@ -84,14 +85,15 @@ export function Focusable({ onPress, onFocus, onBlur, grab, label, id, style, fo
   const [take, setTake] = useState(false);
   const ref = useRef<React.ComponentRef<typeof View>>(null);
   useEffect(() => {
+    if (!grab && !take) return;
     // a moment later: a page that was hidden cannot take the focus until it has been laid out again
     const t = setTimeout(() => { setTake(!!grab); if (grab && Platform.OS === 'web') (ref.current as unknown as HTMLElement | null)?.focus(); }, grab ? 60 : 0);
     return () => clearTimeout(t);
-  }, [grab]);
+  }, [grab, take]);
   return (
     <Pressable ref={ref} id={id} accessibilityRole="button" accessibilityLabel={label} onPress={onPress}
       {...(Platform.OS === 'web' ? null : { hasTVPreferredFocus: take })}
-      onFocus={() => { setOn(true); onFocus?.(); }} onBlur={() => { setOn(false); onBlur?.(); }}
+      onFocus={() => { remoteUsed(); setOn(true); onFocus?.(); }} onBlur={() => { setOn(false); onBlur?.(); }}
       style={[{ borderWidth: d(2), borderColor: on ? C.text : 'transparent', borderRadius: d(10), outlineStyle: 'none' } as object, style, on && { borderColor: C.text }, on && focused]}>
       {typeof children === 'function' ? children(on) : children}
     </Pressable>

@@ -5,6 +5,7 @@ import { Track, songRadio, tasteSongs } from './api';
 import { getAuth } from './auth';
 import { Prefs, shelvesFor } from './prefs';
 import { trackOf, useHistory } from './stats';
+import { quiet } from './quiet';
 import { forListener, madeForYou } from './taste';
 
 export type Shelves = { title: string; tracks: Track[] }[];
@@ -42,6 +43,7 @@ export function useForYou(): Shelves {
     void (async () => {
       const kept = await AsyncStorage.getItem(store).then((v) => (v ? JSON.parse(v) : null)).catch(() => null);
       if (kept?.key === key) return show(kept.shelves);
+      await quiet(3500);
       const s = await madeForYou(key).catch(() => [] as Shelves);
       if (!s.length) return;
       show(s);
@@ -68,6 +70,7 @@ export function useBecause(): Shelves {
     void Promise.all([last, most].filter(Boolean).map(async (l) => {
       const seed: Track = { id: l.id, title: l.title, artist: l.artist, album: l.album, art: '', ms: 0 };
       const like = (await songRadio(seed).catch(() => [] as Track[])).filter((t) => !heard.has(t.id));
+      await quiet(3500);
       return { title: `Because you played ${l.title}`, tracks: await forListener(like, seed, 15) };
     })).then((r) => setShelves(r.filter((x) => x.tracks.length > 3)));
   }, [ready, history]);

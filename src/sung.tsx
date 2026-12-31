@@ -12,6 +12,7 @@ import { calm } from './motion';
 import { shown } from './position';
 import { usePick } from './store';
 import { after } from './timers';
+import { isTV } from './tv';
 
 const WEB = Platform.OS === 'web';
 const TEXT = '#FFFFFF', FONT = 'BricolageGrotesque_700Bold';
@@ -25,6 +26,7 @@ const LIT = 0.4;
 const leftwards = (x: string) => /[\u0590-\u08ff]/.test(x);
 const PACKED = /[\u3040-\u30ff\u3400-\u9fff]/; // written without spaces
 /** Letters that stand by themselves. In other scripts they are joined, so there the word moves as one. */
+/** On a TV every word moves as one: forty letters that each move by themselves are too much for it. */
 const APART = /^[\u0021-\u058f\u10a0-\u10ff\u1e00-\u206f\uac00-\ud7a3]{2,16}$/;
 
 /** `at`, `takes`: seconds into the line, and how long it is sung. */
@@ -70,7 +72,7 @@ const gapOf = (size: number, { x, tight }: Piece) => ({ [leftwards(x) ? 'marginL
 const styleOf = ({ size, line, on }: Row, { heavy }: Piece): object => ({
   fontSize: size, lineHeight: line, fontFamily: FONT, letterSpacing: size * -0.017, color: TEXT, flexShrink: 1,
   // the light fades with its word; fading it by itself would paint the text anew for every frame
-  ...(!heavy ? {} : WEB ? { textShadow: `0 0 ${heavy * 11}px rgba(255,255,255,${on ? 0.3 + heavy * 0.15 : 0})`, transition: `text-shadow 0s ${on ? 0 : OUT}ms` }
+  ...(!heavy || isTV ? {} : WEB ? { textShadow: `0 0 ${heavy * 11}px rgba(255,255,255,${on ? 0.3 + heavy * 0.15 : 0})`, transition: `text-shadow 0s ${on ? 0 : OUT}ms` }
     : on ? { textShadowColor: `rgba(255,255,255,${0.3 + heavy * 0.15})`, textShadowRadius: heavy * 8, textShadowOffset: { width: 0, height: 0 } } : {}),
 });
 const rowOf = (pieces: Piece[]) => [st.words, leftwards(pieces[0]?.x ?? '') && ({ flexDirection: 'row-reverse' } as const)];
@@ -173,7 +175,7 @@ export const SungLine = memo(function SungLine({ text, meaning, weights, on, sta
   const chosen = useLook(), look = own ?? chosen;
   const pieces = useMemo(() => {
     const all = piecesOf(text, weights, span, pace, words, ends);
-    return LOOKS[look].by === 'letter' ? all : all.map((p) => (p.letters.length > 1 ? { ...p, letters: [p.x] } : p));
+    return LOOKS[look].by === 'letter' && !isTV ? all : all.map((p) => (p.letters.length > 1 ? { ...p, letters: [p.x] } : p));
   }, [text, weights, span, pace, words, ends, look]);
   const [seen] = useState(() => new Animated.Value(on ? 1 : rest)), [was, setWas] = useState(on), [ending, setEnding] = useState(false);
   if (was !== on) { setWas(on); setEnding(!on); }

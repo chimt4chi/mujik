@@ -1,11 +1,12 @@
 /**
- * Mujik on a television. Made for cheap TVs with little memory: one page is mounted at a time, rows only draw what is near the
- * screen, covers are asked for in the size they are shown, and only the page that opens and the cover that has the focus move. The glass is
+ * Mujik on a television. Made for cheap TVs with little memory: one page is mounted at a time, only the rows and cards near the focus
+ * are there, more of them come while the remote rests (quiet.ts), and a press draws again just the two buttons it concerns. Nothing moves
+ * except the page that scrolls. Covers are asked for in the size they are shown. The glass is
  * see-through without a blur or shadows, over one ready-made picture. Pages read
  * single values out of the store (usePick) instead of being drawn again at each change.
  */
-import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Animated, Easing, FlatList, Image, Platform, StyleSheet, Text, View } from 'react-native';
+import React, { memo, startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Animated, Easing, FlatList, Image, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { StatusBar } from 'expo-status-bar';
 import { Group, SearchAll, Track, albumTracks, artistPage, audiusTrending, findCover, follow, resolveArtistId, searchAll, suggest, trending } from './api';
@@ -15,12 +16,11 @@ import { useConnect } from './connect';
 import { Shelves, greeting, useBecause, useForYou, useOften, useTasteShelves } from './home';
 import { DISCLAIMER, SHORT } from './Legal';
 import { Icon } from './icon';
-import { Loader } from './loading';
-import { Enter, Zoom } from './motion';
 import { HEARS } from './ears';
 import { usePlaylists } from './playlists';
 import { GENRES, LANGUAGES, Prefs, savePrefs, showPrefs } from './prefs';
 import { shown, useAt } from './position';
+import { whenQuiet } from './quiet';
 import { peek, useLiked, usePick } from './store';
 import { actFor, playerAct, useKeys } from './shortcuts';
 import { SCRIPT_NAMES } from './translit';
@@ -30,7 +30,7 @@ import { SungLine, paceOf } from './sung';
 import { localDoc } from './persist';
 import { d } from './tv';
 import { Focusable, listenToRemote, useRemote } from './tvfocus';
-import { AppMark, C, F, IconName, Signature, Wave, fmt, setLetters, softPair, useLong, useLyrics, useRefresh } from './ui';
+import { AppMark, C, F, IconName, Signature, fmt, setLetters, softPair, useLong, useLyrics, useRefresh } from './ui';
 import { checkNow, updateLabel } from './updates';
 import { sendReport, startBugs } from './bugs';
 import { songLink } from './sent';
@@ -82,26 +82,31 @@ const Note = ({ children }: { children: string }) => <Text style={{ color: C.dim
 
 const CARD = 140, GAP = 8;
 type CardItem = { key: string; title: string; sub: string; art: string; by?: string; round?: boolean; open: () => void };
-const TvCard = memo(function TvCard({ c, grab, onFocus }: { c: CardItem; grab: boolean; onFocus: (key: string) => void }) {
+const TvCard = memo(function TvCard({ c, i, grab, onFocus }: { c: CardItem; i: number; grab: boolean; onFocus: (key: string, i: number) => void }) {
   return (
-    <Focusable label={`${c.title}, ${c.sub}`} onPress={c.open} grab={grab} onFocus={() => onFocus(c.key)} style={{ width: d(CARD), padding: d(5), marginRight: d(GAP), borderRadius: d(24) }} focused={{ backgroundColor: LIT }}>
-      {(on) => <>
-        <Zoom on={on}><Cover uri={c.art} size={CARD - 14} title={c.title} by={c.by} round={c.round} radius={18} /></Zoom>
-        <Text numberOfLines={1} style={{ color: C.text, fontSize: d(13), fontWeight: '700', marginTop: d(6), paddingHorizontal: d(3) }}>{c.title}</Text>
-        <Text numberOfLines={1} style={{ color: C.dim, fontSize: d(11), paddingHorizontal: d(3) }}>{c.sub}</Text>
-      </>}
+    <Focusable label={`${c.title}, ${c.sub}`} onPress={c.open} grab={grab} onFocus={() => onFocus(c.key, i)} style={st.card} focused={st.lit}>
+      <Cover uri={c.art} size={CARD - 14} title={c.title} by={c.by} round={c.round} radius={18} />
+      <Text numberOfLines={1} style={st.cardTitle}>{c.title}</Text>
+      <Text numberOfLines={1} style={st.cardSub}>{c.sub}</Text>
     </Focusable>
   );
 });
-const Row = memo(function Row({ title, items, grab, onFocus }: { title: string; items: CardItem[]; grab: string | null; onFocus: (key: string) => void }) {
+/** Cards of a row: what fits the screen first, a few more while the remote rests, and the others as the focus gets near them. */
+const FIRST = 7, SPARE = 5;
+function Cards({ items, grab, onFocus }: { items: CardItem[]; grab: string | null; onFocus: (key: string) => void }) {
+  const [count, setCount] = useState(() => Math.max(FIRST, items.findIndex((x) => x.key === grab) + SPARE));
+  useEffect(() => (count === FIRST && items.length > FIRST ? whenQuiet(() => startTransition(() => setCount((n) => n + SPARE))) : undefined), [count, items.length]);
+  const near = useCallback((key: string, i: number) => { onFocus(key); setCount((n) => (i + SPARE > n ? n + SPARE : n)); }, [onFocus]);
   return (
-    <View style={{ height: d(ROW) }}>
-      <Text numberOfLines={1} style={st.rowTitle}>{title}</Text>
-      <FlatList horizontal data={items} extraData={grab} keyExtractor={(x) => x.key} renderItem={({ item }) => <TvCard c={item} grab={grab === item.key} onFocus={onFocus} />}
-        getItemLayout={(_, i) => ({ length: d(CARD) + d(GAP), offset: (d(CARD) + d(GAP)) * i, index: i })}
-        initialNumToRender={7} maxToRenderPerBatch={4} windowSize={5} showsHorizontalScrollIndicator={false} contentContainerStyle={{ alignItems: 'flex-start' }} />
-    </View>
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ alignItems: 'flex-start' }}>
+      {items.slice(0, count).map((c, i) => <TvCard key={c.key} c={c} i={i} grab={grab === c.key} onFocus={near} />)}
+    </ScrollView>
   );
+}
+/** `near`: false while it is far from the focus. It keeps its place then, without its cards. */
+const Row = memo(function Row({ title, items, grab, onFocus, near = true }: { title: string; items: CardItem[]; grab: string | null; onFocus: (key: string, row: string) => void; near?: boolean }) {
+  const focus = useCallback((key: string) => onFocus(key, title), [onFocus, title]);
+  return <View style={{ height: d(ROW) }}><Text numberOfLines={1} style={st.rowTitle}>{title}</Text>{near && <Cards items={items} grab={grab} onFocus={focus} />}</View>;
 });
 const ROW = 218, HELLO = 48; // the greeting above them
 const songCards = (row: string, tracks: Track[], made: boolean): CardItem[] => tracks.slice(0, 20).map((t, i) => ({
@@ -157,13 +162,24 @@ function Home({ prefs, active }: { prefs: Prefs; active: boolean }) {
   const [start, setStart] = useState<string | null>(null);
   const [moved, setMoved] = useState(false);
   if (first && first !== start && !moved) setStart(first);
-  const onFocus = useCallback((k: string) => { remember(k); if (k !== start) setMoved(true); }, [remember, start]);
+  const [at, setAt] = useState(''); // the row with the focus
+  const onFocus = useCallback((k: string, row: string) => { remember(k); setAt(row); if (k !== start) setMoved(true); }, [remember, start]);
+  const here = Math.max(0, rows.findIndex((r) => r.title === at));
+  // The rows next to the focus always have their cards. Those further on get them one row at a time while the remote rests, so that
+  // a press finds them ready; the ones left far behind are cleared last.
+  const [ready, setReady] = useState<string[]>([]);
+  useEffect(() => {
+    const want = [1, 2, 3, -1, -2, 0].map((n) => rows[here + n]?.title).filter((x): x is string => !!x);
+    const next = want.find((x) => !ready.includes(x));
+    if (!next && ready.length === want.length) return;
+    return whenQuiet(() => startTransition(() => setReady(next ? [...ready, next] : want)));
+  }, [rows, here, ready]);
   if (!rows.length) return <Note>{LOADING}</Note>;
   return (
-    <FlatList data={rows} extraData={grab ?? start} keyExtractor={(r) => r.title} renderItem={({ item }) => <Row title={item.title} items={item.items} grab={rowGrab(grab ?? start, item.items)} onFocus={onFocus} />}
-      ListHeaderComponent={<Text style={[st.title, { height: d(HELLO), marginBottom: 0 }]}>{greeting()}</Text>}
-      getItemLayout={(_, index) => ({ length: d(ROW), offset: d(HELLO) + d(ROW) * index, index })}
-      initialNumToRender={3} maxToRenderPerBatch={1} windowSize={3} showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: d(40) }} />
+    <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: d(40) }}>
+      <Text style={[st.title, { height: d(HELLO), marginBottom: 0 }]}>{greeting()}</Text>
+      {rows.map((r, i) => <Row key={r.title} title={r.title} items={r.items} near={Math.abs(i - here) <= 1 || ready.includes(r.title)} grab={rowGrab(grab ?? start, r.items)} onFocus={onFocus} />)}
+    </ScrollView>
   );
 }
 /** Only the row that holds the button hears about it, so the others are not drawn again. */
@@ -206,7 +222,7 @@ function SongList({ title, tracks, albums, empty, go, pick, extra }: { extra?: R
   return (
     <FlatList data={tracks} keyExtractor={(t, i) => t.id + i} renderItem={({ item, index }) => <SongLine t={item} i={index} last={index === tracks.length - 1} play={play} />}
       ListHeaderComponent={head} ListFooterComponent={cards.length ? <View style={{ marginTop: d(16) }}><Row title="Albums" items={cards} grab={null} onFocus={noop} /></View> : undefined}
-      initialNumToRender={8} maxToRenderPerBatch={5} windowSize={5} showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: d(30) }} />
+      initialNumToRender={8} maxToRenderPerBatch={4} windowSize={3} showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: d(30) }} />
   );
 }
 const noop = () => {};
@@ -439,13 +455,27 @@ function Tastes({ initial, onDone, onBack }: { initial: Prefs | null; onDone: (p
 /* ---------- Now playing ---------- */
 const STEP = 10;
 const jump = (by: number) => { if (peek().duration > 0) peek().seek(Math.max(0, Math.min(peek().duration - 1, shown.get() + by))); };
-const UNIT = d(100) / 100;
+/** The same wave as in the other players, as one picture that is shown twice: dim, and bright as far as the song has come. */
+const WAVE = require('../assets/wave.png');
+function Wave({ pct, small }: { pct: number; small?: boolean }) {
+  const [w, setW] = useState(0);
+  const h = d(small ? 24 : 44), at = Math.round(w * pct), picture = { position: 'absolute', left: 0, top: 0, width: w, height: h } as const;
+  return (
+    <View onLayout={(e) => setW(Math.round(e.nativeEvent.layout.width))} style={{ height: h }}>
+      {w > 0 && <>
+        <Image source={WAVE} resizeMode="stretch" fadeDuration={0} style={[picture, { opacity: 0.3 }]} />
+        <View style={{ position: 'absolute', left: 0, top: 0, height: h, width: at, overflow: 'hidden' }}><Image source={WAVE} resizeMode="stretch" fadeDuration={0} style={picture} /></View>
+        <View style={{ position: 'absolute', left: at - d(2), top: d(2), width: d(small ? 3 : 4), height: h - d(4), borderRadius: d(2), backgroundColor: C.text }} />
+      </>}
+    </View>
+  );
+}
 function Progress({ small }: { small?: boolean }) {
   const pos = useAt(Math.floor), dur = usePick((s) => Math.floor(s.duration || 0));
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: d(12) }}>
       <Text style={st.time}>{fmt(pos)}</Text>
-      <View style={{ flex: 1 }}><Wave small={small} unit={UNIT} bars={88} pct={dur ? Math.min(1, pos / dur) : 0} /></View>
+      <View style={{ flex: 1 }}><Wave small={small} pct={dur ? Math.min(1, pos / dur) : 0} /></View>
       <Text style={[st.time, { textAlign: 'right' }]}>{fmt(dur)}</Text>
     </View>
   );
@@ -501,7 +531,7 @@ const LyricRow = memo(function LyricRow({ i, text, meaning, weights, on, picked,
  * All the lyrics. Up and down pick a line, OK plays from it; left alone, the page follows the song. One button fills the page, so the
  * remote never leaves it, and the lines are moved as one picture by the system, which stays smooth on a slow TV.
  */
-const NO_WEIGHTS: Weights = [];
+const NO_WEIGHTS: Weights = [], AROUND = 7;
 function LyricsPage({ onClose }: { onClose: () => void }) {
   const { data, failed, lines, active, offset, written } = useLyrics();
   const { to, weights, meaning, state, same } = useMeaning(written);
@@ -512,6 +542,9 @@ function LyricsPage({ onClose }: { onClose: () => void }) {
   const [room, setRoom] = useState(0);
   const [laid, setLaid] = useState(0); // the lines report their places after they are drawn
   const [y] = useState(() => new Animated.Value(0));
+  /** Only the lines around the one that is sung are there; `top` is the room of those above them. */
+  const [part, setPart] = useState<{ rows: string[]; from: number; top: number } | null>(null);
+  const from = part?.rows === rows ? part.from : 0;
   const places = useRef<{ y: number; h: number }[]>([]), moved = useRef(false), timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const close = useRef(onClose);
   useEffect(() => { close.current = onClose; });
@@ -522,11 +555,13 @@ function LyricsPage({ onClose }: { onClose: () => void }) {
   useEffect(() => {
     const p = places.current[at];
     if (!p || !room) return;
+    const first = Math.max(0, at - AROUND), above = places.current[first];
+    if (above && Math.abs(first - from) > (first < from ? 0 : 2)) setPart({ rows, from: first, top: above.y });
     const to = room * 0.42 - p.y - p.h / 2;
     if (!moved.current) { moved.current = true; y.setValue(to); return; }
     const go = Animated.timing(y, { toValue: to, duration: picked === null ? 600 : 220, easing: Easing.out(Easing.cubic), useNativeDriver: Platform.OS !== 'web' });
     go.start();
-  }, [at, room, laid, picked, y]);
+  }, [at, room, laid, picked, y, rows, from]);
   const letGo = (ms: number) => { clearTimeout(timer.current); if (timed) timer.current = setTimeout(() => setPicked(null), ms); };
   useRemote((k) => {
     if (k === 'up' || k === 'down') { setPicked(Math.max(0, Math.min(rows.length - 1, at + (k === 'up' ? -1 : 1)))); letGo(12_000); return true; }
@@ -550,7 +585,8 @@ function LyricsPage({ onClose }: { onClose: () => void }) {
         <View onLayout={(e) => setRoom(e.nativeEvent.layout.height)} style={{ flex: 1, overflow: 'hidden' }}>
           {data === undefined ? <Note>{failed ? 'Couldn’t load the lyrics. Trying again…' : LOADING}</Note> : !data ? <Note>No lyrics found for this song.</Note> : (
             <Animated.View style={{ position: 'absolute', top: 0, left: 0, right: 0, transform: [{ translateY: y }] }}>
-              {rows.map((text, i) => <LyricRow key={i} i={i} text={text} meaning={timed ? meaning?.[i] : undefined} weights={(timed && weights[i]) || NO_WEIGHTS} on={timed && i === active} picked={i === picked} start={timed ? lines[i].t - offset : 0} span={timed ? (lines[i + 1]?.t ?? lines[i].t + 6) - lines[i].t : 0} pace={pace} words={timed ? lines[i].words : undefined} ends={timed ? lines[i].ends : undefined} put={put} />)}
+              {from > 0 && <View style={{ height: part!.top }} />}
+              {rows.map((text, i) => i >= from && i <= at + AROUND + 3 && <LyricRow key={i} i={i} text={text} meaning={timed ? meaning?.[i] : undefined} weights={(timed && weights[i]) || NO_WEIGHTS} on={timed && i === active} picked={i === picked} start={timed ? lines[i].t - offset : 0} span={timed ? (lines[i + 1]?.t ?? lines[i].t + 6) - lines[i].t : 0} pace={pace} words={timed ? lines[i].words : undefined} ends={timed ? lines[i].ends : undefined} put={put} />)}
             </Animated.View>
           )}
         </View>
@@ -580,7 +616,7 @@ function PlayBtn({ grab }: { grab: boolean }) {
   return (
     <Focusable id={PLAY} label={playing ? 'Pause' : 'Play'} onPress={() => peek().togglePlay()} grab={grab} focused={{ transform: [{ scale: 1.12 }] }}
       style={{ width: d(62), height: d(62), borderRadius: d(25), borderWidth: d(3), alignItems: 'center', justifyContent: 'center', backgroundColor: C.green }}>
-      {slow ? <Loader size={d(24)} color="#1A0F14" /> : <Icon name={playing ? 'pause' : 'play'} size={d(29)} color="#1A0F14" style={playing ? undefined : { marginLeft: d(3) }} />}
+      {slow ? <Icon name="ellipsis-horizontal" size={d(26)} color={INK} /> : <Icon name={playing ? 'pause' : 'play'} size={d(29)} color="#1A0F14" style={playing ? undefined : { marginLeft: d(3) }} />}
     </Focusable>
   );
 }
@@ -644,7 +680,7 @@ function Player({ go, active, lyrics, setLyrics }: { go: Go; active: boolean; ly
     <View style={{ flex: 1, justifyContent: 'space-between' }}>
       <Backdrop t={t} />
       <View style={{ flexDirection: 'row', gap: d(32), flex: 1, alignItems: 'center' }}>
-        <Enter key={t.id} tv y={0} scale={0.92} ms={260}><Cover uri={t.art} size={256} radius={36} title={t.title} by={t.artist} /></Enter>
+        <Cover key={t.id} uri={t.art} size={256} radius={36} title={t.title} by={t.artist} />
         <View style={{ flex: 1, minWidth: 0 }}>
           <Text numberOfLines={2} style={{ color: C.text, fontSize: d(32), lineHeight: d(38), fontFamily: F.display }}>{t.title}</Text>
           <Text numberOfLines={1} style={{ color: C.dim, fontSize: d(17), marginTop: d(4), marginBottom: d(22) }}>{t.artist}</Text>
@@ -817,13 +853,13 @@ function Frame() {
       {/* the page underneath stays as it was, hidden, so Back returns to the same spot */}
       <View style={[st.screen, { flexDirection: 'row', gap: d(20) }, !base && st.hidden]}>
         <Rail tab={tab} setTab={setTab} player={player} />
-        <Enter key={tab} tv y={d(10)} ms={220} style={{ flex: 1, minWidth: 0 }}>
+        <View key={tab} style={{ flex: 1, minWidth: 0 }}>
           {tab === 'home' ? <Home prefs={prefs} active={base} /> : tab === 'search' ? <Search go={go} active={base} /> : tab === 'liked' ? <Liked go={go} /> : tab === 'playlists' ? <Playlists go={go} /> : <Account go={go} />}
-        </Enter>
+        </View>
       </View>
       {layers.map((l, i) => (
         <View key={l.id} style={[st.screen, i < layers.length - 1 && st.hidden]}>
-          {'page' in l ? <Enter tv y={d(10)} ms={220} style={{ flex: 1 }}>{l.page.next ? <UpNext go={go} /> : <DetailPage page={l.page} go={go} />}</Enter> : <Player go={go} active={i === layers.length - 1} lyrics={lyrics && i === layers.length - 1} setLyrics={setLyrics} />}
+          {'page' in l ? (l.page.next ? <UpNext go={go} /> : <DetailPage page={l.page} go={go} />) : <Player go={go} active={i === layers.length - 1} lyrics={lyrics && i === layers.length - 1} setLyrics={setLyrics} />}
         </View>
       ))}
       <Message />
@@ -883,6 +919,10 @@ const st = StyleSheet.create({
   dot: { width: d(50), height: d(28), borderRadius: d(14), alignItems: 'center', justifyContent: 'center' },
   box: { flexDirection: 'row', alignItems: 'center', gap: d(10), height: d(44), paddingHorizontal: d(16), marginBottom: d(14), borderRadius: d(22), backgroundColor: GLASS, borderWidth: d(1), borderColor: EDGE },
   words: { borderRadius: d(26), paddingHorizontal: d(20), paddingVertical: d(14), gap: d(6) },
+  card: { width: d(CARD), padding: d(5), marginRight: d(GAP), borderRadius: d(24) },
+  lit: { backgroundColor: LIT },
+  cardTitle: { color: C.text, fontSize: d(13), fontWeight: '700', marginTop: d(6), paddingHorizontal: d(3) },
+  cardSub: { color: C.dim, fontSize: d(11), paddingHorizontal: d(3) },
   time: { color: C.dim, fontSize: d(12), width: d(40) },
   side: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: d(12) },
 });

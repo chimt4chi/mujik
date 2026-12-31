@@ -147,18 +147,6 @@ function WebPress({ style, depth = 0.95, ...rest }: PressProps) {
 /** A button that gives way a little under the finger. */
 export const Press = WEB ? WebPress : PhonePress;
 
-/** Grows a little while `on`: the cover under the remote's focus. */
-export function Zoom({ on, children }: { on: boolean; children: React.ReactNode }) {
-  const [v] = useState(() => new Animated.Value(1));
-  useEffect(() => {
-    if (WEB || still) return;
-    const a = Animated.timing(v, { toValue: on ? 1.06 : 1, duration: 140, easing: Easing.out(Easing.quad), useNativeDriver: true });
-    a.start();
-    return () => a.stop();
-  }, [on, v]);
-  return <Animated.View style={WEB ? ({ transform: [{ scale: on && !still ? 1.06 : 1 }], transition: 'transform 0.14s ease-out' } as object) : { transform: [{ scale: v }] }}>{children}</Animated.View>;
-}
-
 /** Runs a value from 0 to 1 once. */
 function useOnce(ms: number, done: () => void) {
   const [v] = useState(() => new Animated.Value(0));
