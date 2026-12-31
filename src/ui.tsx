@@ -52,7 +52,7 @@ export const F = { display: 'BricolageGrotesque_800ExtraBold', displayB: 'Bricol
 const DUSK: [string, string][] = [['#FF6B5B', '#7A3BFF'], ['#FFB547', '#FF6B5B'], ['#6FB6FF', '#B79CFF'], ['#5CE0C0', '#2A6BFF'], ['#FF7EB6', '#FFB547'], ['#B79CFF', '#FF7EB6'], ['#6FB6FF', '#5CE0C0'], ['#FF6B5B', '#FFB547']];
 export const duskPair = (seed: string) => DUSK[hash(seed) % DUSK.length];
 /** The same two colours sunk into the background, for large surfaces (cards, tiles, covers) that would glare at full strength. */
-const sink = (hex: string, keep: number) => '#' + [1, 3, 5].map((i) => Math.round(parseInt(hex.slice(i, i + 2), 16) * keep + parseInt((isTV ? ['15', '10', '1E'] : ['1B', '0F', '26'])[(i - 1) / 2], 16) * (1 - keep)).toString(16).padStart(2, '0')).join('');
+export const sink = (hex: string, keep: number) => '#' + [1, 3, 5].map((i) => Math.round(parseInt(hex.slice(i, i + 2), 16) * keep + parseInt((isTV ? ['15', '10', '1E'] : ['1B', '0F', '26'])[(i - 1) / 2], 16) * (1 - keep)).toString(16).padStart(2, '0')).join('');
 export const softPair = (seed: string, keep = 0.45): [string, string] => { const [a, b] = duskPair(seed); return [sink(a, keep), sink(b, keep * 0.7)]; };
 const NATIVE = Platform.OS !== 'web';
 export const useWide = () => useWindowDimensions().width >= 900;

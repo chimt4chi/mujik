@@ -4,7 +4,7 @@ import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AutoUpdate } from './src/updates';
 import { Login } from './src/Login';
-import { useAuth, userLabel } from './src/auth';
+import { signOut, useAuth, userLabel } from './src/auth';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useFonts } from 'expo-font';
@@ -614,7 +614,7 @@ function Shell() {
     return (
       <Screen>
         <StatusBar style="light" />
-        <Onboarding initial={prefs} onDone={finish} onSkip={() => finish(prefs || { languages: [], genres: [], artists: [] })} />
+        <Onboarding initial={prefs} first={prefs === null} onDone={finish} onSkip={() => finish({ languages: [], genres: [], artists: [] })} onBack={() => { if (prefs === null) void signOut(); else setEditing(false); }} />
         {get && <GetApp onClose={() => setGet(false)} />}
       </Screen>
     );
