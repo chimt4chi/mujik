@@ -2,6 +2,7 @@
  * Over-the-air updates (native): looked for when the app opens or comes back to the front, and fetched without a word.
  * A silent one says nothing and runs from the next start. A normal one, which the owner wants listeners to know about, opens a window
  * with what is new and a button to restart. Which it is comes with the update (updates.json, scripts/build-ota.mjs).
+ * On a television every update is silent: no window ever opens by itself there, a new APK is offered in its settings only.
  */
 import React, { useEffect, useRef, useSyncExternalStore } from 'react';
 import { AppState, Linking, Platform } from 'react-native';
@@ -10,6 +11,7 @@ import * as Updates from 'expo-updates';
 import { isAfter, newsSince } from './changelog';
 import { newestRelease } from './release';
 import { restart } from './restart';
+import { isTV } from './tv';
 import { useStore } from './store';
 import { UpdateModal } from './UpdateModal';
 
@@ -67,6 +69,7 @@ let arrived: Arrived | null = null;
 const tell = (a: Arrived | null) => { arrived = a; watching.forEach((f) => f()); };
 /** What listeners are told about this update, or null when it is a silent one. */
 function announced(manifest: unknown): Arrived | null {
+  if (isTV) return null;
   const m = manifest as { id?: string; extra?: { mujik?: { version?: string; announce?: string; changes?: string } } } | undefined, about = m?.extra?.mujik;
   // also when the update they missed was a normal one and only the newest is silent
   if (!about?.version || !about.announce || !isAfter(about.announce, running)) return null;
@@ -123,7 +126,7 @@ export function AutoUpdate() {
       busy = true;
       try {
         // a new APK first: it is asked about once per run; failing to reach GitHub must not stop the check below
-        const apk = await newerApk().catch(() => null);
+        const apk = isTV ? null : await newerApk().catch(() => null);
         if (apk) {
           if (offered !== apk.build) { offered = apk.build; offer(apk); }
           busy = false;

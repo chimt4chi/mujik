@@ -3,6 +3,11 @@
 Written for listeners: the update window in the app shows these lines (src/changelog.ts). New lines go under a heading `## Next`,
 which gets its version number when it is committed (scripts/bump-version.mjs). Short sentences, the most interesting one first.
 
+## 1.1.130
+
+- The new look is on TVs too, with larger covers and tidier settings.
+- TVs update by themselves, without asking.
+
 ## 1.1.128
 
 - Search answers sooner when you have typed the whole name.
