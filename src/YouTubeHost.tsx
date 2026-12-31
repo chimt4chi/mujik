@@ -3,6 +3,7 @@ import { Animated, Platform, TurboModuleRegistry, View } from 'react-native';
 import { VIDEO_CROP, useVideoOpen, useVideoReady, useVideoRect, videoScroll } from './video';
 import { WebView as RNWebView } from 'react-native-webview';
 
+import { whenQuiet } from './quiet';
 import { isTV } from './tv';
 import { yt, type YTCommand } from './yt';
 
@@ -56,6 +57,9 @@ export function YouTubeHost() {
   const [page, setPage] = useState(0);
   // Commands sent before the page has loaded would be lost, and the picked song would never start: they wait here.
   const loaded = useRef(false), waiting = useRef<YTCommand[]>([]);
+  // YouTube's page is the heaviest thing there is. A TV opens it once the rest is on screen, or when a song is picked before that.
+  const [here, setHere] = useState(!isTV);
+  useEffect(() => (here ? undefined : whenQuiet(() => setHere(true), 8000)), [here]);
   const renew = useCallback(() => { loaded.current = false; waiting.current = []; setPage((n) => n + 1); }, []);
   useEffect(() => {
     yt.reset = renew;
@@ -64,7 +68,7 @@ export function YouTubeHost() {
       if (typeof direct?.runScript === 'function') direct.runScript(js); else ref.current?.injectJavaScript(js);
       return true;
     };
-    yt.send = (c) => { if (!yt.run(`run(${JSON.stringify(c)});true;`)) waiting.current.push(c); };
+    yt.send = (c) => { if (c.t === 'load') setHere(true); if (!yt.run(`run(${JSON.stringify(c)});true;`)) waiting.current.push(c); };
     return () => { yt.send = () => {}; yt.reset = () => {}; yt.run = () => false; };
   }, [renew]);
   // Shown in the player when the video is asked for; otherwise see-through. Only styles change, so the song carries on.
@@ -83,7 +87,7 @@ export function YouTubeHost() {
         ? { position: 'absolute', left: at.x, top: at.y - top, width: at.w, height: at.h, borderRadius: isTV ? 0 : 24, overflow: 'hidden', backgroundColor: '#000', transform: [{ translateY: scrolled }] }
         : { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, transform: [{ translateY: 0 }] }}>
       <View style={{ position: 'absolute', left: 0, right: 0, top: placed ? -VIDEO_CROP : 0, bottom: placed ? -VIDEO_CROP : 0 }}>
-      <WebView
+      {here && <WebView
         key={page}
         ref={ref}
         source={{ html: HTML, baseUrl: ORIGIN }}
@@ -102,7 +106,7 @@ export function YouTubeHost() {
         }}
         // Android shut the page down, usually to free memory. It never comes back by itself.
         onRenderProcessGone={() => { renew(); yt.onEvent({ gone: true }); }}
-      />
+      />}
       </View>
       </Animated.View>
     </View>

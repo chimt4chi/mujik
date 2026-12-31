@@ -3,6 +3,10 @@
 Written for listeners: the update window in the app shows these lines (src/changelog.ts). New lines go under a heading `## Next`,
 which gets its version number when it is committed (scripts/bump-version.mjs). Short sentences, the most interesting one first.
 
+## 1.1.131
+
+- Much lighter on TVs: the remote responds faster, playing music takes far less work, and the opening is shorter.
+
 ## 1.1.130
 
 - The new look is on TVs too, with larger covers and tidier settings.

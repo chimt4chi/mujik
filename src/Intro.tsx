@@ -30,11 +30,19 @@ export function Intro() {
   const [ring, setRing] = useState(false);
   useEffect(() => {
     if (!on) return;
-    const timers = [setTimeout(() => setRing(true), 260), setTimeout(() => setOn(false), 2600)];
+    const timers = [setTimeout(() => setRing(true), 260), setTimeout(() => setOn(false), isTV ? 1500 : 2600)];
     return () => timers.forEach(clearTimeout);
   }, [on]);
   const u = isTV ? d(130) / 100 : 1, mark = 92 * u;
   const word = { color: C.dim, fontSize: 17 * u, fontWeight: '600' as const };
+  // a TV is busy with its first page: everything is there at once, and for a shorter time
+  if (isTV) return !on ? null : (
+    <View style={[StyleSheet.absoluteFill, { zIndex: 100, elevation: 100, backgroundColor: C.bg, alignItems: 'center', justifyContent: 'center' }]}>
+      <AppMark size={mark} />
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 * u, marginTop: 34 * u }}><Text style={word}>developed with</Text><Icon name="heart" size={20 * u} color={C.green} /><Text style={word}>by</Text></View>
+      <Text style={{ fontSize: 58 * u, lineHeight: 70 * u, fontFamily: F.display, letterSpacing: -1.5 * u, marginTop: 2 * u }}>{NAME.map((c, i) => <Text key={i} style={{ color: sky(i / (NAME.length - 1)) }}>{c}</Text>)}</Text>
+    </View>
+  );
   return (
     <Show on={on} scale={1.06} ms={620} style={[StyleSheet.absoluteFill, { zIndex: 100, elevation: 100 }]}>
       <Pressable accessibilityLabel="Developed with love by Rohit" focusable={false} onPress={() => setOn(false)} style={{ flex: 1, backgroundColor: C.bg, alignItems: 'center', justifyContent: 'center' }}>
