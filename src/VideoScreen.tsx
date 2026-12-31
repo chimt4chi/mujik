@@ -36,7 +36,7 @@ export function VideoScreen() {
     return () => { watch.disconnect(); window.removeEventListener('resize', measure); setVideoRect(null); };
   }, []);
   return (
-    <View style={[StyleSheet.absoluteFill, { zIndex: 6, backgroundColor: C.bg, padding: 16, gap: 12 }]}>
+    <View style={[StyleSheet.absoluteFill, { zIndex: 6, backgroundColor: C.bg, padding: 16, gap: 12, borderRadius: 38, overflow: 'hidden' }]}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
         <View style={{ flex: 1, minWidth: 0 }}>
           <Text numberOfLines={1} style={{ color: C.text, fontSize: 24, fontFamily: F.display, letterSpacing: -0.6 }}>{current?.title}</Text>

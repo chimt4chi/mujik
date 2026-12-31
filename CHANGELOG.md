@@ -3,6 +3,12 @@
 Written for listeners: the update window in the app shows these lines (src/changelog.ts). New lines go under a heading `## Next`,
 which gets its version number when it is committed (scripts/bump-version.mjs). Short sentences, the most interesting one first.
 
+## 1.1.120
+
+- A new look: frosted glass for the tabs, the player and search, with bolder colours and larger covers.
+- The home page has a mix made for you today, and shows songs in your languages and genres with one tap.
+- Lyrics, Queue and Devices have their own buttons under the player.
+
 ## 1.1.119
 
 - Search answers sooner: it starts looking as soon as you pause typing.

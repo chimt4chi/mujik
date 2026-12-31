@@ -1,22 +1,23 @@
 /** The phone player: the mini player above the tabs, the full-screen player it opens into, and the queue. */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Animated, Easing, Modal, PanResponder, Platform, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { Animated, Easing, Image, Modal, PanResponder, Platform, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ArtistInfo, Credit, Track, artistCredits, artistInfo } from './api';
 import { pushBack } from './back';
 import { DevicesButton } from './connect';
+import { artAt } from './art';
+import { Glass, glass } from './glass';
 import { Icon } from './icon';
 import { Loader } from './loading';
-import { Enter, Melt, justSwiped, useSwipe } from './motion';
-import { shown } from './position';
-import { ShareButton } from './ShareSheet';
+import { Enter, Melt, Press, justSwiped, useSwipe } from './motion';
+import { shown, usePosition } from './position';
 import { usePick, useStore } from './store';
 import { after } from './timers';
 import { setPlayerOpen, setVideoRect, usePlayerOpen, useVideoOpen, useVideoReady, videoScroll } from './video';
 import {
-  Art, ArtistLinks, C, EmptyState, F, Heart, IconBtn, LyricsModal, MoreButton, QueueRow, QueueSearch, PlayButton, PlayerControls, SeekRow, VideoButton,
-  s, softPair, tint, useArtistPhoto, useLyrics,
+  Art, ArtistLinks, C, EmptyState, F, Heart, IconBtn, LyricsModal, MoreButton, QueueRow, QueueSearch, PlayButton, PlayerControls, IconName,
+  s, softPair, useArtistPhoto, useLyrics,
   RefreshQueue,
 } from './ui';
 
@@ -33,29 +34,40 @@ export function MiniPlayer() {
   const turn = useTurn();
   const open = usePlayerOpen();
   const swipe = useSwipe({ left: next, right: prev });
-  if (!current) return !!message ? <Enter key={message}><Text style={s.toast}>{message}</Text></Enter> : null;
+  // above the player, without taking room: the page behind must not move for it
+  const toast = !!message && !open && <View pointerEvents="none" style={{ position: 'absolute', left: 16, right: 16, bottom: '100%', alignItems: 'center' }}><Enter key={message} scale={0.94}><Text style={s.toast} numberOfLines={1}>{message}</Text></Enter></View>;
+  if (!current) return <View>{toast}</View>;
   return (
     <Enter y={80} ms={460}>
-      {!!message && !open && <Enter key={message} scale={0.94}><Text style={s.toast} numberOfLines={1}>{message}</Text></Enter>}
+      {toast}
       {/* around the button, not in it: a touch the button has taken is only ever offered to what surrounds it */}
       <View {...swipe.handlers} style={{ touchAction: 'pan-y' } as object}>
-      <Pressable accessibilityLabel="Open player" onPress={() => { if (!justSwiped()) setPlayerOpen(true); }} style={[s.mini, { backgroundColor: '#2B2142', overflow: 'hidden' }]}>
-        <View pointerEvents="none" style={{ position: 'absolute', left: -40, top: -40, width: 140, height: 140, borderRadius: 70, backgroundColor: tint(current.title), opacity: 0.2 }} />
+      <Pressable accessibilityLabel="Open player" onPress={() => { if (!justSwiped()) setPlayerOpen(true); }} style={[glass, s.mini, { overflow: 'hidden' }]}>
         <View style={{ flexDirection: 'row', alignItems: 'center' }}>
           <Animated.View style={{ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 12, transform: [{ translateX: swipe.x }] }}>
-            <Enter key={'c' + current.id} off={!turn} x={turn * 26} y={0}><Art uri={current.art} seed={current.title} by={current.artist} size={46} radius={12} /></Enter>
+            <Enter key={'c' + current.id} off={!turn} x={turn * 26} y={0}><Art uri={current.art} seed={current.title} by={current.artist} size={48} radius={16} /></Enter>
             <Enter key={current.id} off={!turn} x={turn * 26} y={0} delay={40} style={{ flex: 1, minWidth: 0 }}>
               <Text numberOfLines={1} style={s.title}>{current.title}</Text>
               <Text numberOfLines={1} style={s.sub}>{current.artist}</Text>
             </Enter>
           </Animated.View>
           <Heart key={'h' + current.id} t={current} size={22} color={C.text} />
-          <View style={{ marginLeft: 4, marginRight: 2 }}><PlayButton size={42} /></View>
+          <View style={{ marginLeft: 4, marginRight: 2 }}><PlayButton size={48} /></View>
         </View>
-        <SeekRow small />
+        <Progress />
       </Pressable>
       </View>
     </Enter>
+  );
+}
+
+/** How far the song is, as a thin line along the bottom of the mini player. */
+function Progress() {
+  const duration = usePick((s) => s.duration), position = usePosition();
+  return (
+    <View pointerEvents="none" style={{ position: 'absolute', left: 26, right: 26, bottom: 2, height: 2, borderRadius: 1, backgroundColor: 'rgba(255,255,255,0.18)' }}>
+      <View style={{ width: `${duration > 0 ? Math.min(100, (position / duration) * 100) : 0}%`, height: 2, borderRadius: 1, backgroundColor: C.wave }} />
+    </View>
   );
 }
 
@@ -98,7 +110,7 @@ function Toast({ bottom }: { bottom: number }) {
 
 /* ---------- Full-screen player ---------- */
 function NowPlaying({ settled, onClose }: { /** it has finished sliding in */ settled: boolean; onClose: () => void }) {
-  const { current, playing, preview, requestOpen, next, prev } = useStore('current', 'playing', 'preview', 'requestOpen', 'next', 'prev');
+  const { current, playing, preview, requestOpen, next, prev, hasVideo, videoOn, showVideo } = useStore('current', 'playing', 'preview', 'requestOpen', 'next', 'prev', 'hasVideo', 'videoOn', 'showVideo');
   const turn = useTurn();
   const { width, height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
@@ -108,12 +120,12 @@ function NowPlaying({ settled, onClose }: { /** it has finished sliding in */ se
   const cover = useSwipe({ left: next, right: prev });
   const video = useVideoOpen();
   const ready = useVideoReady();
-  const inner = Math.min(width, 520) - 48;
-  const header = 56;
+  const inner = Math.min(width, 520) - 32;
+  const header = 64;
   // the controls fill the screen except for a strip at the bottom, where the first card shows that there is more below
   const first = Math.max(520, height - insets.top - insets.bottom - header - 56);
   // The video takes the cover's place, and the place keeps its size, so nothing else on the page moves. YouTube needs at least 200.
-  const art = Math.max(204, Math.min(inner, first - 316));
+  const art = Math.max(204, Math.min(inner - 34, first - 366));
   const vw = Math.min(width, 520, (art * 16) / 9), vh = Math.max(200, (vw * 9) / 16);
   const top = insets.top + header;
   useEffect(() => {
@@ -133,40 +145,41 @@ function NowPlaying({ settled, onClose }: { /** it has finished sliding in */ se
   const openArtist = (c: Credit) => { onClose(); requestOpen('artist', current, c); };
   return (
     <Melt colors={softPair(current.title, 0.5)} style={{ flex: 1 }}>
-      <LinearGradient pointerEvents="none" colors={['rgba(21,16,30,0)', C.bg]} locations={[0.1, 0.8]} style={StyleSheet.absoluteFill} />
-      <View {...dismiss.handlers} style={{ marginTop: insets.top, height: header, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center' }}>
-        <IconBtn name="chevron-down" size={28} color={C.text} onPress={onClose} />
+      {/* the cover itself, out of focus, behind everything */}
+      {!!current.art && <Enter key={'b' + current.id} y={0} ms={700} style={[StyleSheet.absoluteFill, { overflow: 'hidden' }]}><Image source={{ uri: artAt(current.art, 120) }} blurRadius={Platform.OS === 'web' ? 46 : 14} resizeMode="cover" style={{ position: 'absolute', left: -60, right: -60, top: -60, bottom: -60 }} /></Enter>}
+      <LinearGradient pointerEvents="none" colors={['rgba(35,8,30,0.28)', 'rgba(35,8,30,0.6)', 'rgba(28,7,28,0.92)']} locations={[0, 0.55, 1]} style={StyleSheet.absoluteFill} />
+      <View {...dismiss.handlers} style={{ marginTop: insets.top, height: header, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+        <Glass style={st.round}><IconBtn name="chevron-down" label="Close the player" size={24} color={C.text} onPress={onClose} /></Glass>
         <View style={{ flex: 1, minWidth: 0, alignItems: 'center' }}>
-          <Text style={{ color: 'rgba(247,241,255,0.65)', fontWeight: '800', fontSize: 11, letterSpacing: 1.2 }}>NOW PLAYING</Text>
-          {!!current.album && <Text numberOfLines={1} style={{ color: C.text, fontWeight: '700', fontSize: 13, marginTop: 2 }}>{current.album}</Text>}
+          <Text numberOfLines={1} style={{ color: C.text, fontWeight: '600', fontSize: 15 }}>{current.album || 'Playing now'}</Text>
         </View>
-        <MoreButton t={current} size={24} color={C.text} nowPlaying />
+        <Glass style={st.round}><MoreButton t={current} size={24} color={C.text} nowPlaying /></Glass>
       </View>
       <Animated.ScrollView onScroll={Animated.event([{ nativeEvent: { contentOffset: { y: videoScroll } } }], { useNativeDriver: Platform.OS !== 'web' })} scrollEventThrottle={16}
         showsVerticalScrollIndicator={false} contentContainerStyle={{ alignItems: 'center', paddingBottom: insets.bottom + 24 }}>
         <View style={{ width: inner, minHeight: first, justifyContent: 'space-between' }}>
-          <Animated.View {...cover.handlers} style={[video && ready ? null : s.artShadow, { alignSelf: 'center', marginTop: 8, borderRadius: 24, transform: [{ translateX: cover.x }, { scale: size }], touchAction: 'pan-y' } as object]}>
-            <Jump><View style={{ opacity: video && ready ? 0 : 1 }}><Enter key={current.id} off={!turn} x={turn * 90} y={0} scale={0.9} ms={460}><Art uri={current.art} seed={current.title} by={current.artist} size={art} radius={24} /></Enter></View></Jump>
-            {video && !ready && playing && <View style={[StyleSheet.absoluteFill, { alignItems: 'center', justifyContent: 'center', borderRadius: 24, backgroundColor: 'rgba(21,16,30,0.45)' }]}><Loader size={40} /></View>}
+          <Animated.View {...cover.handlers} style={[video && ready ? null : s.artShadow, { alignSelf: 'center', marginTop: 8, borderRadius: 44, transform: [{ translateX: cover.x }, { scale: size }], touchAction: 'pan-y' } as object]}>
+            <Jump><View style={{ opacity: video && ready ? 0 : 1 }}><Enter key={current.id} off={!turn} x={turn * 90} y={0} scale={0.9} ms={460}><Art uri={current.art} seed={current.title} by={current.artist} size={art} radius={44} /></Enter></View></Jump>
+            {video && !ready && playing && <View style={[StyleSheet.absoluteFill, { alignItems: 'center', justifyContent: 'center', borderRadius: 44, backgroundColor: 'rgba(27,15,38,0.45)' }]}><Loader size={40} /></View>}
           </Animated.View>
           <LiveLines key={current.id} onOpen={() => setLyrics(true)} />
           <View>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <Glass style={{ borderRadius: 36, paddingHorizontal: 18, paddingTop: 18, paddingBottom: 14 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
               <Enter key={current.id} off={!turn} x={turn * 40} y={0} delay={60} style={{ flex: 1, minWidth: 0 }}>
-                <Text numberOfLines={1} style={{ color: C.text, fontSize: 26, fontFamily: F.display, letterSpacing: -0.6 }}>{current.title}</Text>
-                <View style={{ marginTop: 2 }}><ArtistLinks t={current} style={{ color: C.dim, fontSize: 16 }} onOpen={openArtist} /></View>
+                <Text numberOfLines={1} style={{ color: C.text, fontSize: 25, lineHeight: 30, fontFamily: F.display, letterSpacing: -0.6 }}>{current.title}</Text>
+                <View style={{ marginTop: 2 }}><ArtistLinks t={current} style={{ color: '#F6E6EE', fontSize: 15 }} onOpen={openArtist} /></View>
               </Enter>
               {preview && <Text style={s.tag}>PREVIEW</Text>}
-              <Heart key={'h' + current.id} t={current} size={28} color={C.text} />
+              <Heart key={'h' + current.id} t={current} size={24} color={C.text} box />
             </View>
-            <View style={{ marginTop: 14 }}><PlayerControls /></View>
-            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 10, marginBottom: 14, marginHorizontal: -8 }}>
-              <DevicesButton size={22} />
-              <View style={{ flexDirection: 'row', gap: 12 }}>
-                <VideoButton size={22} />
-                <ShareButton t={current} size={21} />
-                <IconBtn name="list" size={22} onPress={() => setQueue(true)} />
-              </View>
+            <View style={{ marginTop: 10 }}><PlayerControls /></View>
+            </Glass>
+            <View style={{ flexDirection: 'row', gap: 8, marginTop: 12, marginBottom: 14 }}>
+              <Tonal icon="reader-outline" label="Lyrics" onPress={() => setLyrics(true)} />
+              <Tonal icon="list" label="Queue" onPress={() => setQueue(true)} />
+              <DevicesButton tonal={(press, on) => <Tonal icon="phone-portrait-outline" label="Devices" on={on} onPress={press} />} />
+              {hasVideo && <Tonal icon="videocam-outline" label="Video" short on={videoOn} onPress={() => showVideo(!videoOn)} />}
             </View>
           </View>
         </View>
@@ -182,6 +195,17 @@ function NowPlaying({ settled, onClose }: { /** it has finished sliding in */ se
     </Melt>
   );
 }
+
+/** One of the buttons under the player. */
+function Tonal({ icon, label, onPress, on, short }: { icon: IconName; label: string; onPress: () => void; on?: boolean; /** only the picture */ short?: boolean }) {
+  return (
+    <Press accessibilityRole="button" accessibilityLabel={label} onPress={onPress} style={({ hovered }) => ({ flex: short ? undefined : 1, width: short ? 48 : undefined, height: 48, borderRadius: 16, flexDirection: 'row', gap: 8, alignItems: 'center', justifyContent: 'center', backgroundColor: on ? C.amber : hovered ? '#5C2048' : '#4A1638' })}>
+      <Icon name={icon} size={20} color={on ? C.onAmber : '#FFE9E2'} />
+      {!short && <Text numberOfLines={1} style={{ color: on ? C.onAmber : '#FFE9E2', fontSize: 14, fontWeight: '600' }}>{label}</Text>}
+    </Press>
+  );
+}
+const st = StyleSheet.create({ round: { width: 48, height: 48, borderRadius: 24, alignItems: 'center', justifyContent: 'center' } });
 
 const STEP = 10;
 /** Two quick taps on the left or right half of the cover go 10 seconds back or on; every further tap 10 more. */
@@ -233,8 +257,8 @@ function LiveLines({ onOpen }: { onOpen: () => void }) {
       {lines.length > 0 && room >= 40 && (
         <Pressable accessibilityLabel="Show lyrics" onPress={onOpen}>
           <Animated.View style={{ gap: 4, opacity: fade, transform: [{ translateY: fade.interpolate({ inputRange: [0, 1], outputRange: [8, 0] }) }] }}>
-            <Text numberOfLines={room >= 92 ? 2 : 1} style={{ color: C.text, fontSize: 19, lineHeight: 26, fontFamily: F.displayB, letterSpacing: -0.3 }}>{now}</Text>
-            {!!then && room >= 66 && <Text numberOfLines={1} style={{ color: 'rgba(247,241,255,0.5)', fontSize: 16, lineHeight: 23, fontFamily: F.displayB, letterSpacing: -0.2 }}>{then}</Text>}
+            <Text numberOfLines={room >= 92 ? 2 : 1} style={{ color: C.text, fontSize: 22, lineHeight: 28, fontFamily: F.displayB, letterSpacing: -0.4 }}>{now}</Text>
+            {!!then && room >= 66 && <Text numberOfLines={1} style={{ color: 'rgba(255,255,255,0.72)', fontSize: 17, lineHeight: 24, fontFamily: F.displayB, letterSpacing: -0.2 }}>{then}</Text>}
           </Animated.View>
         </Pressable>
       )}
@@ -253,7 +277,7 @@ function LyricsCard({ onOpen }: { onOpen: () => void }) {
   if (!shown.length) return null;
   return (
     <Pressable accessibilityLabel="Show lyrics" onPress={onOpen}>
-      <LinearGradient colors={softPair(current.title, 0.6)} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ borderRadius: 24, padding: 20, gap: 10 }}>
+      <LinearGradient colors={softPair(current.title, 0.6)} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ borderRadius: 32, padding: 20, gap: 10 }}>
         <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
           <CardTitle>Lyrics</CardTitle>
           <Icon name="expand-outline" size={18} color={C.text} />
@@ -269,7 +293,7 @@ function UpNextCard() {
   const { queue, index, playList } = useStore('queue', 'index', 'playList');
   const coming = queue.slice(index + 1, index + 4);
   return (
-    <View style={{ borderRadius: 24, paddingVertical: 16, backgroundColor: C.card }}>
+    <View style={{ borderRadius: 32, paddingVertical: 16, backgroundColor: 'rgba(51,32,63,0.92)' }}>
       <View style={{ paddingHorizontal: 20, marginBottom: 4 }}><CardTitle>Up next</CardTitle></View>
       {coming.length === 0 && <Text style={[s.sub, { paddingHorizontal: 20, paddingVertical: 8 }]}>Finding songs you might like…</Text>}
       {coming.map((t, i) => <QueueRow key={t.id + i} t={t} active={false} playing={false} onPress={() => playList(queue, index + 1 + i)} right={<MoreButton t={t} />} />)}
@@ -288,7 +312,7 @@ function ArtistAbout({ t, onOpen }: { t: Track; onOpen: (c: Credit) => void }) {
   }, [c.id, c.name]);
   if (!c.name) return null;
   return (
-    <Pressable accessibilityLabel={`About ${c.name}`} onPress={() => onOpen(c)} style={{ flexDirection: 'row', gap: 16, borderRadius: 24, padding: 20, backgroundColor: C.card }}>
+    <Pressable accessibilityLabel={`About ${c.name}`} onPress={() => onOpen(c)} style={{ flexDirection: 'row', gap: 16, borderRadius: 32, padding: 20, backgroundColor: 'rgba(51,32,63,0.92)' }}>
       <Art uri={photo} seed={c.name} size={84} round />
       <View style={{ flex: 1, minWidth: 0 }}>
         <Text style={[s.sub, { marginTop: 0, fontWeight: '700' }]}>About the artist</Text>

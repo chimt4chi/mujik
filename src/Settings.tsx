@@ -7,6 +7,7 @@ import { openLegal } from './Legal';
 import { LOOKS, LOOK_KEYS, Look, setLook, useLook } from './looks';
 import { Weights } from './meaning';
 import { SungLine } from './sung';
+import { useFloor } from './glass';
 import { C, F, IconName, Signature, Toggle } from './ui';
 import { checkNow, updateLabel } from './updates';
 import { setVideosOn, useVideosOn } from './video';
@@ -15,14 +16,14 @@ function Group({ title, children }: { title: string; children: React.ReactNode }
   return (
     <View style={{ marginTop: 26 }}>
       <Text accessibilityRole="header" style={{ color: C.text, fontSize: 19, fontFamily: F.displayB, marginBottom: 10, marginLeft: 6 }}>{title}</Text>
-      <View style={{ backgroundColor: C.card, borderRadius: 24, padding: 6 }}>{children}</View>
+      <View style={{ backgroundColor: C.row, borderRadius: 28, padding: 6 }}>{children}</View>
     </View>
   );
 }
 function Item({ icon, label, about, toggle, onPress }: { icon: IconName; label: string; about?: string; /** a switch, and how it stands */ toggle?: boolean; onPress: () => void }) {
   return (
     <Pressable accessibilityRole={toggle === undefined ? 'button' : 'switch'} aria-checked={toggle} accessibilityLabel={label} onPress={onPress}
-      style={({ pressed, hovered }: any) => ({ flexDirection: 'row', alignItems: 'center', gap: 16, minHeight: 60, paddingHorizontal: 14, paddingVertical: 10, borderRadius: 18, backgroundColor: pressed || hovered ? 'rgba(247,241,255,0.07)' : 'transparent' })}>
+      style={({ pressed, hovered }: any) => ({ flexDirection: 'row', alignItems: 'center', gap: 16, minHeight: 60, paddingHorizontal: 14, paddingVertical: 10, borderRadius: 22, backgroundColor: pressed || hovered ? 'rgba(247,241,255,0.07)' : 'transparent' })}>
       <Icon name={icon} size={22} color={C.dim} />
       <View style={{ flex: 1, minWidth: 0 }}>
         <Text style={{ color: C.text, fontSize: 16, fontWeight: '700' }}>{label}</Text>
@@ -55,13 +56,13 @@ function LookChoice({ k, on }: { k: Look; on: boolean }) {
 }
 
 export function Settings({ version, wide, notify, onEditTastes, onShortcuts, onBug, onGet }: { version: string; wide: boolean; notify: (m: string) => void; onEditTastes: () => void; onShortcuts: () => void; onBug: () => void; onGet: () => void }) {
-  const { auth } = useAuth(), who = userLabel(auth?.user), videos = useVideosOn(), look = useLook();
+  const { auth } = useAuth(), who = userLabel(auth?.user), videos = useVideosOn(), look = useLook(), floor = useFloor();
   const [checking, setChecking] = useState(false);
   const check = async () => { if (checking) return; setChecking(true); const m = await checkNow(); setChecking(false); notify(m); };
   return (
-    <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 16, paddingTop: wide ? 22 : 4, paddingBottom: 32, width: '100%', maxWidth: 720 }}>
-      <Text accessibilityRole="header" style={{ color: C.text, fontSize: 32, fontFamily: F.display, letterSpacing: -0.6, marginLeft: 4 }}>Settings</Text>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14, marginTop: 18, padding: 16, borderRadius: 24, backgroundColor: C.card }}>
+    <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 16, paddingTop: wide ? 28 : 14, paddingBottom: 32 + floor, width: '100%', maxWidth: 720 }}>
+      <Text accessibilityRole="header" style={{ color: C.text, fontSize: 34, fontFamily: F.display, letterSpacing: -0.6, marginLeft: 4 }}>Settings</Text>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14, marginTop: 18, padding: 16, borderRadius: 32, backgroundColor: C.row }}>
         <View style={{ width: 48, height: 48, borderRadius: 24, backgroundColor: C.green, alignItems: 'center', justifyContent: 'center' }}>
           <Text style={{ color: '#1A0F14', fontSize: 20, fontFamily: F.display }}>{(who[0] || 'M').toUpperCase()}</Text>
         </View>
@@ -69,7 +70,7 @@ export function Settings({ version, wide, notify, onEditTastes, onShortcuts, onB
           <Text style={{ color: C.dim, fontSize: 13 }}>Signed in as</Text>
           <Text numberOfLines={1} style={{ color: C.text, fontSize: 17, fontWeight: '700', marginTop: 1 }}>{who}</Text>
         </View>
-        <Pressable accessibilityRole="button" onPress={() => { void signOut(); }} style={({ pressed, hovered }: any) => ({ minHeight: 44, justifyContent: 'center', paddingHorizontal: 18, borderRadius: 999, backgroundColor: hovered || pressed ? 'rgba(247,241,255,0.16)' : 'rgba(247,241,255,0.09)' })}>
+        <Pressable accessibilityRole="button" onPress={() => { void signOut(); }} style={({ pressed, hovered }: any) => ({ minHeight: 44, justifyContent: 'center', paddingHorizontal: 18, borderRadius: 14, backgroundColor: hovered || pressed ? 'rgba(247,241,255,0.16)' : 'rgba(247,241,255,0.09)' })}>
           <Text style={{ color: C.text, fontSize: 14, fontWeight: '700' }}>Sign out</Text>
         </Pressable>
       </View>
