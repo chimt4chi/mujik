@@ -1232,11 +1232,12 @@ function LyricsOptions({ scripts, script, to, onClose }: { scripts: Script[]; sc
     </Modal>
   );
 }
+const ON_AMBER = '#2A1A00';
 /** The lyrics themselves. Desktop shows this in place of the page content (the real player bar stays below); mobile wraps it in a modal. */
 export function LyricsView({ onClose, withControls, fullscreen, onToggleFull }: { onClose: () => void; withControls?: boolean; fullscreen?: boolean; onToggleFull?: () => void }) {
   const { current, seek } = useStore('current', 'seek');
   const { data, failed, lines, offset, nudgeKey, active, refresh, scripts, script, written } = useLyrics();
-  const { to, weights, meaning, state, same } = useMeaning(written);
+  const { to, weights, meaning, state, same, again } = useMeaning(written);
   const pace = useMemo(() => paceOf(lines), [lines]);
   const { scroll, follow, hands } = useFollow(current?.id);
   const [asking, setAsking] = useState(false); // which language
@@ -1299,11 +1300,24 @@ export function LyricsView({ onClose, withControls, fullscreen, onToggleFull }: 
       </View>
       <View style={{ flex: 1, minHeight: 0 }}>
         <Drift colors={[c1, c2]} />
-        {!!data && lines.length > 0 && !!to && (state === 'loading' || state === 'failed' || same) && (
+        {!!data && lines.length > 0 && !!to && same && (
           <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, bottom: 18, zIndex: 2, alignItems: 'center' }}>
-            <Text accessibilityLiveRegion="polite" style={{ color: C.text, fontSize: 13, fontWeight: '600', backgroundColor: 'rgba(31,24,48,0.92)', borderRadius: 999, overflow: 'hidden', paddingHorizontal: 16, paddingVertical: 9 }}>
-              {state === 'loading' ? 'Translating…' : same ? `Already in ${TONGUES[to]}` : 'No translation right now'}
-            </Text>
+            <Text accessibilityLiveRegion="polite" style={{ color: C.text, fontSize: 13, fontWeight: '600', backgroundColor: 'rgba(31,24,48,0.92)', borderRadius: 999, overflow: 'hidden', paddingHorizontal: 16, paddingVertical: 9 }}>{`Already in ${TONGUES[to]}`}</Text>
+          </View>
+        )}
+        {!!data && lines.length > 0 && !!to && (state === 'loading' || state === 'failed') && (
+          <View pointerEvents="box-none" style={{ position: 'absolute', left: 12, right: 12, top: 10, zIndex: 2, alignItems: 'center' }}>
+            <Enter key={state} y={-14} ms={260}>
+              <View accessibilityLiveRegion="polite" style={{ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 52, paddingLeft: 18, paddingRight: state === 'failed' ? 8 : 20, borderRadius: 26, backgroundColor: C.amber, boxShadow: '0 8px 24px rgba(0,0,0,0.35)' }}>
+                {state === 'loading' && <Loader size={22} color={ON_AMBER} />}
+                <Text style={{ color: ON_AMBER, fontSize: 15, fontWeight: '800', flexShrink: 1 }}>{state === 'loading' ? `Translating to ${TONGUES[to]}…` : 'Couldn’t translate this song'}</Text>
+                {state === 'failed' && (
+                  <Pressable accessibilityRole="button" accessibilityLabel="Try the translation again" onPress={again} style={({ pressed }) => ({ height: 38, justifyContent: 'center', paddingHorizontal: 16, borderRadius: 19, backgroundColor: ON_AMBER, opacity: pressed ? 0.7 : 1 })}>
+                    <Text style={{ color: C.amber, fontSize: 14, fontWeight: '800' }}>Try again</Text>
+                  </Pressable>
+                )}
+              </View>
+            </Enter>
           </View>
         )}
         {failed ? <EmptyState icon="reader-outline" title="Couldn’t load the lyrics" text="Check your connection. Trying again…" /> : data === undefined ? <LinesGhost />

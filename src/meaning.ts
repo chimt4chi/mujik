@@ -56,10 +56,14 @@ function ask(key: string, lines: string[], to: string): Promise<void> {
     p = (async () => {
       const mine = (await keptNotes()).find(([k]) => k === key)?.[1];
       if (mine?.length === lines.length) { here.set(key, { notes: mine }); return; }
-      const ctl = new AbortController(), done = after(30_000, () => ctl.abort());
-      try {
+      const ctl = new AbortController(), done = after(45_000, () => ctl.abort());
+      const once = async (): Promise<Answer> => {
         const r = await authFetch('/api/lyrics/notes', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ lines, to }), signal: ctl.signal });
-        const a: Answer = r.ok ? await r.json() : { down: true };
+        return r.ok ? r.json() : { down: true };
+      };
+      try {
+        let a = await once().catch((e): Answer => { if (ctl.signal.aborted) throw e; return { down: true }; });
+        if (to && !a.notes && !a.off && !a.busy) { await new Promise<void>((next) => { after(2500, next); }); a = await once(); } // it often works the second time
         here.set(key, a.notes?.length === lines.length ? a : { ...a, notes: undefined });
         if (a.notes?.length === lines.length && !a.part) {
           const all: [string, Notes][] = [[key, a.notes], ...(await keptNotes()).filter(([k]) => k !== key)].slice(0, KEPT) as [string, Notes][];
@@ -75,9 +79,9 @@ function ask(key: string, lines: string[], to: string): Promise<void> {
 /** A short name for a text. */
 const nameOf = (lines: string[]) => { let a = 5381, b = 52711; for (const ch of lines.join('\n')) { const c = ch.codePointAt(0)!; a = (a * 33) ^ c; b = (b * 31) ^ c; } return `${(a >>> 0).toString(36)}${(b >>> 0).toString(36)}`; };
 
-/** One kind of notes for these lines, by line. Asked for again when the page is opened anew after a failure. */
-function useNotes(lines: string[], to: string | null): { by: Map<string, string | Weights | null> | null; state: 'ready' | 'loading' | 'failed' } {
-  const [, bump] = useState(0);
+/** One kind of notes for these lines, by line. Asked for again when the page is opened anew after a failure, and by `again`. */
+function useNotes(lines: string[], to: string | null): { by: Map<string, string | Weights | null> | null; state: 'ready' | 'loading' | 'failed'; again: () => void } {
+  const [, bump] = useState(0), [tries, setTries] = useState(0);
   const key = useMemo(() => (lines.length && to !== null ? `${to}|${nameOf(lines)}` : ''), [lines, to]);
   useEffect(() => {
     if (!key || to === null || here.get(key)?.notes) return;
@@ -85,10 +89,11 @@ function useNotes(lines: string[], to: string | null): { by: Map<string, string 
     // songs that are only skipped past are not asked about
     const cancel = after(500, () => { void ask(key, lines, to).then(() => { if (live) bump((n) => n + 1); }); });
     return () => { live = false; cancel(); if (!here.get(key)?.notes) here.delete(key); };
-  }, [key, lines, to]);
+  }, [key, lines, to, tries]);
+  const again = () => { here.delete(key); setTries((n) => n + 1); };
   const a = key ? here.get(key) : undefined, notes = a?.notes;
   const by = useMemo(() => (notes ? new Map(lines.map((l, i) => [l, notes[i]])) : null), [notes, lines]);
-  return { by, state: notes ? 'ready' : a ? 'failed' : 'loading' };
+  return { by, state: notes ? 'ready' : a ? 'failed' : 'loading', again };
 }
 /**
  * `lines` as somebody wrote them (not turned into other letters). For each its heavy words, and its meaning in the chosen language.
@@ -101,5 +106,5 @@ export function useMeaning(lines: { text: string }[]) {
   const weights = useMemo(() => lines.map((l) => (heavy.by?.get(l.text.replace(/\s+/g, ' ').trim()) as Weights | null | undefined) ?? usualWeights(l.text)), [lines, heavy.by]);
   const meaning = useMemo(() => (to && told.by ? lines.map((l) => (told.by!.get(l.text.replace(/\s+/g, ' ').trim()) as string | null | undefined) || '') : null), [lines, told.by, to]);
   const same = !!told.by && [...told.by.values()].every((x) => x === '');
-  return { to, weights, meaning, state: !to || !once.length ? ('off' as const) : told.state, same };
+  return { to, weights, meaning, state: !to || !once.length ? ('off' as const) : told.state, same, again: told.again };
 }
