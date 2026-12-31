@@ -9,7 +9,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { Icon } from './icon';
 import { setVideoOpen, useVideoOpen } from './video';
 import { Glass, rowShape, useFloor } from './glass';
-import { openFull, useIdle } from './full';
+import { openFull, useRest } from './full';
 import { Ghost, LinesGhost, Loader } from './loading';
 import { Show, Enter, Pop, Press, Ring, SWIPED, Sparks, Turning, calm, justSwiped, useSwipe } from './motion';
 import { useAt, usePosition } from './position';
@@ -1550,7 +1550,7 @@ export function VideoButton({ size }: { size?: number }) {
 }
 
 /* ---------- Desktop: the player docked along the bottom ---------- */
-/** What is left of the bar while nobody is at the mouse: the song, how far it is, and the button to stop it. */
+/** What is left of the bar while the mouse is elsewhere: the song, how far it is, and the button to stop it. */
 function RestingBar() {
   const { current, duration, next } = useStore('current', 'duration', 'next');
   const position = usePosition();
@@ -1581,14 +1581,14 @@ const REST = { width: 480, height: 70 };
 export function PlayBar() {
   const { current, volume, setVolume, message, preview, requestOpen, lyricsOpen, setLyricsOpen, queueOpen, setQueueOpen } = useStore('current', 'volume', 'setVolume', 'message', 'preview', 'requestOpen', 'lyricsOpen', 'setLyricsOpen', 'queueOpen', 'setQueueOpen');
   const { width } = useWindowDimensions(), beside = width > 1360; // the wave beside the buttons, or under them
-  const rest = useIdle(5000, !!current), [room, setRoom] = useState(0);
+  const [rest, hover] = useRest(4000, !!current), [room, setRoom] = useState(0);
   const ease = calm() ? {} : { transition: 'width 0.5s cubic-bezier(0.22,1,0.36,1), height 0.5s cubic-bezier(0.22,1,0.36,1), border-radius 0.5s' };
   const full = () => { if (current) openFull(() => setLyricsOpen(false)); };
   return (
     // it keeps its height while the bar is small, so that the page behind does not move
     <View pointerEvents="box-none" onLayout={(e) => setRoom(e.nativeEvent.layout.width)} style={{ height: 92, alignItems: 'center', justifyContent: beside ? 'center' : 'flex-start' }}>
     {!!message && <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, bottom: 100, alignItems: 'center' }}><Enter key={message} y={12}><Text numberOfLines={1} style={s.toast}>{message}</Text></Enter></View>}
-    <Glass style={[{ width: rest ? REST.width : '100%', height: rest ? REST.height : 92, borderRadius: rest ? 34 : 38, overflow: 'hidden' }, ease] as object}>
+    <Glass {...hover} style={[{ width: rest ? REST.width : '100%', height: rest ? REST.height : 92, borderRadius: rest ? 34 : 38, overflow: 'hidden' }, ease] as object}>
     {/* laid out for the whole width all the time: it is uncovered, not squeezed */}
     <View aria-hidden={rest} style={[s.bar, { position: 'absolute', left: '50%', top: '50%', marginTop: -47, width: room ? room - 2 : '100%', marginLeft: room ? -(room - 2) / 2 : '-50%', opacity: rest ? 0 : 1, visibility: rest ? 'hidden' : 'visible', ...(calm() ? {} : { transition: rest ? 'opacity 0.3s, visibility 0.3s' : 'opacity 0.3s' /* there for a click at once */ }) } as object]}>
       <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 12, minWidth: 0 }}>

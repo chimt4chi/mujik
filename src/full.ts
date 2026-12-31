@@ -45,3 +45,22 @@ export function useIdle(ms: number, on = true): boolean {
   }, [on, ms]);
   return idle;
 }
+
+/** For something that shrinks once the mouse has been away from it for `ms`, and opens again only when the mouse comes to it (or when
+ * someone starts going through the page with Tab). `on` goes on the thing itself. Never at rest where there is no mouse to watch. */
+export function useRest(ms: number, on: boolean): [boolean, object] {
+  const [rest, setRest] = useState(false), [over, setOver] = useState(false), [tabs, setTabs] = useState(0);
+  useEffect(() => {
+    const d = page();
+    if (!d) return;
+    const tab = (e: KeyboardEvent) => { if (e.key === 'Tab') { setRest(false); setTabs((n) => n + 1); } };
+    d.addEventListener('keydown', tab);
+    return () => d.removeEventListener('keydown', tab);
+  }, []);
+  useEffect(() => {
+    if (!on || over || rest || !page()) return;
+    const timer = setTimeout(() => setRest(true), ms);
+    return () => clearTimeout(timer);
+  }, [on, over, rest, tabs, ms]);
+  return [rest && on, { onMouseEnter: () => { setOver(true); setRest(false); }, onMouseLeave: () => setOver(false) }];
+}
