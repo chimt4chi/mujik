@@ -1267,6 +1267,8 @@ function LyricsOptions({ scripts, script, to, onClose }: { scripts: Script[]; sc
   );
 }
 const ON_AMBER = '#2A1A00';
+/** Browser: lines fade away at the top and bottom of the page, so there is no edge under the header. Elsewhere a shade at the bottom does it. */
+const FADE = Platform.OS === 'web' ? ({ maskImage: 'linear-gradient(transparent, #000 44px, #000 calc(100% - 72px), transparent)' } as object) : undefined;
 /** The lyrics themselves. Desktop shows this in place of the page content (the real player bar stays below); mobile wraps it in a modal. */
 export function LyricsView({ onClose, withControls, fullscreen, onToggleFull }: { onClose: () => void; withControls?: boolean; fullscreen?: boolean; onToggleFull?: () => void }) {
   const { current, seek } = useStore('current', 'seek');
@@ -1275,6 +1277,7 @@ export function LyricsView({ onClose, withControls, fullscreen, onToggleFull }: 
   const pace = useMemo(() => paceOf(lines), [lines]);
   const { scroll, centre, hands, put, release, tall } = useFollow(current?.id, active);
   const [asking, setAsking] = useState(false); // which language
+  const [oneRow, setOneRow] = useState(!withControls); // room for the song and the buttons beside each other
   const [share, setShare] = useState<number | null>(null); // the line a picture is made from
   const opened = useRef(false);
   // on desktop the lyrics take the place of the video; on the phone they open over it and it plays on
@@ -1303,35 +1306,39 @@ export function LyricsView({ onClose, withControls, fullscreen, onToggleFull }: 
   }), [centre, put, release, withControls]);
   if (!current) return null;
   const [c1, c2] = duskPair(current.title);
+  const tools = (
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+      {(scripts.length > 1 || lines.length > 0) && (
+        <Pressable accessibilityRole="button" accessibilityLabel="Lyrics options" hitSlop={6} onPress={() => setAsking(true)}
+          style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 6, height: 40, paddingHorizontal: 12, borderRadius: 999, backgroundColor: 'rgba(247,241,255,0.08)', opacity: pressed ? 0.6 : 1 })}>
+          <Icon name="options-outline" size={16} color={to ? C.amber : C.text} />
+          <Text style={{ color: to ? C.amber : C.text, fontSize: 13, fontWeight: '700' }}>{to ? TONGUES[to] : scripts.length > 1 ? SCRIPT_NAMES[script] : 'Options'}</Text>
+        </Pressable>
+      )}
+      {lines.length > 0 && (
+        <View style={{ flexDirection: 'row', alignItems: 'center', borderRadius: 999, backgroundColor: 'rgba(247,241,255,0.08)' }}>
+          <IconBtn name="remove" size={18} color={C.text} onPress={() => nudge(-0.2)} />
+          <Text style={{ color: C.dim, fontSize: 12, fontWeight: '700', minWidth: 36, textAlign: 'center' }}>{offset ? `${offset}s` : 'Sync'}</Text>
+          <IconBtn name="add" size={18} color={C.text} onPress={() => nudge(0.2)} />
+        </View>
+      )}
+      {!!data && <IconBtn name="share-outline" label="Share the lyrics" size={20} color={C.text} onPress={() => { if (canDraw) setShare(active); else void handLink(current.title, current.artist, songLink(current)).catch(() => {}); }} />}
+      {onToggleFull && <IconBtn name={fullscreen ? 'contract-outline' : 'expand-outline'} size={22} color={C.text} onPress={onToggleFull} />}
+    </View>
+  );
   return (
-    <View style={{ flex: 1, backgroundColor: C.bg, overflow: 'hidden', borderRadius: withControls ? 0 : 38 }}>
+    <View onLayout={(e) => setOneRow(e.nativeEvent.layout.width >= 640)} style={{ flex: 1, backgroundColor: C.bg, overflow: 'hidden', borderRadius: withControls ? 0 : 38 }}>
       <Drift colors={[c1, c2]} />
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingVertical: 10 }}>
-        <Art uri={current.art} seed={current.title} by={current.artist} size={42} radius={8} />
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, ...(oneRow ? { paddingLeft: 22, paddingRight: 16, paddingTop: 16, paddingBottom: 10 } : { paddingHorizontal: 16, paddingVertical: 10 }) }}>
+        <Art uri={current.art} seed={current.title} by={current.artist} size={oneRow ? 48 : 42} radius={14} />
         <View accessible accessibilityLabel={`${current.title}, ${current.artist}`} style={{ flex: 1, minWidth: 0 }}>
           <Text numberOfLines={1} style={{ color: C.text, fontSize: 16, fontWeight: '800' }}>{current.title}</Text>
           <Text numberOfLines={1} style={{ color: C.dim, fontSize: 13, marginTop: 2 }}>{current.artist}</Text>
         </View>
+        {oneRow && tools}
         <IconBtn name="close" label="Close" size={24} color={C.text} onPress={onClose} />
       </View>
-      <View style={{ flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'center', gap: 4, paddingHorizontal: 8, paddingBottom: 6 }}>
-        {(scripts.length > 1 || lines.length > 0) && (
-          <Pressable accessibilityRole="button" accessibilityLabel="Lyrics options" hitSlop={6} onPress={() => setAsking(true)}
-            style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 6, height: 40, paddingHorizontal: 12, borderRadius: 999, backgroundColor: 'rgba(247,241,255,0.08)', opacity: pressed ? 0.6 : 1 })}>
-            <Icon name="options-outline" size={16} color={to ? C.amber : C.text} />
-            <Text style={{ color: to ? C.amber : C.text, fontSize: 13, fontWeight: '700' }}>{to ? TONGUES[to] : scripts.length > 1 ? SCRIPT_NAMES[script] : 'Options'}</Text>
-          </Pressable>
-        )}
-        {lines.length > 0 && (
-          <View style={{ flexDirection: 'row', alignItems: 'center', borderRadius: 999, backgroundColor: 'rgba(247,241,255,0.08)' }}>
-            <IconBtn name="remove" size={18} color={C.text} onPress={() => nudge(-0.2)} />
-            <Text style={{ color: C.dim, fontSize: 12, fontWeight: '700', minWidth: 36, textAlign: 'center' }}>{offset ? `${offset}s` : 'Sync'}</Text>
-            <IconBtn name="add" size={18} color={C.text} onPress={() => nudge(0.2)} />
-          </View>
-        )}
-        {!!data && <IconBtn name="share-outline" label="Share the lyrics" size={20} color={C.text} onPress={() => { if (canDraw) setShare(active); else void handLink(current.title, current.artist, songLink(current)).catch(() => {}); }} />}
-        {onToggleFull && <IconBtn name={fullscreen ? 'contract-outline' : 'expand-outline'} size={22} color={C.text} onPress={onToggleFull} />}
-      </View>
+      {!oneRow && <View style={{ flexDirection: 'row', justifyContent: 'flex-end', paddingHorizontal: 8, paddingBottom: 6 }}>{tools}</View>}
       <View style={{ flex: 1, minHeight: 0 }}>
         {!!data && lines.length > 0 && !!to && same && (
           <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, bottom: 18, zIndex: 2, alignItems: 'center' }}>
@@ -1356,7 +1363,7 @@ export function LyricsView({ onClose, withControls, fullscreen, onToggleFull }: 
         {failed ? <EmptyState icon="reader-outline" title="Couldn’t load the lyrics" text="Check your connection. Trying again…" /> : data === undefined ? <LinesGhost />
           : !data ? <EmptyState icon="reader-outline" title="No lyrics found" text="We couldn’t find lyrics for this song." />
           : (
-            <ScrollView key={current.id} ref={scroll} {...hands} scrollEventThrottle={16} contentContainerStyle={{ paddingHorizontal: 18, paddingTop: 18, paddingBottom: Math.max(120, Math.round(tall / 2)), maxWidth: 780, width: '100%', alignSelf: 'center' }} showsVerticalScrollIndicator={false}>
+            <ScrollView key={current.id} ref={scroll} {...hands} style={FADE} scrollEventThrottle={16} contentContainerStyle={{ paddingHorizontal: 18, paddingTop: 18, paddingBottom: Math.max(120, Math.round(tall / 2)), maxWidth: 780, width: '100%', alignSelf: 'center' }} showsVerticalScrollIndicator={false}>
               {lines.length > 0 ? lines.map((l, i) => {
                 return <LyricRow key={i} i={i} text={l.text} meaning={meaning?.[i]} weights={weights[i] ?? NO_WEIGHTS} on={i === active} start={l.t - offset} span={(lines[i + 1]?.t ?? l.t + 6) - l.t} pace={pace} words={l.words} ends={l.ends} act={act} />;
               }) : (
@@ -1367,7 +1374,7 @@ export function LyricsView({ onClose, withControls, fullscreen, onToggleFull }: 
               )}
             </ScrollView>
           )}
-        <LinearGradient pointerEvents="none" colors={['rgba(27,15,38,0)', 'rgba(27,15,38,0.7)']} style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: 70 }} />
+        {!FADE && <LinearGradient pointerEvents="none" colors={['rgba(27,15,38,0)', 'rgba(27,15,38,0.7)']} style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: 70 }} />}
       </View>
       {withControls && (
         <View style={{ paddingHorizontal: 24, paddingBottom: 16 }}><PlayerControls /></View>
