@@ -9,8 +9,10 @@ import { DevicesButton } from './connect';
 import { Icon } from './icon';
 import { Loader } from './loading';
 import { Enter, Melt, justSwiped, useSwipe } from './motion';
+import { shown } from './position';
 import { ShareButton } from './ShareSheet';
 import { usePick, useStore } from './store';
+import { after } from './timers';
 import { setPlayerOpen, setVideoRect, usePlayerOpen, useVideoOpen, useVideoReady, videoScroll } from './video';
 import {
   Art, ArtistLinks, C, EmptyState, F, Heart, IconBtn, LyricsModal, MoreButton, QueueRow, QueueSearch, PlayButton, PlayerControls, SeekRow, VideoButton,
@@ -144,7 +146,7 @@ function NowPlaying({ settled, onClose }: { /** it has finished sliding in */ se
         showsVerticalScrollIndicator={false} contentContainerStyle={{ alignItems: 'center', paddingBottom: insets.bottom + 24 }}>
         <View style={{ width: inner, minHeight: first, justifyContent: 'space-between' }}>
           <Animated.View {...cover.handlers} style={[video && ready ? null : s.artShadow, { alignSelf: 'center', marginTop: 8, borderRadius: 24, transform: [{ translateX: cover.x }, { scale: size }], touchAction: 'pan-y' } as object]}>
-            <View style={{ opacity: video && ready ? 0 : 1 }}><Enter key={current.id} off={!turn} x={turn * 90} y={0} scale={0.9} ms={460}><Art uri={current.art} seed={current.title} by={current.artist} size={art} radius={24} /></Enter></View>
+            <Jump><View style={{ opacity: video && ready ? 0 : 1 }}><Enter key={current.id} off={!turn} x={turn * 90} y={0} scale={0.9} ms={460}><Art uri={current.art} seed={current.title} by={current.artist} size={art} radius={24} /></Enter></View></Jump>
             {video && !ready && playing && <View style={[StyleSheet.absoluteFill, { alignItems: 'center', justifyContent: 'center', borderRadius: 24, backgroundColor: 'rgba(21,16,30,0.45)' }]}><Loader size={40} /></View>}
           </Animated.View>
           <LiveLines key={current.id} onOpen={() => setLyrics(true)} />
@@ -178,6 +180,37 @@ function NowPlaying({ settled, onClose }: { /** it has finished sliding in */ se
       <LyricsModal visible={lyrics} onClose={() => setLyrics(false)} />
       <Sheet visible={queue} onClose={() => setQueue(false)}><MobileQueue onClose={() => setQueue(false)} /></Sheet>
     </Melt>
+  );
+}
+
+const STEP = 10;
+/** Two quick taps on the left or right half of the cover go 10 seconds back or on; every further tap 10 more. */
+function Jump({ children }: { children: React.ReactNode }) {
+  const { seek, duration } = useStore('seek', 'duration');
+  const { width } = useWindowDimensions();
+  const last = useRef({ at: 0, way: 0, by: 0, from: 0 });
+  const [told, setTold] = useState(0); // seconds, as shown
+  useEffect(() => (told ? after(700, () => setTold(0)) : undefined), [told]);
+  const tap = (x: number) => {
+    if (justSwiped()) return;
+    const way = x < width / 2 ? -1 : 1, now = Date.now(), l = last.current, again = now - l.at < (l.by ? 700 : 320) && l.way === way;
+    if (!again) { last.current = { at: now, way, by: 0, from: 0 }; return; }
+    const by = l.by + STEP, from = l.by ? l.from : shown.get();
+    last.current = { at: now, way, by, from };
+    seek(Math.max(0, Math.min(duration > 1 ? duration - 1 : Infinity, from + way * by)));
+    setTold(way * by);
+  };
+  return (
+    <Pressable accessible={false} focusable={false} onPress={(e) => tap(e.nativeEvent.pageX)} style={{ cursor: 'auto' } as object}>
+      {children}
+      {told !== 0 && (
+        <View pointerEvents="none" style={{ position: 'absolute', top: 0, bottom: 0, width: '50%', [told < 0 ? 'left' : 'right']: 0, alignItems: 'center', justifyContent: 'center' }}>
+          <Enter key={told < 0 ? 'back' : 'on'} y={0} scale={0.8} ms={160}>
+            <Text accessibilityLiveRegion="polite" style={{ color: C.text, fontSize: 18, fontWeight: '800', backgroundColor: 'rgba(21,16,30,0.78)', borderRadius: 999, overflow: 'hidden', paddingHorizontal: 18, paddingVertical: 12 }}>{told < 0 ? `−${-told} s` : `+${told} s`}</Text>
+          </Enter>
+        </View>
+      )}
+    </Pressable>
   );
 }
 
