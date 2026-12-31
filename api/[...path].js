@@ -1185,6 +1185,284 @@ updateInputs();
 </script>
 </html>`;
 
+// verome-api/src/db/index.ts
+function env(name) {
+  const g = globalThis;
+  try {
+    const v = g.Deno?.env?.get?.(name);
+    if (v !== void 0) return v;
+  } catch {
+  }
+  return g.process?.env?.[name];
+}
+var SCHEMA = [
+  `CREATE TABLE IF NOT EXISTS users (
+     id TEXT PRIMARY KEY,
+     email TEXT UNIQUE,
+     phone TEXT UNIQUE,
+     password_hash TEXT NOT NULL,
+     created_at INTEGER NOT NULL
+   )`,
+  `CREATE TABLE IF NOT EXISTS sessions (
+     token_hash TEXT PRIMARY KEY,
+     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+     created_at INTEGER NOT NULL,
+     expires_at INTEGER NOT NULL
+   )`,
+  `CREATE INDEX IF NOT EXISTS sessions_user ON sessions(user_id)`,
+  // Everything a listener keeps (liked songs, playlists, history, taste, queue) as one JSON document per key.
+  `CREATE TABLE IF NOT EXISTS user_data (
+     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+     key TEXT NOT NULL,
+     value TEXT NOT NULL,
+     updated_at INTEGER NOT NULL,
+     PRIMARY KEY (user_id, key)
+   )`,
+  // Signed-in devices and what each is playing (cross-device sync), plus commands waiting to be picked up.
+  `CREATE TABLE IF NOT EXISTS devices (
+     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+     device_id TEXT NOT NULL,
+     name TEXT NOT NULL,
+     state TEXT NOT NULL,
+     seen_at INTEGER NOT NULL,
+     PRIMARY KEY (user_id, device_id)
+   )`,
+  `CREATE TABLE IF NOT EXISTS device_commands (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+     device_id TEXT NOT NULL,
+     body TEXT NOT NULL,
+     created_at INTEGER NOT NULL
+   )`,
+  `CREATE INDEX IF NOT EXISTS device_commands_to ON device_commands(user_id, device_id)`,
+  // What the other devices are told at once: a signature that changes with it, and the queue (apart from `devices`, which is read all the time).
+  `CREATE TABLE IF NOT EXISTS device_live (
+     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+     device_id TEXT NOT NULL,
+     sig TEXT NOT NULL,
+     queue_v TEXT,
+     queue TEXT,
+     PRIMARY KEY (user_id, device_id)
+   )`,
+  // Bugs reported in the app, and crashes it noticed itself (`sig` tells the same crash; `times` counts it).
+  `CREATE TABLE IF NOT EXISTS reports (
+     id TEXT PRIMARY KEY,
+     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+     kind TEXT NOT NULL,
+     sig TEXT NOT NULL DEFAULT '',
+     area TEXT NOT NULL DEFAULT '',
+     text TEXT NOT NULL,
+     log TEXT NOT NULL,
+     version TEXT NOT NULL,
+     platform TEXT NOT NULL,
+     times INTEGER NOT NULL DEFAULT 1,
+     status TEXT NOT NULL DEFAULT 'open',
+     fixed_in TEXT,
+     created_at INTEGER NOT NULL,
+     seen_at INTEGER NOT NULL
+   )`,
+  `CREATE INDEX IF NOT EXISTS reports_open ON reports(status, seen_at)`,
+  `CREATE INDEX IF NOT EXISTS reports_user ON reports(user_id, created_at)`,
+  // Downloads of the installable apps, by account (a TV gets the same file as an Android phone).
+  `CREATE TABLE IF NOT EXISTS app_downloads (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+     app TEXT NOT NULL,
+     version TEXT NOT NULL,
+     device TEXT NOT NULL,
+     created_at INTEGER NOT NULL
+   )`,
+  `CREATE INDEX IF NOT EXISTS app_downloads_user ON app_downloads(user_id, created_at)`,
+  // How often each listener used the voice screen's services today, and ('' as the listener) everybody together.
+  `CREATE TABLE IF NOT EXISTS voice_uses (
+     day INTEGER NOT NULL,
+     user_id TEXT NOT NULL,
+     what TEXT NOT NULL,
+     n INTEGER NOT NULL,
+     PRIMARY KEY (day, user_id, what)
+   )`,
+  // What the lines of a song mean, and their heavy words (services/meaning.ts), under a hash of the text.
+  `CREATE TABLE IF NOT EXISTS line_notes (
+     key TEXT PRIMARY KEY,
+     value TEXT NOT NULL,
+     created_at INTEGER NOT NULL
+   )`,
+  // The owner's dashboard: what was changed there for everybody and for one account, and which browsers may open it (hashes only).
+  `CREATE TABLE IF NOT EXISTS settings (
+     key TEXT PRIMARY KEY,
+     value TEXT NOT NULL,
+     updated_at INTEGER NOT NULL
+   )`,
+  `CREATE TABLE IF NOT EXISTS account_rules (
+     user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+     blocked_at INTEGER,
+     own_password INTEGER NOT NULL DEFAULT 0
+   )`,
+  `CREATE TABLE IF NOT EXISTS admin_keys (
+     hash TEXT PRIMARY KEY,
+     kind TEXT NOT NULL,
+     name TEXT NOT NULL,
+     created_at INTEGER NOT NULL,
+     expires_at INTEGER NOT NULL
+   )`,
+  // Requests to the server in five-minute buckets, by what they were for (services/load.ts).
+  `CREATE TABLE IF NOT EXISTS server_load (
+     bucket INTEGER NOT NULL,
+     area TEXT NOT NULL,
+     requests INTEGER NOT NULL,
+     errors INTEGER NOT NULL,
+     total_ms INTEGER NOT NULL,
+     max_ms INTEGER NOT NULL,
+     PRIMARY KEY (bucket, area)
+   )`
+];
+function toTursoArg(a) {
+  if (a === null) return { type: "null" };
+  if (typeof a === "number") return Number.isInteger(a) ? { type: "integer", value: String(a) } : { type: "float", value: a };
+  return { type: "text", value: a };
+}
+function fromTursoValue(v) {
+  if (v.type === "null") return null;
+  if (v.type === "integer") return Number(v.value);
+  if (v.type === "float") return Number(v.value);
+  return String(v.value ?? "");
+}
+function tursoDb(rawUrl, token) {
+  const base = rawUrl.replace(/^libsql:\/\//, "https://").replace(/\/+$/, "");
+  const batch = async (stmts) => {
+    const res = await fetch(`${base}/v2/pipeline`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...token ? { Authorization: `Bearer ${token}` } : {} },
+      body: JSON.stringify({ requests: [...stmts.map(([sql, args = []]) => ({ type: "execute", stmt: { sql, args: args.map(toTursoArg) } })), { type: "close" }] })
+    });
+    if (!res.ok) throw new Error(`Database error ${res.status}: ${(await res.text()).slice(0, 200)}`);
+    const results = (await res.json()).results ?? [];
+    return stmts.map((_, k) => {
+      const one = results[k];
+      if (one?.type !== "ok") throw new Error(`Database error: ${one?.error?.message ?? "unknown"}`);
+      const result = one.response?.result;
+      const cols = (result?.cols ?? []).map((c) => c.name);
+      return (result?.rows ?? []).map((r) => Object.fromEntries(cols.map((c, i) => [c, fromTursoValue(r[i])])));
+    });
+  };
+  return { batch, run: async (sql, args) => (await batch([[sql, args]]))[0] };
+}
+async function localDb() {
+  const path = env("MUJIK_DB_FILE") || "./data/mujik.db";
+  const spec = "node:sqlite";
+  const { DatabaseSync } = await import(
+    /* @vite-ignore */
+    spec
+  );
+  if (path !== ":memory:") {
+    const dir = path.replace(/[\\/][^\\/]*$/, "");
+    if (dir && dir !== path) {
+      const g = globalThis;
+      if (g.Deno) await g.Deno.mkdir(dir, { recursive: true }).catch(() => {
+      });
+      else await (await import(
+        /* @vite-ignore */
+        "node:fs"
+      )).promises.mkdir(dir, { recursive: true });
+    }
+  }
+  const sqlite = new DatabaseSync(path);
+  sqlite.exec("PRAGMA foreign_keys = ON");
+  const run = async (sql, args = []) => sqlite.prepare(sql).all(...args);
+  return { run, batch: async (stmts) => {
+    const out2 = [];
+    for (const [sql, args] of stmts) out2.push(await run(sql, args));
+    return out2;
+  } };
+}
+var ready = null;
+function getDb() {
+  ready ??= (async () => {
+    const url = env("TURSO_DATABASE_URL");
+    let db;
+    if (url) db = tursoDb(url, env("TURSO_AUTH_TOKEN"));
+    else if (env("VERCEL")) throw new Error("Database is not configured: set TURSO_DATABASE_URL and TURSO_AUTH_TOKEN in the Vercel project settings.");
+    else db = await localDb();
+    await db.batch(SCHEMA.map((sql) => [sql]));
+    return db;
+  })();
+  ready.catch(() => {
+    ready = null;
+  });
+  return ready;
+}
+
+// verome-api/src/services/load.ts
+var BUCKET_MS = 5 * 6e4;
+var DAY = 864e5;
+var FLUSH_MS = 2e3;
+var AREAS = [
+  ["sync", /^\/api\/me\/(devices|command)$/],
+  ["account", /^\/api\/(auth|me)\//],
+  ["search", /^\/api\/(search|yt_search)(\/|$)/],
+  ["play", /^\/api\/(stream|proxy|silence|music\/find)$/],
+  ["lyrics", /^\/api\/lyrics(\/|$)/],
+  ["voice", /^\/api\/voice(\/|$)/],
+  ["alexa", /^\/api\/alexa(\/|$)/],
+  ["updates", /^\/api\/(app|ota\/.*)$/],
+  ["browse", /^\/(song|api\/(songs?|albums?|artists?|playlists?|related|chain|charts|moods|watch_playlist|trending|radio|song_radio|similar|top|track|feed))(\/|$)/]
+];
+var areaOf = (path) => AREAS.find(([, re]) => re.test(path))?.[0] ?? "other";
+var sums = /* @__PURE__ */ new Map();
+var flushing = false;
+var cleaned = 0;
+var held = /* @__PURE__ */ new WeakMap();
+var heldOpen = (req, ms) => {
+  held.set(req, ms);
+};
+function later(work) {
+  const ctx = globalThis[/* @__PURE__ */ Symbol.for("@vercel/request-context")]?.get?.();
+  ctx?.waitUntil?.(work);
+}
+async function flush() {
+  await new Promise((done) => setTimeout(done, FLUSH_MS));
+  const now = Date.now(), all = [...sums.values()];
+  sums = /* @__PURE__ */ new Map();
+  flushing = false;
+  try {
+    const stmts = all.map((s) => [
+      `INSERT INTO server_load (bucket, area, requests, errors, total_ms, max_ms) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+       ON CONFLICT(bucket, area) DO UPDATE SET requests = requests + ?3, errors = errors + ?4, total_ms = total_ms + ?5, max_ms = MAX(max_ms, ?6)`,
+      [s.bucket, s.area, s.requests, s.errors, s.ms, s.max]
+    ]);
+    if (now - cleaned > DAY / 24) {
+      cleaned = now;
+      stmts.push(["DELETE FROM server_load WHERE bucket < ?", [now - 2 * DAY]]);
+    }
+    await (await getDb()).batch(stmts);
+  } catch (err) {
+    console.error("Load not saved:", err);
+  }
+}
+function countRequest(req, path, status, took) {
+  const bucket = Math.floor(Date.now() / BUCKET_MS) * BUCKET_MS, area = areaOf(path), key = `${bucket} ${area}`;
+  const ms = Math.max(0, Math.round(took - (held.get(req) ?? 0)));
+  const s = sums.get(key) ?? { bucket, area, requests: 0, errors: 0, ms: 0, max: 0 };
+  s.requests++;
+  s.ms += ms;
+  s.max = Math.max(s.max, ms);
+  if (status >= 500) s.errors++;
+  sums.set(key, s);
+  if (!flushing) {
+    flushing = true;
+    later(flush());
+  }
+}
+async function load() {
+  const now = Date.now(), since = now - DAY;
+  const sum = "SUM(requests) AS requests, SUM(errors) AS errors, SUM(total_ms) AS ms, MAX(max_ms) AS max";
+  const [buckets, areas] = await (await getDb()).batch([
+    [`SELECT bucket AS at, ${sum} FROM server_load WHERE bucket > ? GROUP BY bucket ORDER BY bucket`, [since]],
+    [`SELECT area, ${sum} FROM server_load WHERE bucket > ? GROUP BY area ORDER BY SUM(requests) DESC`, [since]]
+  ]);
+  return { now, buckets, areas };
+}
+
 // verome-api/src/helpers/region.ts
 var countryLanguageMap = {
   TN: "ar",
@@ -2241,203 +2519,6 @@ function parseVideo(video, channelId, channelName) {
   };
 }
 
-// verome-api/src/db/index.ts
-function env(name) {
-  const g = globalThis;
-  try {
-    const v = g.Deno?.env?.get?.(name);
-    if (v !== void 0) return v;
-  } catch {
-  }
-  return g.process?.env?.[name];
-}
-var SCHEMA = [
-  `CREATE TABLE IF NOT EXISTS users (
-     id TEXT PRIMARY KEY,
-     email TEXT UNIQUE,
-     phone TEXT UNIQUE,
-     password_hash TEXT NOT NULL,
-     created_at INTEGER NOT NULL
-   )`,
-  `CREATE TABLE IF NOT EXISTS sessions (
-     token_hash TEXT PRIMARY KEY,
-     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-     created_at INTEGER NOT NULL,
-     expires_at INTEGER NOT NULL
-   )`,
-  `CREATE INDEX IF NOT EXISTS sessions_user ON sessions(user_id)`,
-  // Everything a listener keeps (liked songs, playlists, history, taste, queue) as one JSON document per key.
-  `CREATE TABLE IF NOT EXISTS user_data (
-     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-     key TEXT NOT NULL,
-     value TEXT NOT NULL,
-     updated_at INTEGER NOT NULL,
-     PRIMARY KEY (user_id, key)
-   )`,
-  // Signed-in devices and what each is playing (cross-device sync), plus commands waiting to be picked up.
-  `CREATE TABLE IF NOT EXISTS devices (
-     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-     device_id TEXT NOT NULL,
-     name TEXT NOT NULL,
-     state TEXT NOT NULL,
-     seen_at INTEGER NOT NULL,
-     PRIMARY KEY (user_id, device_id)
-   )`,
-  `CREATE TABLE IF NOT EXISTS device_commands (
-     id INTEGER PRIMARY KEY AUTOINCREMENT,
-     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-     device_id TEXT NOT NULL,
-     body TEXT NOT NULL,
-     created_at INTEGER NOT NULL
-   )`,
-  `CREATE INDEX IF NOT EXISTS device_commands_to ON device_commands(user_id, device_id)`,
-  // What the other devices are told at once: a signature that changes with it, and the queue (apart from `devices`, which is read all the time).
-  `CREATE TABLE IF NOT EXISTS device_live (
-     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-     device_id TEXT NOT NULL,
-     sig TEXT NOT NULL,
-     queue_v TEXT,
-     queue TEXT,
-     PRIMARY KEY (user_id, device_id)
-   )`,
-  // Bugs reported in the app, and crashes it noticed itself (`sig` tells the same crash; `times` counts it).
-  `CREATE TABLE IF NOT EXISTS reports (
-     id TEXT PRIMARY KEY,
-     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-     kind TEXT NOT NULL,
-     sig TEXT NOT NULL DEFAULT '',
-     area TEXT NOT NULL DEFAULT '',
-     text TEXT NOT NULL,
-     log TEXT NOT NULL,
-     version TEXT NOT NULL,
-     platform TEXT NOT NULL,
-     times INTEGER NOT NULL DEFAULT 1,
-     status TEXT NOT NULL DEFAULT 'open',
-     fixed_in TEXT,
-     created_at INTEGER NOT NULL,
-     seen_at INTEGER NOT NULL
-   )`,
-  `CREATE INDEX IF NOT EXISTS reports_open ON reports(status, seen_at)`,
-  `CREATE INDEX IF NOT EXISTS reports_user ON reports(user_id, created_at)`,
-  // Downloads of the installable apps, by account (a TV gets the same file as an Android phone).
-  `CREATE TABLE IF NOT EXISTS app_downloads (
-     id INTEGER PRIMARY KEY AUTOINCREMENT,
-     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-     app TEXT NOT NULL,
-     version TEXT NOT NULL,
-     device TEXT NOT NULL,
-     created_at INTEGER NOT NULL
-   )`,
-  `CREATE INDEX IF NOT EXISTS app_downloads_user ON app_downloads(user_id, created_at)`,
-  // How often each listener used the voice screen's services today, and ('' as the listener) everybody together.
-  `CREATE TABLE IF NOT EXISTS voice_uses (
-     day INTEGER NOT NULL,
-     user_id TEXT NOT NULL,
-     what TEXT NOT NULL,
-     n INTEGER NOT NULL,
-     PRIMARY KEY (day, user_id, what)
-   )`,
-  // What the lines of a song mean, and their heavy words (services/meaning.ts), under a hash of the text.
-  `CREATE TABLE IF NOT EXISTS line_notes (
-     key TEXT PRIMARY KEY,
-     value TEXT NOT NULL,
-     created_at INTEGER NOT NULL
-   )`,
-  // The owner's dashboard: what was changed there for everybody and for one account, and which browsers may open it (hashes only).
-  `CREATE TABLE IF NOT EXISTS settings (
-     key TEXT PRIMARY KEY,
-     value TEXT NOT NULL,
-     updated_at INTEGER NOT NULL
-   )`,
-  `CREATE TABLE IF NOT EXISTS account_rules (
-     user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
-     blocked_at INTEGER,
-     own_password INTEGER NOT NULL DEFAULT 0
-   )`,
-  `CREATE TABLE IF NOT EXISTS admin_keys (
-     hash TEXT PRIMARY KEY,
-     kind TEXT NOT NULL,
-     name TEXT NOT NULL,
-     created_at INTEGER NOT NULL,
-     expires_at INTEGER NOT NULL
-   )`
-];
-function toTursoArg(a) {
-  if (a === null) return { type: "null" };
-  if (typeof a === "number") return Number.isInteger(a) ? { type: "integer", value: String(a) } : { type: "float", value: a };
-  return { type: "text", value: a };
-}
-function fromTursoValue(v) {
-  if (v.type === "null") return null;
-  if (v.type === "integer") return Number(v.value);
-  if (v.type === "float") return Number(v.value);
-  return String(v.value ?? "");
-}
-function tursoDb(rawUrl, token) {
-  const base = rawUrl.replace(/^libsql:\/\//, "https://").replace(/\/+$/, "");
-  const batch = async (stmts) => {
-    const res = await fetch(`${base}/v2/pipeline`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", ...token ? { Authorization: `Bearer ${token}` } : {} },
-      body: JSON.stringify({ requests: [...stmts.map(([sql, args = []]) => ({ type: "execute", stmt: { sql, args: args.map(toTursoArg) } })), { type: "close" }] })
-    });
-    if (!res.ok) throw new Error(`Database error ${res.status}: ${(await res.text()).slice(0, 200)}`);
-    const results = (await res.json()).results ?? [];
-    return stmts.map((_, k) => {
-      const one = results[k];
-      if (one?.type !== "ok") throw new Error(`Database error: ${one?.error?.message ?? "unknown"}`);
-      const result = one.response?.result;
-      const cols = (result?.cols ?? []).map((c) => c.name);
-      return (result?.rows ?? []).map((r) => Object.fromEntries(cols.map((c, i) => [c, fromTursoValue(r[i])])));
-    });
-  };
-  return { batch, run: async (sql, args) => (await batch([[sql, args]]))[0] };
-}
-async function localDb() {
-  const path = env("MUJIK_DB_FILE") || "./data/mujik.db";
-  const spec = "node:sqlite";
-  const { DatabaseSync } = await import(
-    /* @vite-ignore */
-    spec
-  );
-  if (path !== ":memory:") {
-    const dir = path.replace(/[\\/][^\\/]*$/, "");
-    if (dir && dir !== path) {
-      const g = globalThis;
-      if (g.Deno) await g.Deno.mkdir(dir, { recursive: true }).catch(() => {
-      });
-      else await (await import(
-        /* @vite-ignore */
-        "node:fs"
-      )).promises.mkdir(dir, { recursive: true });
-    }
-  }
-  const sqlite = new DatabaseSync(path);
-  sqlite.exec("PRAGMA foreign_keys = ON");
-  const run = async (sql, args = []) => sqlite.prepare(sql).all(...args);
-  return { run, batch: async (stmts) => {
-    const out2 = [];
-    for (const [sql, args] of stmts) out2.push(await run(sql, args));
-    return out2;
-  } };
-}
-var ready = null;
-function getDb() {
-  ready ??= (async () => {
-    const url = env("TURSO_DATABASE_URL");
-    let db;
-    if (url) db = tursoDb(url, env("TURSO_AUTH_TOKEN"));
-    else if (env("VERCEL")) throw new Error("Database is not configured: set TURSO_DATABASE_URL and TURSO_AUTH_TOKEN in the Vercel project settings.");
-    else db = await localDb();
-    await db.batch(SCHEMA.map((sql) => [sql]));
-    return db;
-  })();
-  ready.catch(() => {
-    ready = null;
-  });
-  return ready;
-}
-
 // verome-api/src/services/settings.ts
 var DEFAULTS = { password: "", passwordAt: 0, signups: true, note: "", days: 90, voice: true, voiceEach: 200, humEach: 40, lyricsAi: true, updates: true };
 var KEEP = 3e4;
@@ -2630,7 +2711,7 @@ async function report(req, r) {
   if (rows[0][0].sig !== sig) wake(me, r.id);
   let [others, commands, docs, [at]] = rows.slice(first.length);
   if (r.wait > 0 && !commands.length && markOf(at) === r.mark) {
-    const until = now + Math.min(MAX_WAIT, r.wait);
+    const from = Date.now(), until = now + Math.min(MAX_WAIT, r.wait);
     const mine = waiting.get(me) ?? /* @__PURE__ */ new Map();
     waiting.set(me, mine);
     let over = false, go = () => {
@@ -2656,6 +2737,7 @@ async function report(req, r) {
         break;
       }
     } finally {
+      heldOpen(req, Date.now() - from);
       if (mine.get(r.id) === self) mine.delete(r.id);
       if (!mine.size && waiting.get(me) === mine) waiting.delete(me);
     }
@@ -2722,13 +2804,13 @@ function merge(mine, theirs) {
 var BUGS_KEY = { x: "Ad7UoLzH2pvlB-vnD9QCKq4Roz63AvB2epL2hLMo4n8", y: "1i9n_S_3KHAu6246IuMLtpR8csfq5pvxCUa8n2ReAbA" };
 
 // verome-api/src/services/bugs.ts
-var DAY = 864e5;
+var DAY2 = 864e5;
 var text = (v, max) => typeof v === "string" ? v.replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, "").trim().slice(0, max) : "";
 async function addReport(userId, b) {
   const db = await getDb(), now = Date.now(), crash = b.kind === "crash";
   const sig = crash ? text(b.sig, 200) : "", version = text(b.version, 20), platform = text(b.platform, 160);
   const [mine, same] = await db.batch([
-    ["SELECT COUNT(*) AS n FROM reports WHERE user_id = ? AND kind = ? AND created_at > ?", [userId, crash ? "crash" : "report", now - DAY]],
+    ["SELECT COUNT(*) AS n FROM reports WHERE user_id = ? AND kind = ? AND created_at > ?", [userId, crash ? "crash" : "report", now - DAY2]],
     ["SELECT id FROM reports WHERE kind = 'crash' AND status = 'open' AND sig = ? AND sig <> '' LIMIT 1", [sig]]
   ]);
   if (same.length) {
@@ -2738,7 +2820,7 @@ async function addReport(userId, b) {
   if (Number(mine[0].n) >= 20) return null;
   const id = Array.from(crypto.getRandomValues(new Uint8Array(4)), (x) => x.toString(16).padStart(2, "0")).join("");
   await db.batch([
-    ["DELETE FROM reports WHERE status <> 'open' AND seen_at < ?", [now - 180 * DAY]],
+    ["DELETE FROM reports WHERE status <> 'open' AND seen_at < ?", [now - 180 * DAY2]],
     [
       "INSERT INTO reports (id, user_id, kind, sig, area, text, log, version, platform, created_at, seen_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       [id, userId, crash ? "crash" : "report", sig, text(b.area, 40), text(b.text, 2e3), text(b.log, 2e4), version, platform, now, now]
@@ -2781,7 +2863,7 @@ async function closeReports(ids, status, version) {
 }
 
 // verome-api/src/services/downloads.ts
-var DAY2 = 864e5;
+var DAY3 = 864e5;
 var KEEP2 = 10 * 6e4;
 var REPO = () => env("OTA_REPO") || "chimt4chi/mujik";
 var UA = { "User-Agent": "MusicApp" };
@@ -2836,7 +2918,7 @@ async function addDownload(userId, b) {
   const rows = await (await getDb()).run(
     `INSERT INTO app_downloads (user_id, app, version, device, created_at)
      SELECT ?, ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM app_downloads WHERE user_id = ? AND created_at > ?) < 30 RETURNING id`,
-    [userId, app, version.slice(0, 20), device, now, userId, now - DAY2]
+    [userId, app, version.slice(0, 20), device, now, userId, now - DAY3]
   );
   return rows.length > 0;
 }
@@ -4634,7 +4716,7 @@ var HTML = String.raw`<!doctype html>
 <meta name="theme-color" content="#15101E"><meta name="robots" content="noindex"><title>Mujik dashboard</title><link rel="icon" href="/icon-192.png">
 <style nonce="NONCE">
 @font-face{font-family:Bricolage;src:url(/fonts/bricolage-800.ttf);font-weight:800;font-display:swap}
-:root{--bg:#15101E;--panel:#1F1830;--row:#2B2142;--line:#3A2E57;--text:#F7F1FF;--dim:#B3A8CC;--coral:#FF6B5B;--mint:#5CE0C0;--amber:#FFB547;color-scheme:dark}
+:root{--bg:#15101E;--panel:#1F1830;--row:#2B2142;--line:#3A2E57;--text:#F7F1FF;--dim:#B3A8CC;--coral:#FF6B5B;--mint:#5CE0C0;--amber:#FFB547;--load:#9A7BEA;color-scheme:dark}
 *{box-sizing:border-box}[hidden]{display:none!important}
 body{margin:0;background:var(--bg);color:var(--text);font:500 15px/1.45 "DM Sans",system-ui,-apple-system,"Segoe UI",sans-serif}
 h1,h2,.n{font-family:Bricolage,system-ui,sans-serif;font-weight:800;letter-spacing:-.02em;margin:0}
@@ -4671,8 +4753,13 @@ dialog form{display:grid;gap:14px}dialog label:not(.set){display:grid;gap:6px}di
 .code{width:232px;height:232px;margin:0 auto;background:#fff;border-radius:16px;padding:14px;display:block}
 #say{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--text);color:#15101E;padding:11px 18px;border-radius:14px;font-weight:700;max-width:calc(100vw - 32px)}
 #door{min-height:100vh;display:grid;place-items:center;padding:20px}#door .card{max-width:440px;text-align:center;justify-items:center;padding:34px}#enter{display:grid;gap:12px;width:100%}.bad{color:#FF9C90}#door img{width:64px;border-radius:18px}
+.facts{display:grid;grid-template-columns:repeat(5,1fr);gap:16px;margin:0}.facts dt{color:var(--dim);font-size:13px}.facts dd{margin:0;font-size:22px;font-weight:700}
+.chart{position:relative;display:flex;height:150px;margin:14px 46px 0 0;border-bottom:1px solid var(--dim)}.rule{position:absolute;left:0;right:0;border-top:1px solid var(--line);pointer-events:none}.rule span{position:absolute;left:calc(100% + 8px);top:-9px;font-size:12px;color:var(--dim)}
+.slot{position:relative;flex:1;display:flex;align-items:flex-end;padding:0 1px}.slot i{display:block;width:100%;max-width:24px;margin:0 auto;border-radius:4px 4px 0 0;background:var(--load)}.slot.at{background:var(--row)}
+.times{display:flex;justify-content:space-between;margin:-8px 46px 0 0;font-size:12px;color:var(--dim)}
+.scroll{overflow-x:auto}table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}th{font-size:13px;color:var(--dim);font-weight:500}th,td{text-align:right;padding:9px 0 9px 18px;border-bottom:1px solid var(--line);white-space:nowrap}th:first-child,td:first-child{text-align:left;padding-left:0}tr:last-child td{border:0}td .track i{background:var(--load)}
 code{background:var(--bg);padding:3px 8px;border-radius:8px}
-@media(max-width:820px){.tiles{grid-template-columns:repeat(6,1fr);gap:8px;margin:16px 0}.tile{grid-column:span 2;padding:12px 14px}.tile:nth-child(-n+2){grid-column:span 3}.tile .n{font-size:26px}.tile .n+*{display:none}.item{flex-wrap:wrap}.item .grow{flex:1 1 180px}.who{width:100%}.acts{justify-content:flex-start}.bar input{width:100%}}
+@media(max-width:820px){.tiles{grid-template-columns:repeat(6,1fr);gap:8px;margin:16px 0}.tile{grid-column:span 2;padding:12px 14px}.tile:nth-child(-n+2){grid-column:span 3}.tile .n{font-size:26px}.tile .n+*{display:none}.item{flex-wrap:wrap}.item .grow{flex:1 1 180px}.who{width:100%}.acts{justify-content:flex-start}.bar input{width:100%}.facts{grid-template-columns:repeat(2,1fr)}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 </style></head><body>
 <main id="door" hidden><div class="card"><img src="/icon-192.png" alt=""><h1>Mujik dashboard</h1><p id="why" class="dim"></p><form id="enter"><input type="text" name="username" value="mujik-admin" autocomplete="username" hidden><input id="key" type="password" autocomplete="current-password" aria-label="Admin password" placeholder="Admin password" maxlength="200" required><button class="go">Open</button><p id="wrong" class="bad" role="alert"></p></form></div></main>
@@ -4739,7 +4826,7 @@ function ask4(o) {
 
 /* ---------- The parts ---------- */
 var tab = 'live', live = null, got = 0, timer = 0, turn = 0, find = '';
-var TABS = [['live', 'Live'], ['people', 'People'], ['settings', 'Settings'], ['reports', 'Bug reports'], ['downloads', 'Downloads']];
+var TABS = [['live', 'Live'], ['people', 'People'], ['load', 'Server load'], ['settings', 'Settings'], ['reports', 'Bug reports'], ['downloads', 'Downloads']];
 function tabs() { $('tabs').replaceChildren.apply($('tabs'), TABS.map(function (t) {
   return el('button', { role: 'tab', 'aria-selected': String(tab === t[0]), textContent: t[1], on: function () { tab = t[0]; tabs(); $('view').replaceChildren(div('empty', 'Loading…')); show(); } }); })); }
 function tiles() {
@@ -4821,7 +4908,48 @@ function drawDownloads(d) {
     d.apps.length ? div('list', [div('item', [div('grow dim', d.apps.map(function (a) { return name(a.app) + ' ' + a.times; }).join(' · '))])].concat(d.accounts.map(function (a) {
       return div('item', [div('grow', [div('cut', el('b', { textContent: a.account })), div('cut dim small', a.device)]), el('span', { textContent: name(a.app) + (a.version ? ' ' + a.version : '') + (a.times > 1 ? ', ' + a.times + ' times' : '') }), el('span', { className: 'dim small', textContent: ago(a.last) })]); }))) : div('empty', 'No downloads yet.'));
 }
-var DRAW = { people: drawPeople, settings: drawSettings, reports: drawReports, downloads: drawDownloads };
+/* Five-minute buckets become a bar for every half hour, up to now; quiet times are zero. */
+var HALF = 1800000, slotAt = null, tableOpen = false;
+var AREAS = { sync: 'Keeping devices in step', account: 'Sign-ins, playlists and history', search: 'Search', play: 'Finding and playing songs', lyrics: 'Lyrics', voice: 'Voice', alexa: 'Alexa', updates: 'App updates', browse: 'Artists, albums and suggestions', other: 'Everything else' };
+var hm = function (at) { return new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); };
+var mean = function (x) { return x.requests ? Math.round(x.ms / x.requests).toLocaleString() + ' ms' : '–'; };
+var top = function (x) { return x.requests ? x.max.toLocaleString() + ' ms' : '–'; };
+function table(heads, rows) { return div('scroll', el('table', {}, [el('thead', {}, el('tr', {}, heads.map(function (h) { return el('th', { scope: 'col', textContent: h }); }))), el('tbody', {}, rows.map(function (r) { return el('tr', {}, r.map(function (c) { return el('td', {}, c); })); }))])); }
+function drawLoad(d) {
+  var start = Math.ceil(d.now / HALF) * HALF - 48 * HALF, bars = [], all = { requests: 0, errors: 0, ms: 0, max: 0 }, hour = 0;
+  for (var i = 0; i < 48; i++) bars.push({ at: start + i * HALF, requests: 0, errors: 0, ms: 0, max: 0 });
+  d.buckets.forEach(function (b) {
+    [bars[Math.floor((b.at - start) / HALF)], all].forEach(function (x) { if (x) { x.requests += b.requests; x.errors += b.errors; x.ms += b.ms; x.max = Math.max(x.max, b.max); } });
+    if (b.at > d.now - 3900000) hour += b.requests;
+  });
+  if (!all.requests) return $('view').replaceChildren(div('bar', el('h2', { textContent: 'Server load' })), div('empty', 'Nothing counted in the last 24 hours. Requests appear here within a few seconds.'));
+  var busy = bars.reduce(function (a, b) { return b.requests > a.requests ? b : a; }), step = Math.pow(10, Math.floor(Math.log10(Math.max(busy.requests, 4))));
+  var high = [1, 2, 4, 10].map(function (m) { return m * step; }).find(function (v) { return v >= Math.max(busy.requests, 4); });
+  var span = function (b) { return hm(b.at) + ' to ' + hm(b.at + HALF); }, line = el('p', { className: 'small' });
+  var rule = function (v) { var r = div('rule', el('span', { textContent: v.toLocaleString() })); r.style.bottom = 100 * v / high + '%'; return r; };
+  var slots = bars.map(function (b, k) { var bar = el('i'), s = div('slot', bar); bar.style.height = b.requests ? 'max(2px,' + 100 * b.requests / high + '%)' : '0';
+    s.onpointerenter = s.onpointerdown = function () { slotAt = b.at; point(); }; return s; });
+  function point() {
+    var b = bars.find(function (x) { return x.at === slotAt; });
+    slots.forEach(function (s, k) { s.className = 'slot' + (bars[k] === b ? ' at' : ''); });
+    line.textContent = b ? span(b) + ': ' + many(b.requests, 'request') + (b.requests ? ', ' + mean(b) + ' on average, slowest ' + top(b) : '') + (b.errors ? ', ' + b.errors + ' failed' : '') : 'Requests every half hour. Busiest: ' + span(busy) + '.';
+  }
+  var chart = el('div', { className: 'chart', role: 'img', 'aria-label': 'Requests every half hour over the last day, at most ' + busy.requests + '. The table below has the numbers.' }, [rule(high), rule(high / 2)].concat(slots));
+  chart.onpointerleave = function () { slotAt = null; point(); }; point();
+  var fact = function (name, value) { return div('', [el('dt', { textContent: name }), el('dd', { textContent: value })]); };
+  var more = el('details', { open: tableOpen }, [el('summary', { textContent: 'Show as a table' }), table(['Time', 'Requests', 'Average', 'Slowest', 'Failed'], bars.filter(function (b) { return b.requests; }).reverse().map(function (b) { return [span(b), b.requests.toLocaleString(), mean(b), top(b), b.errors.toLocaleString()]; }))]);
+  more.ontoggle = function () { tableOpen = more.open; };
+  var focused = $('view').contains(document.activeElement) && document.activeElement.tagName === 'SUMMARY';
+  $('view').replaceChildren(div('bar', el('h2', { textContent: 'Server load' })), div('list', [
+    div('card', [el('dl', { className: 'facts' }, [fact('Requests, last hour', hour.toLocaleString()), fact('Requests, 24 hours', all.requests.toLocaleString()), fact('Average response', mean(all)), fact('Slowest response', top(all)), fact('Failed requests', all.errors.toLocaleString() + (all.errors ? ' (' + (100 * all.errors / all.requests).toFixed(all.errors / all.requests < 0.1 ? 1 : 0) + '%)' : ''))]),
+      el('div', {}, [line, chart]), el('div', { className: 'times', 'aria-hidden': 'true' }, [0, 12, 24, 36].map(function (k) { return el('span', { textContent: hm(bars[k].at) }); }).concat(el('span', { textContent: 'Now' }))), more]),
+    div('card', [el('h2', { textContent: 'What the requests are for' }), table(['Last 24 hours', 'Requests', 'Share', 'Average', 'Slowest', 'Failed'], d.areas.map(function (a) {
+      var share = 100 * a.requests / all.requests, bar = el('i'); bar.style.width = share + '%';
+      return [[AREAS[a.area] || a.area, div('track', bar)], a.requests.toLocaleString(), share < 1 ? '<1%' : Math.round(share) + '%', mean(a), top(a), a.errors.toLocaleString()]; })),
+      el('p', { className: 'dim small', textContent: 'Counts what the apps and the website ask the server for, not this dashboard. Time a device only spends waiting for news from another one is left out of the response times.' })])]));
+  if (focused) $('view').querySelector('summary').focus();
+}
+var DRAW = { people: drawPeople, load: drawLoad, settings: drawSettings, reports: drawReports, downloads: drawDownloads };
 
 /** Loads the tab, and again every few seconds while the numbers are looked at. */
 async function show() {
@@ -4836,7 +4964,7 @@ async function show() {
 }
 async function numbers() {
   var me = turn;
-  try { var d = await ask('live'); if (me !== turn) return; live = d; got = Date.now(); tiles(); if (tab === 'live') drawLive(); $('fresh').className = 'tag on'; $('fresh').textContent = 'Live'; }
+  try { var all = await Promise.all([ask('live'), tab === 'load' ? ask('load') : null]), d = all[0]; if (me !== turn) return; if (all[1]) drawLoad(all[1]); live = d; got = Date.now(); tiles(); if (tab === 'live') drawLive(); $('fresh').className = 'tag on'; $('fresh').textContent = 'Live'; }
   catch (e) { if (e.out || me !== turn) return; $('fresh').className = 'tag warn'; $('fresh').textContent = e.message; }
   next();
 }
@@ -4864,7 +4992,7 @@ $('leave').onclick = function () { ask('end', {}).then(function () { shut('You a
 var page = (nonce) => HTML.replaceAll("NONCE", nonce);
 
 // verome-api/src/services/admin.ts
-var DAY3 = 864e5;
+var DAY4 = 864e5;
 var LINK_MS = 5 * 6e4;
 var ADMIN_DAYS = 30;
 var ONLINE_MS2 = 9e4;
@@ -4884,7 +5012,7 @@ async function openLink(code, name) {
 }
 async function letIn(name) {
   const token = randomHex(32), now = Date.now();
-  await (await getDb()).run("INSERT INTO admin_keys (hash, kind, name, created_at, expires_at) VALUES (?, 'browser', ?, ?, ?)", [await sha256(token), name, now, now + ADMIN_DAYS * DAY3]);
+  await (await getDb()).run("INSERT INTO admin_keys (hash, kind, name, created_at, expires_at) VALUES (?, 'browser', ?, ?, ?)", [await sha256(token), name, now, now + ADMIN_DAYS * DAY4]);
   return token;
 }
 var secret = async () => {
@@ -4945,7 +5073,7 @@ async function live() {
       FROM devices d JOIN users u ON u.id = d.user_id WHERE d.seen_at > ? ORDER BY d.seen_at DESC LIMIT 500`, [now - ONLINE_MS2]],
     [`SELECT (SELECT COUNT(*) FROM users) AS users, (SELECT COUNT(*) FROM users WHERE created_at > ?1) AS fresh,
       (SELECT COUNT(DISTINCT user_id) FROM devices WHERE seen_at > ?2) AS today,
-      (SELECT COUNT(*) FROM app_downloads) AS downloads, (SELECT COUNT(*) FROM reports WHERE status = 'open') AS reports`, [now - 7 * DAY3, now - DAY3]]
+      (SELECT COUNT(*) FROM app_downloads) AS downloads, (SELECT COUNT(*) FROM reports WHERE status = 'open') AS reports`, [now - 7 * DAY4, now - DAY4]]
   ]);
   return {
     numbers: n,
@@ -5069,6 +5197,7 @@ async function handleAdminRoutes(req, url) {
     if (!post) {
       if (at === "live") return answer(await live());
       if (at === "people") return answer({ people: await people2() });
+      if (at === "load") return answer(await load());
       if (at === "reports") return answer({ reports: await listReports("all") });
       if (at === "downloads") return answer(await listDownloads());
       if (at === "settings") return answer({ settings: shown(await settings(true)), browsers: await browsers(me), secret: await hasSecret() });
@@ -5408,8 +5537,8 @@ async function wordsIn(req, sound, type) {
     return null;
   }
 }
-function tunesIn(answer2) {
-  const list = [...some(answer2?.metadata?.music).map((x) => ({ x, most: 100 })), ...some(answer2?.metadata?.humming).map((x) => ({ x, most: 1 }))].map(({ x, most }) => ({ title: cut(x?.title, 160), artist: some(x?.artists).map((a) => cut(a?.name, 100)).filter(Boolean).join(", "), score: Math.min(1, (Number(x?.score) || 0) / most) })).filter((t) => t.title).sort((a, b) => b.score - a.score);
+function tunesIn(answer3) {
+  const list = [...some(answer3?.metadata?.music).map((x) => ({ x, most: 100 })), ...some(answer3?.metadata?.humming).map((x) => ({ x, most: 1 }))].map(({ x, most }) => ({ title: cut(x?.title, 160), artist: some(x?.artists).map((a) => cut(a?.name, 100)).filter(Boolean).join(", "), score: Math.min(1, (Number(x?.score) || 0) / most) })).filter((t) => t.title).sort((a, b) => b.score - a.score);
   const plain2 = (s) => s.toLowerCase().replace(/\(.*?\)|\[.*?\]|\s-\s.*$/g, "").replace(/[^\p{L}\p{N}]+/gu, " ").trim(), seen = /* @__PURE__ */ new Set();
   return list.filter((t) => {
     const k = plain2(t.title) || t.title;
@@ -5427,10 +5556,10 @@ async function nameTune(sound, type) {
   for (const [k, v] of Object.entries({ access_key: to.key, sample_bytes: String(sound.length), timestamp: at, signature, data_type: "audio", signature_version: "1" })) form.set(k, v);
   try {
     const r = await fetch(`https://${to.host}/v1/identify`, { method: "POST", body: form, signal: AbortSignal.timeout(15e3) });
-    const answer2 = await r.json(), code = Number(answer2?.status?.code);
-    if (code === 0) return tunesIn(answer2);
+    const answer3 = await r.json(), code = Number(answer3?.status?.code);
+    if (code === 0) return tunesIn(answer3);
     if (code === 1001 || code === 2004) return [];
-    console.error("Humming:", r.status, code, cut(answer2?.status?.msg, 100));
+    console.error("Humming:", r.status, code, cut(answer3?.status?.msg, 100));
     return code === 3003 || code === 3015 ? "busy" : code === 3001 || code === 3014 ? "off" : "down";
   } catch (e) {
     console.error("Humming:", String(e).slice(0, 200));
@@ -5611,6 +5740,11 @@ var readLogo = null;
 var ytmusic = new YTMusic();
 var youtubeSearch = new YouTubeSearch();
 async function handler(req) {
+  const started = Date.now(), res = await answer2(req), { pathname } = new URL(req.url);
+  if (req.method !== "OPTIONS" && !/^\/api\/admin(\/|$)/.test(pathname)) countRequest(req, pathname, res.status, Date.now() - started);
+  return res;
+}
+async function answer2(req) {
   const url = new URL(req.url);
   const { pathname, searchParams } = url;
   if (req.method === "OPTIONS") {

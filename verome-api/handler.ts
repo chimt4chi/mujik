@@ -11,6 +11,7 @@ import { YTMusic } from "./src/services/ytmusic.ts";
 import { YouTubeSearch } from "./src/services/youtube-search.ts";
 import { json, corsHeaders } from "./src/helpers/response.ts";
 import { html as uiHtml } from "./ui.ts";
+import { countRequest } from "./src/services/load.ts";
 
 // Routes
 import { handleSearch, handleSearchSuggestions, handleYTSearch } from "./src/routes/search.ts";
@@ -37,7 +38,14 @@ const youtubeSearch = new YouTubeSearch();
 
 // ─── Request Handler ────────────────────────────────────────
 
+/** Answers a request, and counts it for the dashboard. The dashboard's own requests don't count. */
 export async function handler(req: Request): Promise<Response> {
+  const started = Date.now(), res = await answer(req), { pathname } = new URL(req.url);
+  if (req.method !== "OPTIONS" && !/^\/api\/admin(\/|$)/.test(pathname)) countRequest(req, pathname, res.status, Date.now() - started);
+  return res;
+}
+
+async function answer(req: Request): Promise<Response> {
   const url = new URL(req.url);
   const { pathname, searchParams } = url;
 
