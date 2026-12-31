@@ -3,6 +3,10 @@
 Written for listeners: the update window in the app shows these lines (src/changelog.ts). New lines go under a heading `## Next`,
 which gets its version number when it is committed (scripts/bump-version.mjs). Short sentences, the most interesting one first.
 
+## 1.1.124
+
+- Settings are easier to find your way in, with a live preview of the lyrics animations.
+
 ## 1.1.123
 
 - Many more songs have lyrics that follow the singer.
