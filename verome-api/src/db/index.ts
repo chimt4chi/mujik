@@ -132,6 +132,16 @@ const SCHEMA = [
      created_at INTEGER NOT NULL,
      expires_at INTEGER NOT NULL
    )`,
+  // Requests to the server in five-minute buckets, by what they were for (services/load.ts).
+  `CREATE TABLE IF NOT EXISTS server_load (
+     bucket INTEGER NOT NULL,
+     area TEXT NOT NULL,
+     requests INTEGER NOT NULL,
+     errors INTEGER NOT NULL,
+     total_ms INTEGER NOT NULL,
+     max_ms INTEGER NOT NULL,
+     PRIMARY KEY (bucket, area)
+   )`,
 ];
 
 /* ---------- Turso over HTTP (/v2/pipeline) ---------- */

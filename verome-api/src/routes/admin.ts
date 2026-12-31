@@ -6,7 +6,7 @@
  * POST /api/admin/open       { code } → the cookie
  * POST /api/admin/enter      { password } → the cookie
  * POST /api/admin/secret     { password }                        a new admin password
- * GET  /api/admin/live|people|reports|downloads|settings
+ * GET  /api/admin/live|people|load|reports|downloads|settings
  * POST /api/admin/settings   { … }                               what services/settings.ts knows
  * POST /api/admin/password   { password, everyone, signOut }     the shared password
  * POST /api/admin/person     { id, do, password? }
@@ -20,6 +20,7 @@ import { ADMIN_DAYS, adminOf, browsers, change, type Deed, endBrowser, enter, go
 import { randomHex } from "../services/auth.ts";
 import { closeReports, listReports, signedByOwner } from "../services/bugs.ts";
 import { listDownloads } from "../services/downloads.ts";
+import { load } from "../services/load.ts";
 import { changeOf, saveSettings, type Settings, settings, signInNote } from "../services/settings.ts";
 
 const SAFE = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "X-Robots-Tag": "noindex" };
@@ -73,6 +74,7 @@ export async function handleAdminRoutes(req: Request, url: URL): Promise<Respons
     if (!post) {
       if (at === "live") return answer(await live());
       if (at === "people") return answer({ people: await people() });
+      if (at === "load") return answer(await load());
       if (at === "reports") return answer({ reports: await listReports("all") });
       if (at === "downloads") return answer(await listDownloads());
       if (at === "settings") return answer({ settings: shown(await settings(true)), browsers: await browsers(me), secret: await hasSecret() });

@@ -9,6 +9,7 @@
  */
 import { Arg, Row, Stmt, getDb } from "../db/index.ts";
 import { bearerHash } from "./auth.ts";
+import { heldOpen } from "./load.ts";
 
 /** A device that has not checked in for this long is treated as gone (a phone with the screen off checks in only now and then). */
 const ONLINE_MS = 90_000;
@@ -93,7 +94,7 @@ export async function report(req: Request, r: Report): Promise<Record<string, un
   let [others, commands, docs, [at]] = rows.slice(first.length);
 
   if (r.wait > 0 && !commands.length && markOf(at) === r.mark) {
-    const until = now + Math.min(MAX_WAIT, r.wait);
+    const from = Date.now(), until = now + Math.min(MAX_WAIT, r.wait);
     const mine = waiting.get(me) ?? new Map<string, Waiter>();
     waiting.set(me, mine);
     let over = false, go = () => {};
@@ -109,6 +110,7 @@ export async function report(req: Request, r: Report): Promise<Record<string, un
         break;
       }
     } finally {
+      heldOpen(req, Date.now() - from);
       if (mine.get(r.id) === self) mine.delete(r.id);
       if (!mine.size && waiting.get(me) === mine) waiting.delete(me);
     }
