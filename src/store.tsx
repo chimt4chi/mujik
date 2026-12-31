@@ -14,7 +14,7 @@ import * as Q from './queue';
 import { track as ping } from './analytics';
 import { extendListen, getHistory, loadHistory, recordListen } from './stats';
 import { loadTaste, recordSkip, setLiked, suggestSongs } from './taste';
-import { loadDoc, saveDoc, flushDocs } from './persist';
+import { loadDoc, localDoc, onMerged, saveDoc, saveLike, flushDocs } from './persist';
 import { loadPlaylists } from './playlists';
 import { beforeRestart, wasPlaying } from './restart';
 import { shareSound } from './sound';
@@ -221,7 +221,11 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     loadHistory();
     void loadTaste();
     void loadPlaylists();
-    loadDoc<Track[]>('favs').then((v) => Array.isArray(v) && setFavs(v));
+    // the device's own copy at once, then the server's
+    let answered = false;
+    localDoc<Track[]>('favs').then((v) => { if (!answered && Array.isArray(v)) setFavs((now) => (now.length ? now : v)); }).catch(() => {});
+    loadDoc<Track[]>('favs').then((v) => { answered = true; if (Array.isArray(v)) setFavs(v); });
+    onMerged('favs', (v) => setFavs(v as Track[]));
     loadDoc<any>('session').then((v) => {
       if (!v || queueRef.current.length) return;
       try {
@@ -361,7 +365,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     const all = favsRef.current, liked = all.some((f) => f.id === t.id);
     const nf = liked ? all.filter((f) => f.id !== t.id) : [...all, t];
     favsRef.current = nf; // a second press may come before the next render
-    setFavs(nf); saveDoc('favs', nf);
+    setFavs(nf); saveLike(t, !liked);
     ping(liked ? 'unlike' : 'like', { title: t.title, artist: t.artist });
   }, []);
   const refilling = useRef<Promise<number> | null>(null);
