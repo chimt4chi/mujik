@@ -9,8 +9,9 @@ import { Ionicons } from '@expo/vector-icons';
 import { Icon } from './icon';
 import { setVideoOpen, useVideoOpen } from './video';
 import { Glass, rowShape, useFloor } from './glass';
+import { openFull, useIdle } from './full';
 import { Ghost, LinesGhost, Loader } from './loading';
-import { Enter, Pop, Press, Ring, SWIPED, Sparks, Turning, calm, justSwiped, useSwipe } from './motion';
+import { Show, Enter, Pop, Press, Ring, SWIPED, Sparks, Turning, calm, justSwiped, useSwipe } from './motion';
 import { useAt, usePosition } from './position';
 import { addFiles, save, savedSize, unsave, useKept, useSaved } from './saved';
 import { canKeep, canPick } from './files';
@@ -1549,15 +1550,49 @@ export function VideoButton({ size }: { size?: number }) {
 }
 
 /* ---------- Desktop: the player docked along the bottom ---------- */
+/** What is left of the bar while nobody is at the mouse: the song, how far it is, and the button to stop it. */
+function RestingBar() {
+  const { current, duration, next } = useStore('current', 'duration', 'next');
+  const position = usePosition();
+  if (!current) return null;
+  return (
+    <View style={{ height: REST.height, flexDirection: 'row', alignItems: 'center', gap: 12, paddingLeft: 12, paddingRight: 12 }}>
+      <View style={{ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+        <Art uri={current.art} seed={current.title} by={current.artist} size={48} radius={16} />
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Text numberOfLines={1} style={s.title}>{current.title}</Text>
+          <Text numberOfLines={1} style={s.sub}>{current.artist}</Text>
+        </View>
+      </View>
+      {/* in the middle, as in the whole bar: it stays under the mouse that comes for it */}
+      <PlayButton size={46} />
+      <View style={{ flex: 1, flexDirection: 'row', justifyContent: 'flex-end' }}>
+        <IconBtn name="play-skip-forward" label="Next" size={24} color={C.text} onPress={() => { tapFeedback(); next(); }} />
+        <Heart key={'h' + current.id} t={current} color={C.text} />
+      </View>
+      <View pointerEvents="none" style={{ position: 'absolute', left: 30, right: 30, bottom: 2, height: 2, borderRadius: 1, backgroundColor: 'rgba(255,255,255,0.18)' }}>
+        <View style={{ width: `${duration > 0 ? Math.min(100, (position / duration) * 100) : 0}%`, height: 2, borderRadius: 1, backgroundColor: C.wave }} />
+      </View>
+    </View>
+  );
+}
+const REST = { width: 480, height: 70 };
+
 export function PlayBar() {
   const { current, volume, setVolume, message, preview, requestOpen, lyricsOpen, setLyricsOpen, queueOpen, setQueueOpen } = useStore('current', 'volume', 'setVolume', 'message', 'preview', 'requestOpen', 'lyricsOpen', 'setLyricsOpen', 'queueOpen', 'setQueueOpen');
-  const { width } = useWindowDimensions();
+  const { width } = useWindowDimensions(), beside = width > 1360; // the wave beside the buttons, or under them
+  const rest = useIdle(5000, !!current), [room, setRoom] = useState(0);
+  const ease = calm() ? {} : { transition: 'width 0.5s cubic-bezier(0.22,1,0.36,1), height 0.5s cubic-bezier(0.22,1,0.36,1), border-radius 0.5s' };
+  const full = () => { if (current) openFull(() => setLyricsOpen(false)); };
   return (
-    <View>
+    // it keeps its height while the bar is small, so that the page behind does not move
+    <View pointerEvents="box-none" onLayout={(e) => setRoom(e.nativeEvent.layout.width)} style={{ height: 92, alignItems: 'center', justifyContent: beside ? 'center' : 'flex-start' }}>
     {!!message && <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, bottom: 100, alignItems: 'center' }}><Enter key={message} y={12}><Text numberOfLines={1} style={s.toast}>{message}</Text></Enter></View>}
-    <Glass style={s.bar}>
+    <Glass style={[{ width: rest ? REST.width : '100%', height: rest ? REST.height : 92, borderRadius: rest ? 34 : 38, overflow: 'hidden' }, ease] as object}>
+    {/* laid out for the whole width all the time: it is uncovered, not squeezed */}
+    <View aria-hidden={rest} style={[s.bar, { position: 'absolute', left: '50%', top: '50%', marginTop: -47, width: room ? room - 2 : '100%', marginLeft: room ? -(room - 2) / 2 : '-50%', opacity: rest ? 0 : 1, visibility: rest ? 'hidden' : 'visible', ...(calm() ? {} : { transition: rest ? 'opacity 0.3s, visibility 0.3s' : 'opacity 0.3s' /* there for a click at once */ }) } as object]}>
       <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 12, minWidth: 0 }}>
-        {current && <Enter key={'c' + current.id} y={0} scale={0.7} ms={460} spring><Art uri={current.art} seed={current.title} by={current.artist} size={60} radius={20} /></Enter>}
+        {current && <Enter key={'c' + current.id} y={0} scale={0.7} ms={460} spring><Press accessibilityLabel="Open the full screen player" onPress={full}><Art uri={current.art} seed={current.title} by={current.artist} size={60} radius={20} /></Press></Enter>}
         <Enter key={current?.id ?? ''} x={-10} y={0} style={{ minWidth: 0, flexShrink: 1 }}>
           <Pressable disabled={!current || !(current.rgId || current.releaseId)} onPress={() => current && requestOpen('album', current)} style={{ alignSelf: 'flex-start', maxWidth: '100%' }}>
             {({ hovered }: any) => <Text numberOfLines={1} style={[s.title, hovered && current && (current.rgId || current.releaseId) ? { textDecorationLine: 'underline' } : null]}>{current?.title ?? ''}</Text>}
@@ -1566,17 +1601,20 @@ export function PlayBar() {
         </Enter>
         {current && <View style={{ flexDirection: 'row' }}><Heart key={'h' + current.id} t={current} /><ShareButton t={current} size={18} /></View>}
       </View>
-      {width > 1120 ? <Transport /> : <View style={{ flex: 1.2, alignItems: 'center' }}><Transport low /><SeekRow small /></View>}
-      <View style={{ flex: width > 1120 ? 1.5 : undefined, flexDirection: 'row', alignItems: 'center', gap: width > 1200 ? 4 : 0 }}>
-        {width > 1120 && <View style={{ flex: 1, minWidth: 0, marginRight: 6 }}><SeekRow /></View>}
+      {beside ? <Transport /> : <View style={{ flex: 1.2, alignItems: 'center' }}><Transport low /><SeekRow small /></View>}
+      <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: beside ? 4 : 0 }}>
+        {beside && <View style={{ flex: 1, minWidth: 0, marginRight: 6 }}><SeekRow /></View>}
         {current && preview && <Text style={s.tag}>PREVIEW</Text>}
         <VideoButton />
         <DevicesButton />
         <IconBtn name="reader-outline" label="Lyrics" color={lyricsOpen ? C.amber : C.text} onPress={() => current && setLyricsOpen(!lyricsOpen)} />
         <IconBtn name="list" label="Queue" color={queueOpen ? C.amber : C.text} onPress={() => setQueueOpen(!queueOpen)} />
         <IconBtn name={volume === 0 ? 'volume-mute' : volume < 0.5 ? 'volume-low' : 'volume-high'} label={volume === 0 ? 'Sound on' : 'Mute'} color={C.text} onPress={() => setVolume(volume === 0 ? 1 : 0)} />
-        {width > 1200 && <View style={{ width: 84 }}><Slider value={volume} onChange={setVolume} /></View>}
+        {beside && <View style={{ width: 84 }}><Slider value={volume} onChange={setVolume} /></View>}
+        <IconBtn name="expand-outline" label="Full screen" size={20} color={C.text} onPress={full} />
       </View>
+    </View>
+    <Show on={rest} style={{ position: 'absolute', left: 0, right: 0, bottom: 0 }}><RestingBar /></Show>
     </Glass>
     </View>
   );

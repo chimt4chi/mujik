@@ -3,6 +3,11 @@
 Written for listeners: the update window in the app shows these lines (src/changelog.ts). New lines go under a heading `## Next`,
 which gets its version number when it is committed (scripts/bump-version.mjs). Short sentences, the most interesting one first.
 
+## 1.1.126
+
+- On computers the player shrinks to the song and its buttons when you are not using it.
+- New full screen player: a cover that follows the mouse, a spinning record, big lyrics and reactions. Press E.
+
 ## 1.1.125
 
 - Choosing your tastes is quicker, and you can go back without changing anything.

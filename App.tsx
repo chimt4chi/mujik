@@ -46,6 +46,8 @@ import { note } from './src/log';
 import { StatsScreen } from './src/StatsScreen';
 import { GetApp, GetAppPill, askedForApp } from './src/GetApp';
 import { Onboarding } from './src/Onboarding';
+import { FullPlayer } from './src/FullPlayer';
+import { openFull, useFull } from './src/full';
 import { getPlaylists, usePlaylists } from './src/playlists';
 import { Prefs, savePrefs, showPrefs } from './src/prefs';
 import { screen, startAnalytics, track } from './src/analytics';
@@ -513,7 +515,7 @@ function Shell() {
     setLyricsOpen(false);
     setVideoOpen(false);
   }, [setLyricsOpen]);
-  const videoOpen = useVideoOpen(), floor = useFloor();
+  const videoOpen = useVideoOpen(), floor = useFloor(), bigPlayer = useFull();
   useKeys((key) => {
     const a = actFor(key);
     if (!a || prefs === null || editing) return false; // the taste page has its own text boxes and nothing to play
@@ -527,6 +529,7 @@ function Shell() {
     else if (a === 'search') { setPlayerOpen(false); go({ tab: 'search' }); setTimeout(() => searchInput.current?.focus(), 60); }
     else if (a === 'talk') { if (HEARS) { setPlayerOpen(false); openVoice(); } }
     else if (a === 'lyrics') { if (store.current) store.setLyricsOpen(!store.lyricsOpen); }
+    else if (a === 'full') { if (!store.current) return false; if (wide) openFull(() => store.setLyricsOpen(false)); else setPlayerOpen(true); }
     else if (a === 'queue') { if (wide) store.setQueueOpen(!store.queueOpen); else { setPlayerOpen(false); go({ tab: 'library', lib: 'queue' }); } }
     else if (a === 'video') {
       if (!store.hasVideo) return true;
@@ -626,7 +629,7 @@ function Shell() {
       <Glow />
       {/* the players and the tabs float over the page, which runs on behind them (see useFloor) */}
       {wide ? (
-        <View style={{ flex: 1 }}>
+        <View style={[{ flex: 1 }, bigPlayer && ({ visibility: 'hidden' } as object)]}>
           <View style={{ flex: 1, flexDirection: 'row', gap: 10, paddingLeft: 16, minHeight: 0 }}>
             <Sidebar nav={nav} go={go} />
             {main}
@@ -634,7 +637,7 @@ function Shell() {
           </View>
           {full && <View style={[StyleSheet.absoluteFill, { zIndex: 5 }]}><LyricsView onClose={() => setLyricsOpen(false)} fullscreen onToggleFull={toggleFull} /></View>}
           {/* the bar only hides (after inactivity) while the lyrics are full screen */}
-          <View onLayout={(e) => setFloor(e.nativeEvent.layout.height + 32)}
+          <View pointerEvents="box-none" onLayout={(e) => setFloor(e.nativeEvent.layout.height + 32)}
             style={{ position: 'absolute', left: 16, right: 16, bottom: 16, zIndex: 10, transition: 'opacity 0.4s', ...(full && idle ? { opacity: 0, pointerEvents: 'none' } : null) } as object}>{!full && <RemoteBar />}<PlayBar /></View>
         </View>
       ) : (
@@ -647,6 +650,7 @@ function Shell() {
           </View>
         </View>
       )}
+      {wide && bigPlayer && <FullPlayer />}
       {!wide && <PlayerSheet />}
       {!wide && <LyricsModal visible={lyricsOpen} onClose={() => setLyricsOpen(false)} />}
       <SentSong />
