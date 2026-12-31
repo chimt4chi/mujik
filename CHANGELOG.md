@@ -3,6 +3,16 @@
 Written for listeners: the update window in the app shows these lines (src/changelog.ts). New lines go under a heading `## Next`,
 which gets its version number when it is committed (scripts/bump-version.mjs). Short sentences, the most interesting one first.
 
+## 1.1.119
+
+- Search answers sooner: it starts looking as soon as you pause typing.
+- Liked songs no longer go missing, even with hundreds of them or without a connection.
+- Double-tap the cover to jump 10 seconds back or forward.
+- Japanese lyrics follow the singer more closely.
+- The lyrics page tells you when it is translating, and lets you try again if that fails.
+- Next keeps the music going when the queue runs out.
+- See how many songs you have liked.
+
 ## 1.1.111
 
 - You can save more songs for offline listening when their artists share a download through Mujik.

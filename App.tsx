@@ -203,6 +203,8 @@ const SearchTab = memo(function SearchTab({ free }: { free?: number }) {
       if (typing.current !== v) return;
       void suggest(v).then((l) => { if (typing.current === v) setHints(l); });
     }, 120);
+    // a pause: most people are about to press search, so the answer is on its way already
+    if (v.length > 2) setTimeout(() => { if (typing.current === v) expectSearch(v); }, 350);
   };
   const pick = (q: string) => {
     q = q.trim();
