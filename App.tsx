@@ -331,6 +331,7 @@ const LibraryTab = memo(function LibraryTab({ lib, go }: { lib: Lib; go: (n: Par
   const setLib = (l: Lib) => go({ lib: l });
   const wide = useWide();
   const favs = usePick((s) => s.favs), queue = usePick((s) => (lib === 'queue' ? s.queue : NO_SONGS));
+  const many = lib === 'favorites' ? favs.length : saved.length;
   const root = useMemo<Page | null>(() => {
     if (lib === 'stats') return null;
     if (lib === 'favorites') return { title: 'Liked Songs', keep: lib, load: async () => ({ tracks: [...favs].reverse() }) };
@@ -343,7 +344,9 @@ const LibraryTab = memo(function LibraryTab({ lib, go }: { lib: Lib; go: (n: Par
   return (
     <View style={{ flex: 1 }}>
       <Text style={[st.pageTitle, wide && { paddingTop: 22 }]}>{!wide && inLibrary(lib) ? 'Your Library' : lib === 'queue' ? 'Queue' : LIBS.find(([k]) => k === lib)?.[1]}</Text>
+      {(lib === 'favorites' || lib === 'downloads') && many > 0 && wide && <Text style={st.howMany}>{songsIn(many)}</Text>}
       {!wide && inLibrary(lib) && <Pills items={LIBS.filter(([k]) => inLibrary(k))} value={lib} onChange={setLib} />}
+      {(lib === 'favorites' || lib === 'downloads') && many > 0 && !wide && <Text style={st.howMany}>{songsIn(many)}</Text>}
       {lib === 'stats' ? <StatsScreen /> : (
         <Browser root={root} empty={<EmptyState icon="library-outline" title="Nothing here yet" text="Songs you like or queue will show up here." />} />
       )}
@@ -351,6 +354,7 @@ const LibraryTab = memo(function LibraryTab({ lib, go }: { lib: Lib; go: (n: Par
   );
 });
 const NO_SONGS: Track[] = [];
+const songsIn = (n: number) => `${n.toLocaleString()} ${n === 1 ? 'song' : 'songs'}`;
 
 /* ---------- Chrome: sidebar, top bar, tabs ---------- */
 function Logo({ compact }: { compact?: boolean }) {
@@ -679,6 +683,7 @@ const st = StyleSheet.create({
   genre: { height: 104, borderRadius: 28, padding: 14, overflow: 'hidden' },
   genreText: { color: '#F7F1FF', fontSize: 21, fontFamily: F.display, letterSpacing: -0.5 },
   genreIcon: { position: 'absolute', right: -6, bottom: -6, transform: [{ rotate: '22deg' }] },
+  howMany: { color: C.dim, fontSize: 14, fontWeight: '600', paddingHorizontal: 20, paddingTop: 4, paddingBottom: 6 },
   pageTitle: { color: C.text, fontSize: 32, fontFamily: F.display, paddingHorizontal: 20, paddingTop: 4, letterSpacing: -0.6 },
   panelCard: { marginHorizontal: 16, marginTop: 16, padding: 20, borderRadius: 28, backgroundColor: C.card },
   label: { color: C.dim, fontSize: 11, fontWeight: '800', letterSpacing: 1.4, marginBottom: 8 },
