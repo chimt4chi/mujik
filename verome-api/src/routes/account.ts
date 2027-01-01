@@ -66,6 +66,7 @@ export async function handleAccountRoutes(req: Request, pathname: string): Promi
       if (JSON.stringify(state).length > 20_000 || (queue && JSON.stringify(queue.tracks).length > 400_000)) return error("Too large", 413);
       const r = await report(req, {
         id, state, queue, name: String(b?.name ?? "Device").slice(0, 60),
+        stops: b?.stops === true,
         have: Array.isArray(b?.have) ? b.have.map(String) : [],
         done: typeof b?.done === "number" ? b.done : undefined,
         mark: String(b?.mark ?? ""), wait: Number(b?.wait) || 0,
