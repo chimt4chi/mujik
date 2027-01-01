@@ -15,8 +15,10 @@ export type Settings = {
   lyricsAi: boolean;
   /** silent updates for phones and TVs */
   updates: boolean;
+  /** false: the owner has cut everybody's music off */
+  streams: boolean;
 };
-const DEFAULTS: Settings = { password: "", passwordAt: 0, signups: true, note: "", days: 90, voice: true, voiceEach: 200, humEach: 40, lyricsAi: true, updates: true };
+const DEFAULTS: Settings = { password: "", passwordAt: 0, signups: true, note: "", days: 90, voice: true, voiceEach: 200, humEach: 40, lyricsAi: true, updates: true, streams: true };
 const KEEP = 30_000;
 const LIMITS: Partial<Record<keyof Settings, [number, number]>> = { days: [1, 365], voiceEach: [0, 5000], humEach: [0, 600] };
 

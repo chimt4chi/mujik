@@ -10,6 +10,7 @@
  * POST /api/admin/settings   { … }                               what services/settings.ts knows
  * POST /api/admin/password   { password, everyone, signOut }     the shared password
  * POST /api/admin/person     { id, do, password? }
+ * POST /api/admin/start      { user, device }                 lifts a cut, and the music goes on there
  * POST /api/admin/reports    { id, status, version }
  * POST /api/admin/signout    everybody
  * POST /api/admin/end        { id } ends one browser's way in; without an id, this one's
@@ -19,6 +20,7 @@ import { page } from "../../admin-page.ts";
 import { ADMIN_DAYS, adminOf, browsers, change, type Deed, endBrowser, enter, goodPassword, goodSecret, hasSecret, live, newLink, openLink, people, setSecret, sharePassword, signOutAll } from "../services/admin.ts";
 import { randomHex } from "../services/auth.ts";
 import { closeReports, listReports, signedByOwner } from "../services/bugs.ts";
+import { silence, start } from "../services/devices.ts";
 import { listDownloads } from "../services/downloads.ts";
 import { load } from "../services/load.ts";
 import { changeOf, saveSettings, type Settings, settings, signInNote } from "../services/settings.ts";
@@ -28,7 +30,7 @@ const SAFE = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
 const answer = (data: unknown, status = 200, more: Record<string, string> = {}) => new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json", ...SAFE, ...more } });
 const no = (error: string, status = 400) => answer({ error }, status);
 const cookie = (value: string, seconds: number) => ({ "Set-Cookie": `mujik_admin=${value}; Path=/api/admin; Max-Age=${seconds}; HttpOnly; Secure; SameSite=Strict` });
-const DEEDS = ["block", "unblock", "signout", "password", "shared", "delete"];
+const DEEDS = ["block", "unblock", "signout", "password", "shared", "delete", "cut", "uncut"];
 
 /** "Chrome on Windows", to tell the owner's browsers apart. */
 const browserName = (ua: string) => {
@@ -98,7 +100,10 @@ export async function handleAdminRoutes(req: Request, url: URL): Promise<Respons
     if (at === "signout") { await signOutAll(); return answer({ ok: true }); }
     if (at === "settings") {
       const c = changeOf(b);
-      return c ? answer({ settings: shown(await saveSettings(c)) }) : no("That value is not possible.");
+      if (!c) return no("That value is not possible.");
+      const saved = await saveSettings(c);
+      if (c.streams === false) await silence();
+      return answer({ settings: shown(saved) });
     }
     if (at === "password") {
       if (!goodPassword(b.password)) return no("Use at least 6 characters.");
@@ -110,6 +115,7 @@ export async function handleAdminRoutes(req: Request, url: URL): Promise<Respons
       if (b.do === "password" && !goodPassword(b.password)) return no("Use at least 6 characters.");
       return await change(String(b.id ?? ""), b.do as Deed, String(b.password ?? "")) ? answer({ ok: true }) : no("This account no longer exists.", 404);
     }
+    if (at === "start") return answer({ started: await start(String(b.user ?? ""), String(b.device ?? "")) });
     if (at === "reports") {
       if (b.status !== "fixed" && b.status !== "dismissed" && b.status !== "open") return no("Unknown status");
       return answer({ closed: await closeReports([String(b.id ?? "")], b.status, String(b.version ?? "")) });

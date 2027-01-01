@@ -27,7 +27,7 @@ nav button{background:none;color:var(--dim)}nav button[aria-selected=true]{backg
 .who{width:230px;min-width:0;flex:none}.acts{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
 .track{height:4px;border-radius:2px;background:var(--line);margin-top:8px;overflow:hidden}.track i{display:block;height:100%;width:0;background:var(--coral)}
 .tag{display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:700;color:var(--dim);white-space:nowrap}.tag::before{content:"";width:8px;height:8px;border-radius:50%;border:2px solid currentColor}
-.item>.tag{min-width:112px}.tag.on{color:var(--mint)}.tag.on::before{background:currentColor}.tag.warn{color:var(--amber)}
+.item>.tag{min-width:112px}.cuts{width:92px;flex:none}.tag.on{color:var(--mint)}.tag.on::before{background:currentColor}.tag.warn{color:var(--amber)}
 .empty{background:var(--panel);border-radius:18px;padding:34px 20px;text-align:center;color:var(--dim)}
 .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,430px),1fr));gap:14px;align-items:start}.card{background:var(--panel);border-radius:20px;padding:20px;display:grid;gap:14px}
 .set{display:flex;align-items:center;gap:16px}.set>div{flex:1;min-width:0}.set input[type=number]{width:100px;flex:none}
@@ -116,7 +116,7 @@ function ask4(o) {
 var tab = 'live', live = null, got = 0, timer = 0, turn = 0, find = '';
 var TABS = [['live', 'Live'], ['people', 'People'], ['load', 'Server load'], ['settings', 'Settings'], ['reports', 'Bug reports'], ['downloads', 'Downloads']];
 function tabs() { $('tabs').replaceChildren.apply($('tabs'), TABS.map(function (t) {
-  return el('button', { role: 'tab', 'aria-selected': String(tab === t[0]), textContent: t[1], on: function () { tab = t[0]; tabs(); $('view').replaceChildren(div('empty', 'Loading…')); show(); } }); })); }
+  return el('button', { role: 'tab', 'aria-selected': String(tab === t[0]), textContent: t[1], on: function () { tab = t[0]; spot = {}; tabs(); $('view').replaceChildren(div('empty', 'Loading…')); show(); } }); })); }
 function tiles() {
   var d = live.devices, n = live.numbers, who = new Set(d.map(function (x) { return x.user; })).size, on = d.filter(function (x) { return x.playing; }).length;
   $('tiles').replaceChildren.apply($('tiles'), [['Connected now', who, many(d.length, 'device') + ', ' + n.today + ' in 24 hours'], ['Playing now', on, on === 1 ? 'device' : 'devices'], ['Accounts', n.users, n.fresh + ' new this week'], ['Downloads', n.downloads, 'of the apps'], ['Open bug reports', n.reports, n.reports ? 'waiting for you' : 'all clear']]
@@ -124,15 +124,30 @@ function tiles() {
 }
 var place = function (d) { var p = d.pos + (d.playing && !d.busy ? (d.age + Date.now() - got) / 1000 : 0); return d.dur ? Math.min(p, d.dur) : p; };
 function art(url) { var ok = /^https:\/\//.test(url); return ok ? el('img', { className: 'art', src: url, alt: '', loading: 'lazy', referrerPolicy: 'no-referrer' }) : div('art'); }
+/* Cutting off holds for every device of the listener until it is lifted: the server pauses whatever they start. */
+var spot = {}, keyOf = function (d) { return d.user + ' ' + d.id; };
+var stop = function (id, what, done) { return function (e) { var b = e.currentTarget; b.disabled = true; ask('person', { id: id, do: what }).then(function () { say(done); return show(); }).catch(function (x) { b.disabled = false; oops(x); }); }; };
+var begin = function (d) { return function (e) { var b = e.currentTarget; b.disabled = true; ask('start', { user: d.user, device: d.id }).then(function (r) { say(r.started ? (d.title ? 'Starting on ' + d.name + '. It can take a few seconds.' : d.account + ' can play again') : d.account + ' can play again, but ' + d.name + ' has gone'); return show(); }).catch(function (x) { b.disabled = false; oops(x); }); }; };
+function everyone() {
+  return live.streams ? el('button', { className: 'bad', textContent: 'Cut everyone off', on: function () {
+    ask4({ title: 'Cut everyone off?', text: 'Music stops on every connected device, and nobody can play anything until you allow it again.', button: 'Cut everyone off', done: 'Everyone is cut off', act: function () { return ask('settings', { streams: false }); } }); } })
+    : el('button', { className: 'go', textContent: 'Let everyone play', on: function (e) { var b = e.currentTarget; b.disabled = true; ask('settings', { streams: true }).then(function () { say('Everyone can play again'); return show(); }).catch(function (x) { b.disabled = false; oops(x); }); } });
+}
 function drawLive() {
-  var list = live.devices.slice().sort(function (a, b) { return (b.playing - a.playing) || (!!b.title - !!a.title) || (String(a.account) < String(b.account) ? -1 : 1); });
-  $('view').replaceChildren(div('bar', el('h2', { textContent: 'Who’s connected' })), list.length ? div('list', list.map(function (d) {
+  var held = document.activeElement && document.activeElement.getAttribute('data-cut');
+  // a row stays where it was: another one's button must not slip under the finger
+  var list = live.devices.slice().sort(function (a, b) { var x = spot[keyOf(a)], y = spot[keyOf(b)]; if (x !== undefined || y !== undefined) return (x === undefined ? 1e9 : x) - (y === undefined ? 1e9 : y); return (b.playing - a.playing) || (!!b.title - !!a.title) || (String(a.account) < String(b.account) ? -1 : 1); });
+  spot = {}; list.forEach(function (d, i) { spot[keyOf(d)] = i; });
+  $('view').replaceChildren(div('bar', [el('h2', { textContent: 'Who’s connected' }), live.streams ? null : el('span', { className: 'tag warn', textContent: 'Everyone is cut off' }), everyone()]), list.length ? div('list', list.map(function (d) {
+    var off = d.cut || !live.streams, loud = d.playing || d.busy;
     var bar = el('i'), time = el('span'), row = div('item', [art(d.art),
       div('grow', [div('cut', el('b', { textContent: d.title || 'Nothing playing' })), d.title ? div('cut dim small', [d.artist, d.dur ? ' · ' : '', time]) : null, d.title && d.dur ? div('track', bar) : null]),
       div('who', [div('cut', el('b', { textContent: d.account })), div('cut dim small', d.name)]),
-      el('span', { className: 'tag' + (d.playing ? ' on' : ''), textContent: d.busy ? 'Loading' : d.playing ? (d.video ? 'Playing video' : 'Playing') : d.title ? 'Paused' : 'Open' })]);
+      el('span', { className: 'tag' + (off ? ' warn' : d.playing ? ' on' : ''), textContent: off ? (loud ? 'Cutting off…' : 'Cut off') : d.busy ? 'Loading' : d.playing ? (d.video ? 'Playing video' : 'Playing') : d.title ? 'Paused' : 'Open' }),
+      div('acts cuts', !live.streams ? null : el('button', { className: d.cut ? '' : 'bad', textContent: d.cut ? 'Start' : 'Cut off', 'aria-label': (d.cut ? 'Start the music of ' + d.account : 'Cut off ' + d.account) + ' (' + d.name + ')', 'data-cut': keyOf(d), on: d.cut ? begin(d) : stop(d.user, 'cut', d.account + ' is cut off') }))]);
     row.tick = function () { var p = place(d); time.textContent = d.dur ? clock(p) + ' / ' + clock(d.dur) : ''; bar.style.width = d.dur ? 100 * p / d.dur + '%' : '0'; }; row.tick(); return row;
   })) : div('empty', 'Nobody has Mujik open right now.'));
+  if (held) document.querySelectorAll('[data-cut]').forEach(function (b) { if (b.getAttribute('data-cut') === held) b.focus(); });
 }
 setInterval(function () { if (tab === 'live') document.querySelectorAll('.item').forEach(function (r) { if (r.tick) r.tick(); }); }, 1000);
 
@@ -141,8 +156,9 @@ function drawPeople(d) {
   function person(p) {
     var deed = function (what, title, text, button, done) { return function () { ask4({ title: title, text: text, button: button, done: done, act: function () { return ask('person', { id: p.id, do: what }); } }); }; };
     return div('item', [div('grow', [div('cut', el('b', { textContent: p.account })), div('dim small', 'Joined ' + new Date(p.joined).toLocaleDateString() + ' · ' + many(p.signins, 'sign-in') + (p.own ? ' · own password' : ''))]),
-      el('span', { className: 'tag' + (p.blocked ? ' warn' : p.online ? ' on' : ''), textContent: p.blocked ? 'Blocked' : p.online ? 'Connected' : p.seen ? 'Seen ' + ago(p.seen) : 'Not seen yet' }),
+      el('span', { className: 'tag' + (p.blocked || p.cut ? ' warn' : p.online ? ' on' : ''), textContent: p.blocked ? 'Blocked' : p.cut ? 'Cut off' : p.online ? 'Connected' : p.seen ? 'Seen ' + ago(p.seen) : 'Not seen yet' }),
       div('acts', [
+        p.blocked ? null : el('button', { className: p.cut ? '' : 'bad', textContent: p.cut ? 'Let play' : 'Cut off', on: p.cut ? stop(p.id, 'uncut', p.account + ' can play again') : stop(p.id, 'cut', p.account + ' is cut off') }),
         el('button', { textContent: 'Password', on: function () { ask4({ title: 'A password for ' + p.account, text: 'Only this account gets it. It is signed out everywhere and needs the new password to come back.', button: 'Set password', done: 'Password set', fields: [['password', 'New password', 'text', '', { minLength: 6, maxLength: 200, required: true }]], act: function (v) { return ask('person', { id: p.id, do: 'password', password: v.password }); } }); } }),
         p.own ? el('button', { textContent: 'Use shared password', on: deed('shared', 'Back to the shared password?', p.account + ' is signed out and can come back with the shared password.', 'Use shared password', 'Changed') }) : null,
         p.blocked ? null : el('button', { textContent: 'Sign out', disabled: !p.signins, on: deed('signout', 'Sign out ' + p.account + '?', 'On every device, within a few seconds. They can sign in again.', 'Sign out', 'Signed out') }),

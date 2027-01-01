@@ -5,6 +5,7 @@
  */
 import { getDb } from "../db/index.ts";
 import { defaultPassword, hashPassword, randomHex, sha256, verifyPassword } from "./auth.ts";
+import { silence } from "./devices.ts";
 import { saveSettings, settings } from "./settings.ts";
 
 const DAY = 86_400_000, LINK_MS = 5 * 60_000;
@@ -82,18 +83,19 @@ const num = (v: unknown) => (typeof v === "number" && isFinite(v) ? v : 0);
 export async function live() {
   const now = Date.now();
   const [on, [n]] = await (await getDb()).batch([
-    [`SELECT d.user_id, d.device_id, d.name, d.state, d.seen_at, COALESCE(u.email, u.phone) AS account
+    [`SELECT d.user_id, d.device_id, d.name, d.state, d.seen_at, COALESCE(u.email, u.phone) AS account, d.user_id IN (SELECT user_id FROM cuts) AS cut
       FROM devices d JOIN users u ON u.id = d.user_id WHERE d.seen_at > ? ORDER BY d.seen_at DESC LIMIT 500`, [now - ONLINE_MS]],
     [`SELECT (SELECT COUNT(*) FROM users) AS users, (SELECT COUNT(*) FROM users WHERE created_at > ?1) AS fresh,
       (SELECT COUNT(DISTINCT user_id) FROM devices WHERE seen_at > ?2) AS today,
-      (SELECT COUNT(*) FROM app_downloads) AS downloads, (SELECT COUNT(*) FROM reports WHERE status = 'open') AS reports`, [now - 7 * DAY, now - DAY]],
+      (SELECT COUNT(*) FROM app_downloads) AS downloads, (SELECT COUNT(*) FROM reports WHERE status = 'open') AS reports,
+      NOT EXISTS (SELECT 1 FROM settings WHERE key = 'streams' AND value = 'false') AS streams`, [now - 7 * DAY, now - DAY]],
   ]);
   return {
-    numbers: n,
+    numbers: n, streams: !!n.streams,
     devices: on.map((d) => {
       const s = parse(d.state) ?? {};
       return {
-        user: d.user_id, id: d.device_id, name: d.name, account: d.account, age: now - Number(d.seen_at),
+        user: d.user_id, id: d.device_id, name: d.name, account: d.account, cut: !!d.cut, age: now - Number(d.seen_at),
         title: str(s.title), artist: str(s.artist), art: str(s.art), playing: !!s.playing, busy: !!s.busy, video: !!s.video, pos: num(s.pos), dur: num(s.dur),
       };
     }),
@@ -103,32 +105,34 @@ export async function live() {
 export async function people() {
   const now = Date.now();
   const rows = await (await getDb()).run(
-    `SELECT u.id, COALESCE(u.email, u.phone) AS account, u.created_at AS joined, r.blocked_at, COALESCE(r.own_password, 0) AS own,
+    `SELECT u.id, COALESCE(u.email, u.phone) AS account, u.created_at AS joined, r.blocked_at, COALESCE(r.own_password, 0) AS own, u.id IN (SELECT user_id FROM cuts) AS cut,
       (SELECT COUNT(*) FROM sessions s WHERE s.user_id = u.id AND s.expires_at > ?1) AS signins,
       (SELECT MAX(seen_at) FROM devices d WHERE d.user_id = u.id) AS seen
      FROM users u LEFT JOIN account_rules r ON r.user_id = u.id ORDER BY COALESCE(seen, u.created_at) DESC LIMIT 5000`, [now]);
   return rows.map((r) => ({
     id: r.id, account: r.account, joined: r.joined, seen: r.seen, online: Number(r.seen ?? 0) > now - ONLINE_MS,
-    signins: r.signins, blocked: !!r.blocked_at, own: !!r.own,
+    signins: r.signins, blocked: !!r.blocked_at, own: !!r.own, cut: !!r.cut,
   }));
 }
 
 /* ---------- Changing ---------- */
 /** Tables with a listener's things; deleting an account empties them all. */
-const OF_USER = ["sessions", "user_data", "devices", "device_commands", "device_live", "reports", "app_downloads", "voice_uses", "account_rules"];
+const OF_USER = ["sessions", "user_data", "devices", "device_commands", "device_live", "reports", "app_downloads", "voice_uses", "account_rules", "cuts"];
 const out = (id: string): [string, string[]][] => ["sessions", "devices", "device_live", "device_commands"].map((t) => [`DELETE FROM ${t} WHERE user_id = ?`, [id]]);
 const rule = (id: string, col: "blocked_at" | "own_password", v: number | null): [string, (string | number | null)[]] =>
   [`INSERT INTO account_rules (user_id, ${col}) VALUES (?, ?) ON CONFLICT(user_id) DO UPDATE SET ${col} = excluded.${col}`, [id, v]];
 
 export const goodPassword = (p: unknown): p is string => typeof p === "string" && p.length >= 6 && p.length <= 200;
 
-export type Deed = "block" | "unblock" | "signout" | "password" | "shared" | "delete";
+export type Deed = "block" | "unblock" | "signout" | "password" | "shared" | "delete" | "cut" | "uncut";
 /** False: no such account. */
 export async function change(id: string, deed: Deed, password = ""): Promise<boolean> {
   const db = await getDb();
   if (!(await db.run("SELECT id FROM users WHERE id = ?", [id])).length) return false;
   if (deed === "block") await db.batch([rule(id, "blocked_at", Date.now()), ...out(id)]);
   else if (deed === "unblock") await db.batch([rule(id, "blocked_at", null)]);
+  else if (deed === "cut") { await db.run("INSERT INTO cuts (user_id, created_at) VALUES (?, ?) ON CONFLICT(user_id) DO NOTHING", [id, Date.now()]); await silence(id); }
+  else if (deed === "uncut") await db.run("DELETE FROM cuts WHERE user_id = ?", [id]);
   else if (deed === "signout") await db.batch(out(id));
   else if (deed === "password") await db.batch([["UPDATE users SET password_hash = ? WHERE id = ?", [await hashPassword(password), id]], rule(id, "own_password", 1), ...out(id)]);
   else if (deed === "shared") await db.batch([["UPDATE users SET password_hash = ? WHERE id = ?", [await sharedHash(), id]], rule(id, "own_password", 0), ...out(id)]);
