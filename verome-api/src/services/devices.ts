@@ -24,6 +24,45 @@ const ME = "(SELECT user_id FROM sessions WHERE token_hash = ?1 AND expires_at >
 const FROM_ME = "FROM sessions WHERE token_hash = ?1 AND expires_at > ?2";
 const HANDOVERS = ["transfer", "handoff"];
 
+/** The owner can cut off a listener's music, or everybody's. Their apps get this error for it and do not play. One
+ * from before that knew it is told to pause, whenever it plays. */
+const REFUSED = "Server error. Try again later.";
+const PAUSE = '{"type":"pause"}';
+const IS_CUT = "(user_id IN (SELECT user_id FROM cuts) OR EXISTS (SELECT 1 FROM settings WHERE key = 'streams' AND value = 'false'))";
+/** A device that got a command reports again at once: one that is slow to pause must not go round in circles. */
+const ROUND_MS = 5_000, ROUNDS = 10;
+const told = new Map<string, { from: number; n: number }>();
+function circling(id: string, now: number): boolean {
+  const t = told.get(id);
+  if (t && now - t.from < ROUND_MS) return ++t.n > ROUNDS;
+  if (told.size > 5000) told.clear();
+  told.set(id, { from: now, n: 1 });
+  return false;
+}
+/** The owner starts a listener's music again. The apps only know a button that turns it on or off, so it is not for one that plays. */
+const START = '{"type":"toggle","start":true}', LATE_START = 60_000;
+export async function start(user: string, device: string): Promise<boolean> {
+  const now = Date.now();
+  const [, , added] = await (await getDb()).batch([
+    ["DELETE FROM cuts WHERE user_id = ?", [user]],
+    ["DELETE FROM device_commands WHERE user_id = ? AND (body = ? OR (body = ? AND device_id = ?))", [user, START, PAUSE, device]],
+    ["INSERT INTO device_commands (user_id, device_id, body, created_at) SELECT user_id, device_id, ?, ? FROM devices WHERE user_id = ? AND device_id = ? AND seen_at > ? RETURNING id", [START, now, user, device, now - ONLINE_MS]],
+  ]);
+  wake(user);
+  return !!added.length;
+}
+
+/** Pauses what plays now: on the devices of one listener, or on all of them. */
+export async function silence(user?: string): Promise<void> {
+  const now = Date.now();
+  const only = user ? " AND user_id = ?" : "", who = user ? [user] : [];
+  await (await getDb()).batch([
+    [`DELETE FROM device_commands WHERE body = ?${only}`, [START, ...who]],
+    [`INSERT INTO device_commands (user_id, device_id, body, created_at) SELECT user_id, device_id, ?, ? FROM devices WHERE seen_at > ?${only}`, [PAUSE, now, now - ONLINE_MS, ...who]],
+  ]);
+  if (user) wake(user); else for (const u of waiting.keys()) wake(u);
+}
+
 type Waiter = { /** look for news now */ look: () => void; /** nobody listens any more */ end: () => void };
 const waiting = new Map<string, Map<string, Waiter>>(); // the open requests, by user and device
 const wake = (user: string, except = "") => waiting.get(user)?.forEach((w, device) => { if (device !== except) w.look(); });
@@ -69,13 +108,15 @@ export async function report(req: Request, r: Report): Promise<Record<string, un
     `SELECT (SELECT group_concat(x) FROM (SELECT d.device_id || ':' || COALESCE(l.sig, '') AS x FROM devices d LEFT JOIN device_live l ON l.user_id = d.user_id AND l.device_id = d.device_id
         WHERE d.user_id = ${ME} AND d.device_id <> ?3 AND d.seen_at > ?4 ORDER BY d.device_id)) AS others,
       (SELECT group_concat(x) FROM (SELECT key || updated_at AS x FROM user_data WHERE user_id = ${ME} AND key IN ('favs', 'playlists') ORDER BY key)) AS docs,
-      (SELECT max(id) FROM device_commands WHERE user_id = ${ME} AND device_id = ?3) AS command`,
+      (SELECT max(id) FROM device_commands WHERE user_id = ${ME} AND device_id = ?3) AS command,
+      (SELECT ${IS_CUT} ${FROM_ME}) AS cut`,
     [token, now, r.id, now - ONLINE_MS],
   ];
-  const markOf = (x: Row) => `${x.others ?? ""}#${x.docs ?? ""}`;
+  const markOf = (x: Row) => `${x.others ?? ""}#${x.docs ?? ""}${x.cut ? "#" : ""}`;
   const pressed = (x: Row) => Number(x.command ?? 0) > (r.done ?? 0);
 
   let now = Date.now();
+  const on = !!(r.state?.playing || r.state?.busy), loud = on && !circling(r.id, now);
   const first: Stmt[] = [
     [`SELECT user_id, (SELECT sig FROM device_live l WHERE l.user_id = sessions.user_id AND l.device_id = ?3) AS sig ${FROM_ME}`, [token, now, r.id]],
     [`INSERT INTO devices (user_id, device_id, name, state, seen_at) SELECT user_id, ?3, ?4, ?5, ?2 ${FROM_ME}
@@ -84,6 +125,7 @@ export async function report(req: Request, r: Report): Promise<Record<string, un
       ON CONFLICT(user_id, device_id) DO UPDATE SET sig = excluded.sig, queue_v = COALESCE(excluded.queue_v, queue_v), queue = COALESCE(excluded.queue, queue)`,
       [token, now, r.id, sig, r.queue?.v ?? null, r.queue ? JSON.stringify(r.queue.tracks) : null]],
     ...(r.done ? [[`DELETE FROM device_commands WHERE user_id = ${ME} AND device_id = ?3 AND id <= ?4`, [token, now, r.id, r.done]] as Stmt] : []),
+    ...(loud ? [[`INSERT INTO device_commands (user_id, device_id, body, created_at) SELECT user_id, ?3, ?4, ?2 ${FROM_ME} AND ${IS_CUT}`, [token, now, r.id, PAUSE]] as Stmt] : []),
   ];
   const rows = await db.batch([...first, ...news(now)]);
   const user = rows[0][0]?.user_id;
@@ -118,7 +160,8 @@ export async function report(req: Request, r: Report): Promise<Record<string, un
 
   now = Date.now(); // the ages below are those at the moment of answering, however long this request was open
   const all = commands.map((c) => ({ id: Number(c.id), cmd: parse(c.body), age: now - Number(c.created_at) })).sort((a, b) => a.id - b.id);
-  const timely = all.filter(({ cmd, age }) => cmd && age < (HANDOVERS.includes(cmd.type) ? LATE_HANDOVER : LATE));
+  const timely = all.filter(({ cmd, age }) => cmd && (cmd.start ? !on && r.state?.title && age < LATE_START : age < (HANDOVERS.includes(cmd.type) ? LATE_HANDOVER : LATE)))
+    .map((c) => (c.cmd.start ? { ...c, cmd: { type: "toggle" } } : c));
   return {
     devices: others.map((d) => ({
       id: d.device_id, name: d.name, state: parse(d.state), age: now - Number(d.seen_at),
@@ -126,6 +169,7 @@ export async function report(req: Request, r: Report): Promise<Record<string, un
     })),
     commands: timely.map(({ id, cmd }) => (old ? cmd : { id, cmd })),
     versions: Object.fromEntries(docs.map((v) => [String(v.key), Number(v.updated_at)])),
+    ...(at.cut ? { error: REFUSED } : {}),
     ...(old ? {} : { mark: markOf(at), done: all.length ? all[all.length - 1].id : r.done }),
   };
 }

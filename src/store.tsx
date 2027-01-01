@@ -6,6 +6,7 @@ import { createAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
 import { Credit, Track, YTVideo, audioNow, findAudio, findMusicVideos, foundInstead, getReady, youtubeFind } from './api';
 import { yt, YTEvent } from './yt';
 import { isTV } from './tv';
+import { onRefused, refused, tried } from './refused';
 import { after, runDue } from './timers';
 import { follow } from './position';
 import { note } from './log';
@@ -259,6 +260,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   }, [setWant]);
   const loadedId = useRef('');
   const loadYt = useCallback((id: string, start = 0) => {
+    if (refused()) return;
     loadedId.current = id;
     const cmd = { t: 'load' as const, id, ...(start > 1 ? { start } : {}) };
     unwatch.current();
@@ -281,9 +283,17 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   }, [offerPlay]);
 
   const resumeAfterCall = useRef(false);
+  /** Does the server refuse to let this account play? Then it says so, and nothing starts. */
+  const barred = useCallback((): boolean => {
+    if (!refused()) return false;
+    setMessage(refused());
+    tried();
+    return true;
+  }, []);
   const playAt = useCallback(async function run(i: number, startAt = 0): Promise<void> {
     const q = queueRef.current;
     if (i < 0 || i >= q.length) return;
+    if (barred()) return setWant(false);
     const t = q[i];
     const left = curRef.current, sec = posRef.current;
     if (left && scrobbled.current) extendListen(left.id, sec * 1000); // final play time of the track we're leaving
@@ -343,8 +353,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         ping('play', { title: t.title, artist: t.artist, source: 'youtube', full: true });
         return;
       }
-      player.replace(audio.url);
       setResolving(false);
+      if (refused()) return setWant(false);
+      player.replace(audio.url);
       player.play();
       started.current = true;
       note(`playing ${/^(blob|file):/.test(audio.url) ? 'a file on this device' : audio.full ? 'a stream' : 'a preview'}`);
@@ -358,7 +369,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       setResolving(false); setWant(false);
       setMessage(`Couldn’t play “${t.title}”.`);
     }
-  }, [loadYt, setWant]);
+  }, [loadYt, setWant, barred]);
 
   const favsRef = useRef<Track[]>([]);
   useEffect(() => { favsRef.current = favs; setLiked(favs); }, [favs]);
@@ -412,10 +423,11 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     await p;
   }, []);
   const playList = useCallback((list: Track[], i: number, made?: boolean) => {
+    if (barred()) return;
     failsRef.current = 0;
     if (list !== queueRef.current) { queueRef.current = Q.start(list, i, made); setQueue(queueRef.current); } // else a song further on in the same queue
     playAt(i);
-  }, [playAt]);
+  }, [playAt, barred]);
 
   const drawn = useRef<{ after: number; i: number; t: Track } | null>(null); // the song shuffle has picked to come next
   /** Which song comes after this one; -1 when the queue ends here. */
@@ -434,6 +446,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const seeking = useRef<Track | null>(null); // the last song of the queue, while what comes after it is looked for
   const next = useCallback(() => {
     if (!queueRef.current.length) return;
+    if (barred()) return setWant(false);
     const i = upNext();
     if (i >= 0) return void playAt(i);
     // autoplay: keep the music going
@@ -457,7 +470,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       setMessage('No more songs found. Search for something to play next.');
       if (!started.current) setWant(false);
     })();
-  }, [playAt, refill, upNext, setWant]);
+  }, [playAt, refill, upNext, setWant, barred]);
   /** When a track ends: repeat-one replays it, otherwise advance. */
   const onEnded = useCallback(() => {
     // credit the whole track to the history before anything moves on (the queue may stop here)
@@ -477,6 +490,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
   /** Play or pause: shown at once, and done as soon as the player can. */
   const press = useCallback((on: boolean) => {
+    if (on && barred()) on = false;
     pressedAt.current = Date.now();
     resumeAfterCall.current = false;
     userPaused.current = !on;
@@ -484,12 +498,18 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     setWant(on);
     if (ytModeRef.current) yt.send({ t: on ? 'play' : 'pause' });
     else if (!resolvingRef.current) { if (on) player.play(); else player.pause(); }
-  }, [setWant]);
+  }, [setWant, barred]);
+  // Refused while it plays: it stops, and says why.
+  useEffect(() => onRefused(() => {
+    if (!refused() || !wantRef.current || resumeRef.current) return;
+    press(false);
+    setMessage(refused());
+  }), [press]);
 
   useEffect(() => {
     // Paused by the phone, not the listener: at most 3 automatic restarts a minute.
     const allowResume = () => {
-      if (!pausedWhenAway || AppState.currentState === 'active') return false;
+      if (refused() || !pausedWhenAway || AppState.currentState === 'active') return false;
       const now = Date.now();
       resumes.current = resumes.current.filter((t) => now - t < 60_000);
       return resumes.current.length < 3 && resumes.current.push(now) > 0;
@@ -497,6 +517,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     yt.onEvent = (e: YTEvent) => {
       runDue(); // the silent player may be stuck; the song's own reports keep the timers going too
       if (!ytModeRef.current) return;
+      if (e.playing && refused()) { yt.send({ t: 'pause' }); return setWant(false); }
       // Asked for, not begun yet: this is about the song before it, which YouTube also reports as paused when another one is loaded.
       if (!started.current && !e.gone && e.error === undefined && !e.playing) {
         // with a length it is the new one, stopped by Android before it could begin
@@ -894,7 +915,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     message, preview, favs,
     playList, next, prev,
     adopt: (ss) => {
-      if (!ss.queue?.[ss.index]) return;
+      if (!ss.queue?.[ss.index] || barred()) return;
       queueRef.current = ss.queue.slice(); setQueue(queueRef.current);
       setShuffle(!!ss.shuffle); setRepeat(ss.repeat || 'off');
       void playAt(ss.index, ss.pos);
@@ -907,7 +928,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     refreshQueue,
     removeFromQueue: (i) => { queueRef.current = Q.remove(queueRef.current, indexRef.current, i); setQueue(queueRef.current); },
     moveQueue: (from, to) => { queueRef.current = Q.move(queueRef.current, indexRef.current, from, to); setQueue(queueRef.current); },
-    playRadio: (t) => { failsRef.current = 0; queueRef.current = [t]; setQueue(queueRef.current); void playAt(0); void refill(); },
+    playRadio: (t) => { if (barred()) return; failsRef.current = 0; queueRef.current = [t]; setQueue(queueRef.current); void playAt(0); void refill(); },
     playNext: (t) => { queueRef.current = Q.addNext(queueRef.current, indexRef.current, t); setQueue(queueRef.current); setMessage(`“${t.title}” will play next`); },
     togglePlay: () => { failsRef.current = 0; if (resumeRef.current) void playAt(indexRef.current, resumeRef.current.pos); else if (curRef.current) press(!wantRef.current); },
     seek,
@@ -925,7 +946,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     // a song left from last time has one too, it only has to start first
     hasVideo: videosOn && (ytMode || (!!resume && !!queue[index]?.yt)),
     showVideo: (on) => { if (on && resumeRef.current) void playAt(indexRef.current, resumeRef.current.pos); if (on) setLyricsOpen(false); setVideoOpen(on); },
-  }), [refill, refreshQueue, lyricsOpen, queueOpen, queue, index, between, playing, sounding, duration, shuffle, repeat, navReq, message, preview, favs, volume, playList, playAt, next, prev, seek, press, toggleFav, videoOpen, videosOn, ytMode, resume]);
+  }), [barred, refill, refreshQueue, lyricsOpen, queueOpen, queue, index, between, playing, sounding, duration, shuffle, repeat, navReq, message, preview, favs, volume, playList, playAt, next, prev, seek, press, toggleFav, videoOpen, videosOn, ytMode, resume]);
 
   return <StoreContext.Provider value={value}>{children}</StoreContext.Provider>;
 }

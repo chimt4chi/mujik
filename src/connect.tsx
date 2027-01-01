@@ -18,6 +18,7 @@ import { reloadPlaylists } from './playlists';
 import { played, shown } from './position';
 import * as Q from './queue';
 import { StoreContext, usePublished, type Store } from './store';
+import { onTried, refused, setRefused, tried } from './refused';
 import { press } from './shortcuts';
 import { after } from './timers';
 import { isTV } from './tv';
@@ -82,6 +83,8 @@ async function deviceId(): Promise<string> {
   return id;
 }
 
+/** What makes a device play. */
+const STARTS = ['toggle', 'next', 'prev', 'transfer', 'handoff', 'jump', 'radio'];
 const post = (path: string, body: unknown, signal?: AbortSignal) => authFetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal });
 const ids = (q?: Track[]) => (q || []).map((t) => t.id).join();
 const posOf = (d: Device) => (d.state?.pos || 0) + (d.state?.playing && !d.state.busy ? (Date.now() - d.got + d.age) / 1000 : 0);
@@ -142,6 +145,12 @@ export function ConnectProvider({ children }: { children: React.ReactNode }) {
   const line = useRef(Promise.resolve()); // one after the other, so that they arrive in the order they were given
   const send = useCallback((to: string, cmd: Command) => {
     touched();
+    if (refused() && STARTS.includes(cmd.type)) {
+      ref.current.store.notify(refused());
+      tried();
+      after(0, () => setExpected(null)); // once the caller has shown what it expected
+      return;
+    }
     const d = ref.current.devices.find((x) => x.id === to), st = d?.state;
     if (d && st && cmd.type === 'toggle') expect(to, { playing: !(st.playing || st.busy), busy: false, pos: posOf(d) });
     else if (d && st && cmd.type === 'pause') expect(to, { playing: false, busy: false, pos: posOf(d) });
@@ -249,6 +258,7 @@ export function ConnectProvider({ children }: { children: React.ReactNode }) {
         fails = 0;
         if (upload) m.sent = m.v;
         mark = d.mark ?? '';
+        setRefused(typeof d.error === 'string' ? d.error : '');
         const got = Date.now();
         const list = (d.devices as (Device & { queue?: { v: string; tracks: Track[] } })[]).map(({ queue: _, ...x }) => ({ ...x, got }));
         const sent = (d.devices as { id: string; queue?: { v: string; tracks: Track[] } }[]).filter((x) => x.queue);
@@ -291,7 +301,8 @@ export function ConnectProvider({ children }: { children: React.ReactNode }) {
     poll.current = () => { void tick(); };
     void tick();
     const off = onReturn(() => { void tick(); });
-    return () => { stopped = true; turn++; cancel(); abort?.abort(); off(); };
+    const again = onTried(() => { if (resting.current) void tick(); });
+    return () => { stopped = true; turn++; cancel(); abort?.abort(); off(); again(); };
   }, [run]);
 
   // Tell the others at once when anything they show changes, or the list is opened.

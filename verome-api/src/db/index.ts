@@ -125,6 +125,11 @@ const SCHEMA = [
      blocked_at INTEGER,
      own_password INTEGER NOT NULL DEFAULT 0
    )`,
+  // listeners whose music the owner has cut off
+  `CREATE TABLE IF NOT EXISTS cuts (
+     user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+     created_at INTEGER NOT NULL
+   )`,
   `CREATE TABLE IF NOT EXISTS admin_keys (
      hash TEXT PRIMARY KEY,
      kind TEXT NOT NULL,

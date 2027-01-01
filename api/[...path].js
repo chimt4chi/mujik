@@ -635,10 +635,10 @@ var YouTubeSearch = class {
       const url = `${this.suggestionsURL}?ds=yt&client=youtube&q=${encodeURIComponent(query.normalize("NFC"))}`;
       const response = await fetch(url);
       const text2 = await response.text();
-      const start = text2.indexOf("(");
+      const start2 = text2.indexOf("(");
       const end = text2.lastIndexOf(")");
-      if (start === -1 || end === -1) return this.getStaticSuggestions(query);
-      const json2 = JSON.parse(text2.slice(start + 1, end));
+      if (start2 === -1 || end === -1) return this.getStaticSuggestions(query);
+      const json2 = JSON.parse(text2.slice(start2 + 1, end));
       return (json2[1] || []).map((item) => Array.isArray(item) ? item[0] : item).slice(0, 10);
     } catch {
       return this.getStaticSuggestions(query);
@@ -1297,6 +1297,11 @@ var SCHEMA = [
      user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
      blocked_at INTEGER,
      own_password INTEGER NOT NULL DEFAULT 0
+   )`,
+  // listeners whose music the owner has cut off
+  `CREATE TABLE IF NOT EXISTS cuts (
+     user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+     created_at INTEGER NOT NULL
    )`,
   `CREATE TABLE IF NOT EXISTS admin_keys (
      hash TEXT PRIMARY KEY,
@@ -2241,9 +2246,9 @@ function readTimed(file) {
   let within = false, any = false, line = null;
   const close = () => {
     if (line && line.start >= 0 && line.text.trim()) {
-      const { text: text2, start, end, parts } = line, words2 = wordStarts(parts, end).map((at) => Math.max(0, at - start));
+      const { text: text2, start: start2, end, parts } = line, words2 = wordStarts(parts, end).map((at) => Math.max(0, at - start2));
       any ||= words2.length > 0;
-      out2.push([text2.trim(), ...[start, Math.max(0, end - start), ...words2].map((ms) => Math.round(ms / 10))]);
+      out2.push([text2.trim(), ...[start2, Math.max(0, end - start2), ...words2].map((ms) => Math.round(ms / 10))]);
     }
     line = null;
   };
@@ -2520,7 +2525,7 @@ function parseVideo(video, channelId, channelName) {
 }
 
 // verome-api/src/services/settings.ts
-var DEFAULTS = { password: "", passwordAt: 0, signups: true, note: "", days: 90, voice: true, voiceEach: 200, humEach: 40, lyricsAi: true, updates: true };
+var DEFAULTS = { password: "", passwordAt: 0, signups: true, note: "", days: 90, voice: true, voiceEach: 200, humEach: 40, lyricsAi: true, updates: true, streams: true };
 var KEEP = 3e4;
 var LIMITS = { days: [1, 365], voiceEach: [0, 5e3], humEach: [0, 600] };
 var kept = null;
@@ -2656,6 +2661,41 @@ var LATE_HANDOVER = 3e4;
 var ME = "(SELECT user_id FROM sessions WHERE token_hash = ?1 AND expires_at > ?2)";
 var FROM_ME = "FROM sessions WHERE token_hash = ?1 AND expires_at > ?2";
 var HANDOVERS = ["transfer", "handoff"];
+var REFUSED = "Server error. Try again later.";
+var PAUSE2 = '{"type":"pause"}';
+var IS_CUT = "(user_id IN (SELECT user_id FROM cuts) OR EXISTS (SELECT 1 FROM settings WHERE key = 'streams' AND value = 'false'))";
+var ROUND_MS = 5e3;
+var ROUNDS = 10;
+var told = /* @__PURE__ */ new Map();
+function circling(id, now) {
+  const t = told.get(id);
+  if (t && now - t.from < ROUND_MS) return ++t.n > ROUNDS;
+  if (told.size > 5e3) told.clear();
+  told.set(id, { from: now, n: 1 });
+  return false;
+}
+var START = '{"type":"toggle","start":true}';
+var LATE_START = 6e4;
+async function start(user, device) {
+  const now = Date.now();
+  const [, , added] = await (await getDb()).batch([
+    ["DELETE FROM cuts WHERE user_id = ?", [user]],
+    ["DELETE FROM device_commands WHERE user_id = ? AND (body = ? OR (body = ? AND device_id = ?))", [user, START, PAUSE2, device]],
+    ["INSERT INTO device_commands (user_id, device_id, body, created_at) SELECT user_id, device_id, ?, ? FROM devices WHERE user_id = ? AND device_id = ? AND seen_at > ? RETURNING id", [START, now, user, device, now - ONLINE_MS]]
+  ]);
+  wake(user);
+  return !!added.length;
+}
+async function silence(user) {
+  const now = Date.now();
+  const only = user ? " AND user_id = ?" : "", who = user ? [user] : [];
+  await (await getDb()).batch([
+    [`DELETE FROM device_commands WHERE body = ?${only}`, [START, ...who]],
+    [`INSERT INTO device_commands (user_id, device_id, body, created_at) SELECT user_id, device_id, ?, ? FROM devices WHERE seen_at > ?${only}`, [PAUSE2, now, now - ONLINE_MS, ...who]]
+  ]);
+  if (user) wake(user);
+  else for (const u of waiting.keys()) wake(u);
+}
 var waiting = /* @__PURE__ */ new Map();
 var wake = (user, except = "") => waiting.get(user)?.forEach((w, device) => {
   if (device !== except) w.look();
@@ -2686,12 +2726,14 @@ async function report(req, r) {
     `SELECT (SELECT group_concat(x) FROM (SELECT d.device_id || ':' || COALESCE(l.sig, '') AS x FROM devices d LEFT JOIN device_live l ON l.user_id = d.user_id AND l.device_id = d.device_id
         WHERE d.user_id = ${ME} AND d.device_id <> ?3 AND d.seen_at > ?4 ORDER BY d.device_id)) AS others,
       (SELECT group_concat(x) FROM (SELECT key || updated_at AS x FROM user_data WHERE user_id = ${ME} AND key IN ('favs', 'playlists') ORDER BY key)) AS docs,
-      (SELECT max(id) FROM device_commands WHERE user_id = ${ME} AND device_id = ?3) AS command`,
+      (SELECT max(id) FROM device_commands WHERE user_id = ${ME} AND device_id = ?3) AS command,
+      (SELECT ${IS_CUT} ${FROM_ME}) AS cut`,
     [token, now2, r.id, now2 - ONLINE_MS]
   ];
-  const markOf = (x) => `${x.others ?? ""}#${x.docs ?? ""}`;
+  const markOf = (x) => `${x.others ?? ""}#${x.docs ?? ""}${x.cut ? "#" : ""}`;
   const pressed = (x) => Number(x.command ?? 0) > (r.done ?? 0);
   let now = Date.now();
+  const on = !!(r.state?.playing || r.state?.busy), loud = on && !circling(r.id, now);
   const first = [
     [`SELECT user_id, (SELECT sig FROM device_live l WHERE l.user_id = sessions.user_id AND l.device_id = ?3) AS sig ${FROM_ME}`, [token, now, r.id]],
     [`INSERT INTO devices (user_id, device_id, name, state, seen_at) SELECT user_id, ?3, ?4, ?5, ?2 ${FROM_ME}
@@ -2701,7 +2743,8 @@ async function report(req, r) {
       ON CONFLICT(user_id, device_id) DO UPDATE SET sig = excluded.sig, queue_v = COALESCE(excluded.queue_v, queue_v), queue = COALESCE(excluded.queue, queue)`,
       [token, now, r.id, sig, r.queue?.v ?? null, r.queue ? JSON.stringify(r.queue.tracks) : null]
     ],
-    ...r.done ? [[`DELETE FROM device_commands WHERE user_id = ${ME} AND device_id = ?3 AND id <= ?4`, [token, now, r.id, r.done]]] : []
+    ...r.done ? [[`DELETE FROM device_commands WHERE user_id = ${ME} AND device_id = ?3 AND id <= ?4`, [token, now, r.id, r.done]]] : [],
+    ...loud ? [[`INSERT INTO device_commands (user_id, device_id, body, created_at) SELECT user_id, ?3, ?4, ?2 ${FROM_ME} AND ${IS_CUT}`, [token, now, r.id, PAUSE2]]] : []
   ];
   const rows = await db.batch([...first, ...news(now)]);
   const user = rows[0][0]?.user_id;
@@ -2744,7 +2787,7 @@ async function report(req, r) {
   }
   now = Date.now();
   const all = commands.map((c) => ({ id: Number(c.id), cmd: parse(c.body), age: now - Number(c.created_at) })).sort((a, b) => a.id - b.id);
-  const timely = all.filter(({ cmd, age }) => cmd && age < (HANDOVERS.includes(cmd.type) ? LATE_HANDOVER : LATE));
+  const timely = all.filter(({ cmd, age }) => cmd && (cmd.start ? !on && r.state?.title && age < LATE_START : age < (HANDOVERS.includes(cmd.type) ? LATE_HANDOVER : LATE))).map((c) => c.cmd.start ? { ...c, cmd: { type: "toggle" } } : c);
   return {
     devices: others.map((d) => ({
       id: d.device_id,
@@ -2755,6 +2798,7 @@ async function report(req, r) {
     })),
     commands: timely.map(({ id, cmd }) => old ? cmd : { id, cmd }),
     versions: Object.fromEntries(docs.map((v) => [String(v.key), Number(v.updated_at)])),
+    ...at.cut ? { error: REFUSED } : {},
     ...old ? {} : { mark: markOf(at), done: all.length ? all[all.length - 1].id : r.done }
   };
 }
@@ -4739,7 +4783,7 @@ nav button{background:none;color:var(--dim)}nav button[aria-selected=true]{backg
 .who{width:230px;min-width:0;flex:none}.acts{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
 .track{height:4px;border-radius:2px;background:var(--line);margin-top:8px;overflow:hidden}.track i{display:block;height:100%;width:0;background:var(--coral)}
 .tag{display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:700;color:var(--dim);white-space:nowrap}.tag::before{content:"";width:8px;height:8px;border-radius:50%;border:2px solid currentColor}
-.item>.tag{min-width:112px}.tag.on{color:var(--mint)}.tag.on::before{background:currentColor}.tag.warn{color:var(--amber)}
+.item>.tag{min-width:112px}.cuts{width:92px;flex:none}.tag.on{color:var(--mint)}.tag.on::before{background:currentColor}.tag.warn{color:var(--amber)}
 .empty{background:var(--panel);border-radius:18px;padding:34px 20px;text-align:center;color:var(--dim)}
 .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,430px),1fr));gap:14px;align-items:start}.card{background:var(--panel);border-radius:20px;padding:20px;display:grid;gap:14px}
 .set{display:flex;align-items:center;gap:16px}.set>div{flex:1;min-width:0}.set input[type=number]{width:100px;flex:none}
@@ -4828,7 +4872,7 @@ function ask4(o) {
 var tab = 'live', live = null, got = 0, timer = 0, turn = 0, find = '';
 var TABS = [['live', 'Live'], ['people', 'People'], ['load', 'Server load'], ['settings', 'Settings'], ['reports', 'Bug reports'], ['downloads', 'Downloads']];
 function tabs() { $('tabs').replaceChildren.apply($('tabs'), TABS.map(function (t) {
-  return el('button', { role: 'tab', 'aria-selected': String(tab === t[0]), textContent: t[1], on: function () { tab = t[0]; tabs(); $('view').replaceChildren(div('empty', 'Loading…')); show(); } }); })); }
+  return el('button', { role: 'tab', 'aria-selected': String(tab === t[0]), textContent: t[1], on: function () { tab = t[0]; spot = {}; tabs(); $('view').replaceChildren(div('empty', 'Loading…')); show(); } }); })); }
 function tiles() {
   var d = live.devices, n = live.numbers, who = new Set(d.map(function (x) { return x.user; })).size, on = d.filter(function (x) { return x.playing; }).length;
   $('tiles').replaceChildren.apply($('tiles'), [['Connected now', who, many(d.length, 'device') + ', ' + n.today + ' in 24 hours'], ['Playing now', on, on === 1 ? 'device' : 'devices'], ['Accounts', n.users, n.fresh + ' new this week'], ['Downloads', n.downloads, 'of the apps'], ['Open bug reports', n.reports, n.reports ? 'waiting for you' : 'all clear']]
@@ -4836,15 +4880,30 @@ function tiles() {
 }
 var place = function (d) { var p = d.pos + (d.playing && !d.busy ? (d.age + Date.now() - got) / 1000 : 0); return d.dur ? Math.min(p, d.dur) : p; };
 function art(url) { var ok = /^https:\/\//.test(url); return ok ? el('img', { className: 'art', src: url, alt: '', loading: 'lazy', referrerPolicy: 'no-referrer' }) : div('art'); }
+/* Cutting off holds for every device of the listener until it is lifted: the server pauses whatever they start. */
+var spot = {}, keyOf = function (d) { return d.user + ' ' + d.id; };
+var stop = function (id, what, done) { return function (e) { var b = e.currentTarget; b.disabled = true; ask('person', { id: id, do: what }).then(function () { say(done); return show(); }).catch(function (x) { b.disabled = false; oops(x); }); }; };
+var begin = function (d) { return function (e) { var b = e.currentTarget; b.disabled = true; ask('start', { user: d.user, device: d.id }).then(function (r) { say(r.started ? (d.title ? 'Starting on ' + d.name + '. It can take a few seconds.' : d.account + ' can play again') : d.account + ' can play again, but ' + d.name + ' has gone'); return show(); }).catch(function (x) { b.disabled = false; oops(x); }); }; };
+function everyone() {
+  return live.streams ? el('button', { className: 'bad', textContent: 'Cut everyone off', on: function () {
+    ask4({ title: 'Cut everyone off?', text: 'Music stops on every connected device, and nobody can play anything until you allow it again.', button: 'Cut everyone off', done: 'Everyone is cut off', act: function () { return ask('settings', { streams: false }); } }); } })
+    : el('button', { className: 'go', textContent: 'Let everyone play', on: function (e) { var b = e.currentTarget; b.disabled = true; ask('settings', { streams: true }).then(function () { say('Everyone can play again'); return show(); }).catch(function (x) { b.disabled = false; oops(x); }); } });
+}
 function drawLive() {
-  var list = live.devices.slice().sort(function (a, b) { return (b.playing - a.playing) || (!!b.title - !!a.title) || (String(a.account) < String(b.account) ? -1 : 1); });
-  $('view').replaceChildren(div('bar', el('h2', { textContent: 'Who’s connected' })), list.length ? div('list', list.map(function (d) {
+  var held = document.activeElement && document.activeElement.getAttribute('data-cut');
+  // a row stays where it was: another one's button must not slip under the finger
+  var list = live.devices.slice().sort(function (a, b) { var x = spot[keyOf(a)], y = spot[keyOf(b)]; if (x !== undefined || y !== undefined) return (x === undefined ? 1e9 : x) - (y === undefined ? 1e9 : y); return (b.playing - a.playing) || (!!b.title - !!a.title) || (String(a.account) < String(b.account) ? -1 : 1); });
+  spot = {}; list.forEach(function (d, i) { spot[keyOf(d)] = i; });
+  $('view').replaceChildren(div('bar', [el('h2', { textContent: 'Who’s connected' }), live.streams ? null : el('span', { className: 'tag warn', textContent: 'Everyone is cut off' }), everyone()]), list.length ? div('list', list.map(function (d) {
+    var off = d.cut || !live.streams, loud = d.playing || d.busy;
     var bar = el('i'), time = el('span'), row = div('item', [art(d.art),
       div('grow', [div('cut', el('b', { textContent: d.title || 'Nothing playing' })), d.title ? div('cut dim small', [d.artist, d.dur ? ' · ' : '', time]) : null, d.title && d.dur ? div('track', bar) : null]),
       div('who', [div('cut', el('b', { textContent: d.account })), div('cut dim small', d.name)]),
-      el('span', { className: 'tag' + (d.playing ? ' on' : ''), textContent: d.busy ? 'Loading' : d.playing ? (d.video ? 'Playing video' : 'Playing') : d.title ? 'Paused' : 'Open' })]);
+      el('span', { className: 'tag' + (off ? ' warn' : d.playing ? ' on' : ''), textContent: off ? (loud ? 'Cutting off…' : 'Cut off') : d.busy ? 'Loading' : d.playing ? (d.video ? 'Playing video' : 'Playing') : d.title ? 'Paused' : 'Open' }),
+      div('acts cuts', !live.streams ? null : el('button', { className: d.cut ? '' : 'bad', textContent: d.cut ? 'Start' : 'Cut off', 'aria-label': (d.cut ? 'Start the music of ' + d.account : 'Cut off ' + d.account) + ' (' + d.name + ')', 'data-cut': keyOf(d), on: d.cut ? begin(d) : stop(d.user, 'cut', d.account + ' is cut off') }))]);
     row.tick = function () { var p = place(d); time.textContent = d.dur ? clock(p) + ' / ' + clock(d.dur) : ''; bar.style.width = d.dur ? 100 * p / d.dur + '%' : '0'; }; row.tick(); return row;
   })) : div('empty', 'Nobody has Mujik open right now.'));
+  if (held) document.querySelectorAll('[data-cut]').forEach(function (b) { if (b.getAttribute('data-cut') === held) b.focus(); });
 }
 setInterval(function () { if (tab === 'live') document.querySelectorAll('.item').forEach(function (r) { if (r.tick) r.tick(); }); }, 1000);
 
@@ -4853,8 +4912,9 @@ function drawPeople(d) {
   function person(p) {
     var deed = function (what, title, text, button, done) { return function () { ask4({ title: title, text: text, button: button, done: done, act: function () { return ask('person', { id: p.id, do: what }); } }); }; };
     return div('item', [div('grow', [div('cut', el('b', { textContent: p.account })), div('dim small', 'Joined ' + new Date(p.joined).toLocaleDateString() + ' · ' + many(p.signins, 'sign-in') + (p.own ? ' · own password' : ''))]),
-      el('span', { className: 'tag' + (p.blocked ? ' warn' : p.online ? ' on' : ''), textContent: p.blocked ? 'Blocked' : p.online ? 'Connected' : p.seen ? 'Seen ' + ago(p.seen) : 'Not seen yet' }),
+      el('span', { className: 'tag' + (p.blocked || p.cut ? ' warn' : p.online ? ' on' : ''), textContent: p.blocked ? 'Blocked' : p.cut ? 'Cut off' : p.online ? 'Connected' : p.seen ? 'Seen ' + ago(p.seen) : 'Not seen yet' }),
       div('acts', [
+        p.blocked ? null : el('button', { className: p.cut ? '' : 'bad', textContent: p.cut ? 'Let play' : 'Cut off', on: p.cut ? stop(p.id, 'uncut', p.account + ' can play again') : stop(p.id, 'cut', p.account + ' is cut off') }),
         el('button', { textContent: 'Password', on: function () { ask4({ title: 'A password for ' + p.account, text: 'Only this account gets it. It is signed out everywhere and needs the new password to come back.', button: 'Set password', done: 'Password set', fields: [['password', 'New password', 'text', '', { minLength: 6, maxLength: 200, required: true }]], act: function (v) { return ask('person', { id: p.id, do: 'password', password: v.password }); } }); } }),
         p.own ? el('button', { textContent: 'Use shared password', on: deed('shared', 'Back to the shared password?', p.account + ' is signed out and can come back with the shared password.', 'Use shared password', 'Changed') }) : null,
         p.blocked ? null : el('button', { textContent: 'Sign out', disabled: !p.signins, on: deed('signout', 'Sign out ' + p.account + '?', 'On every device, within a few seconds. They can sign in again.', 'Sign out', 'Signed out') }),
@@ -5069,14 +5129,16 @@ var num = (v) => typeof v === "number" && isFinite(v) ? v : 0;
 async function live() {
   const now = Date.now();
   const [on, [n]] = await (await getDb()).batch([
-    [`SELECT d.user_id, d.device_id, d.name, d.state, d.seen_at, COALESCE(u.email, u.phone) AS account
+    [`SELECT d.user_id, d.device_id, d.name, d.state, d.seen_at, COALESCE(u.email, u.phone) AS account, d.user_id IN (SELECT user_id FROM cuts) AS cut
       FROM devices d JOIN users u ON u.id = d.user_id WHERE d.seen_at > ? ORDER BY d.seen_at DESC LIMIT 500`, [now - ONLINE_MS2]],
     [`SELECT (SELECT COUNT(*) FROM users) AS users, (SELECT COUNT(*) FROM users WHERE created_at > ?1) AS fresh,
       (SELECT COUNT(DISTINCT user_id) FROM devices WHERE seen_at > ?2) AS today,
-      (SELECT COUNT(*) FROM app_downloads) AS downloads, (SELECT COUNT(*) FROM reports WHERE status = 'open') AS reports`, [now - 7 * DAY4, now - DAY4]]
+      (SELECT COUNT(*) FROM app_downloads) AS downloads, (SELECT COUNT(*) FROM reports WHERE status = 'open') AS reports,
+      NOT EXISTS (SELECT 1 FROM settings WHERE key = 'streams' AND value = 'false') AS streams`, [now - 7 * DAY4, now - DAY4]]
   ]);
   return {
     numbers: n,
+    streams: !!n.streams,
     devices: on.map((d) => {
       const s = parse2(d.state) ?? {};
       return {
@@ -5084,6 +5146,7 @@ async function live() {
         id: d.device_id,
         name: d.name,
         account: d.account,
+        cut: !!d.cut,
         age: now - Number(d.seen_at),
         title: str(s.title),
         artist: str(s.artist),
@@ -5100,7 +5163,7 @@ async function live() {
 async function people2() {
   const now = Date.now();
   const rows = await (await getDb()).run(
-    `SELECT u.id, COALESCE(u.email, u.phone) AS account, u.created_at AS joined, r.blocked_at, COALESCE(r.own_password, 0) AS own,
+    `SELECT u.id, COALESCE(u.email, u.phone) AS account, u.created_at AS joined, r.blocked_at, COALESCE(r.own_password, 0) AS own, u.id IN (SELECT user_id FROM cuts) AS cut,
       (SELECT COUNT(*) FROM sessions s WHERE s.user_id = u.id AND s.expires_at > ?1) AS signins,
       (SELECT MAX(seen_at) FROM devices d WHERE d.user_id = u.id) AS seen
      FROM users u LEFT JOIN account_rules r ON r.user_id = u.id ORDER BY COALESCE(seen, u.created_at) DESC LIMIT 5000`,
@@ -5114,10 +5177,11 @@ async function people2() {
     online: Number(r.seen ?? 0) > now - ONLINE_MS2,
     signins: r.signins,
     blocked: !!r.blocked_at,
-    own: !!r.own
+    own: !!r.own,
+    cut: !!r.cut
   }));
 }
-var OF_USER = ["sessions", "user_data", "devices", "device_commands", "device_live", "reports", "app_downloads", "voice_uses", "account_rules"];
+var OF_USER = ["sessions", "user_data", "devices", "device_commands", "device_live", "reports", "app_downloads", "voice_uses", "account_rules", "cuts"];
 var out = (id) => ["sessions", "devices", "device_live", "device_commands"].map((t) => [`DELETE FROM ${t} WHERE user_id = ?`, [id]]);
 var rule = (id, col, v) => [`INSERT INTO account_rules (user_id, ${col}) VALUES (?, ?) ON CONFLICT(user_id) DO UPDATE SET ${col} = excluded.${col}`, [id, v]];
 var goodPassword = (p) => typeof p === "string" && p.length >= 6 && p.length <= 200;
@@ -5126,6 +5190,10 @@ async function change(id, deed, password = "") {
   if (!(await db.run("SELECT id FROM users WHERE id = ?", [id])).length) return false;
   if (deed === "block") await db.batch([rule(id, "blocked_at", Date.now()), ...out(id)]);
   else if (deed === "unblock") await db.batch([rule(id, "blocked_at", null)]);
+  else if (deed === "cut") {
+    await db.run("INSERT INTO cuts (user_id, created_at) VALUES (?, ?) ON CONFLICT(user_id) DO NOTHING", [id, Date.now()]);
+    await silence(id);
+  } else if (deed === "uncut") await db.run("DELETE FROM cuts WHERE user_id = ?", [id]);
   else if (deed === "signout") await db.batch(out(id));
   else if (deed === "password") await db.batch([["UPDATE users SET password_hash = ? WHERE id = ?", [await hashPassword(password), id]], rule(id, "own_password", 1), ...out(id)]);
   else if (deed === "shared") await db.batch([["UPDATE users SET password_hash = ? WHERE id = ?", [await sharedHash(), id]], rule(id, "own_password", 0), ...out(id)]);
@@ -5150,7 +5218,7 @@ var SAFE = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "
 var answer = (data, status = 200, more = {}) => new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json", ...SAFE, ...more } });
 var no = (error2, status = 400) => answer({ error: error2 }, status);
 var cookie = (value, seconds) => ({ "Set-Cookie": `mujik_admin=${value}; Path=/api/admin; Max-Age=${seconds}; HttpOnly; Secure; SameSite=Strict` });
-var DEEDS = ["block", "unblock", "signout", "password", "shared", "delete"];
+var DEEDS = ["block", "unblock", "signout", "password", "shared", "delete", "cut", "uncut"];
 var browserName = (ua) => {
   const os = /Android/.test(ua) ? "Android" : /iPhone|iPad/.test(ua) ? "iPhone" : /Windows/.test(ua) ? "Windows" : /Mac/.test(ua) ? "Mac" : /Linux/.test(ua) ? "Linux" : "a device";
   return `${/Edg\//.test(ua) ? "Edge" : /Firefox\//.test(ua) ? "Firefox" : /Chrome\//.test(ua) ? "Chrome" : /Safari\//.test(ua) ? "Safari" : "Browser"} on ${os}`;
@@ -5225,7 +5293,10 @@ async function handleAdminRoutes(req, url) {
     }
     if (at === "settings") {
       const c = changeOf(b);
-      return c ? answer({ settings: shown(await saveSettings(c)) }) : no("That value is not possible.");
+      if (!c) return no("That value is not possible.");
+      const saved = await saveSettings(c);
+      if (c.streams === false) await silence();
+      return answer({ settings: shown(saved) });
     }
     if (at === "password") {
       if (!goodPassword(b.password)) return no("Use at least 6 characters.");
@@ -5237,6 +5308,7 @@ async function handleAdminRoutes(req, url) {
       if (b.do === "password" && !goodPassword(b.password)) return no("Use at least 6 characters.");
       return await change(String(b.id ?? ""), b.do, String(b.password ?? "")) ? answer({ ok: true }) : no("This account no longer exists.", 404);
     }
+    if (at === "start") return answer({ started: await start(String(b.user ?? ""), String(b.device ?? "")) });
     if (at === "reports") {
       if (b.status !== "fixed" && b.status !== "dismissed" && b.status !== "open") return no("Unknown status");
       return answer({ closed: await closeReports([String(b.id ?? "")], b.status, String(b.version ?? "")) });
