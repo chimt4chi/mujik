@@ -2596,6 +2596,8 @@ function parseIdentifier(raw) {
   const phone = s.replace(/[\s\-().]/g, "");
   return /^\+?\d{7,15}$/.test(phone) ? { kind: "phone", value: phone } : null;
 }
+var IS_CUT = "(user_id IN (SELECT user_id FROM cuts) OR EXISTS (SELECT 1 FROM settings WHERE key = 'streams' AND value = 'false'))";
+var REFUSED = "Server error. Try again later.";
 async function login(identifier, password, mayCreate = true) {
   const id = parseIdentifier(identifier);
   if (!id) return { ok: false, status: 400, error: "Enter a valid email address or phone number." };
@@ -2620,6 +2622,8 @@ async function login(identifier, password, mayCreate = true) {
     await db.run("INSERT INTO users (id, email, phone, password_hash, created_at) VALUES (?, ?, ?, ?, ?)", [user.id, user.email, user.phone, await hashPassword(password), Date.now()]);
     created = true;
   }
+  const [{ cut: cut2 }] = await db.run(`SELECT ${IS_CUT} AS cut FROM (SELECT ? AS user_id)`, [user.id]);
+  if (cut2) return { ok: false, status: 503, error: REFUSED };
   return { ok: true, token: await openSession(user.id), user, created };
 }
 async function openSession(userId, days) {
@@ -2661,9 +2665,7 @@ var LATE_HANDOVER = 3e4;
 var ME = "(SELECT user_id FROM sessions WHERE token_hash = ?1 AND expires_at > ?2)";
 var FROM_ME = "FROM sessions WHERE token_hash = ?1 AND expires_at > ?2";
 var HANDOVERS = ["transfer", "handoff"];
-var REFUSED = "Server error. Try again later.";
 var PAUSE2 = '{"type":"pause"}';
-var IS_CUT = "(user_id IN (SELECT user_id FROM cuts) OR EXISTS (SELECT 1 FROM settings WHERE key = 'streams' AND value = 'false'))";
 var ROUND_MS = 5e3;
 var ROUNDS = 10;
 var told = /* @__PURE__ */ new Map();
@@ -2753,6 +2755,14 @@ async function report(req, r) {
   waiting.get(me)?.get(r.id)?.end();
   if (rows[0][0].sig !== sig) wake(me, r.id);
   let [others, commands, docs, [at]] = rows.slice(first.length);
+  const out2 = async () => {
+    await db.batch([
+      ["DELETE FROM sessions WHERE token_hash = ?", [token]],
+      ...["devices", "device_live", "device_commands"].map((t) => [`DELETE FROM ${t} WHERE user_id = ? AND device_id = ?`, [me, r.id]])
+    ]);
+    return null;
+  };
+  if (at.cut && !r.stops) return out2();
   if (r.wait > 0 && !commands.length && markOf(at) === r.mark) {
     const from = Date.now(), until = now + Math.min(MAX_WAIT, r.wait);
     const mine = waiting.get(me) ?? /* @__PURE__ */ new Map();
@@ -2785,6 +2795,7 @@ async function report(req, r) {
       if (!mine.size && waiting.get(me) === mine) waiting.delete(me);
     }
   }
+  if (at.cut && !r.stops) return out2();
   now = Date.now();
   const all = commands.map((c) => ({ id: Number(c.id), cmd: parse(c.body), age: now - Number(c.created_at) })).sort((a, b) => a.id - b.id);
   const timely = all.filter(({ cmd, age }) => cmd && (cmd.start ? !on && r.state?.title && age < LATE_START : age < (HANDOVERS.includes(cmd.type) ? LATE_HANDOVER : LATE))).map((c) => c.cmd.start ? { ...c, cmd: { type: "toggle" } } : c);
@@ -3028,6 +3039,7 @@ async function handleAccountRoutes(req, pathname) {
         state,
         queue,
         name: String(b?.name ?? "Device").slice(0, 60),
+        stops: b?.stops === true,
         have: Array.isArray(b?.have) ? b.have.map(String) : [],
         done: typeof b?.done === "number" ? b.done : void 0,
         mark: String(b?.mark ?? ""),
@@ -4886,7 +4898,7 @@ var stop = function (id, what, done) { return function (e) { var b = e.currentTa
 var begin = function (d) { return function (e) { var b = e.currentTarget; b.disabled = true; ask('start', { user: d.user, device: d.id }).then(function (r) { say(r.started ? (d.title ? 'Starting on ' + d.name + '. It can take a few seconds.' : d.account + ' can play again') : d.account + ' can play again, but ' + d.name + ' has gone'); return show(); }).catch(function (x) { b.disabled = false; oops(x); }); }; };
 function everyone() {
   return live.streams ? el('button', { className: 'bad', textContent: 'Cut everyone off', on: function () {
-    ask4({ title: 'Cut everyone off?', text: 'Music stops on every connected device, and nobody can play anything until you allow it again.', button: 'Cut everyone off', done: 'Everyone is cut off', act: function () { return ask('settings', { streams: false }); } }); } })
+    ask4({ title: 'Cut everyone off?', text: 'Music stops on every connected device, and nobody can play anything until you allow it again. Older versions of the app are signed out.', button: 'Cut everyone off', done: 'Everyone is cut off', act: function () { return ask('settings', { streams: false }); } }); } })
     : el('button', { className: 'go', textContent: 'Let everyone play', on: function (e) { var b = e.currentTarget; b.disabled = true; ask('settings', { streams: true }).then(function () { say('Everyone can play again'); return show(); }).catch(function (x) { b.disabled = false; oops(x); }); } });
 }
 function drawLive() {
@@ -4900,7 +4912,7 @@ function drawLive() {
       div('grow', [div('cut', el('b', { textContent: d.title || 'Nothing playing' })), d.title ? div('cut dim small', [d.artist, d.dur ? ' · ' : '', time]) : null, d.title && d.dur ? div('track', bar) : null]),
       div('who', [div('cut', el('b', { textContent: d.account })), div('cut dim small', d.name)]),
       el('span', { className: 'tag' + (off ? ' warn' : d.playing ? ' on' : ''), textContent: off ? (loud ? 'Cutting off…' : 'Cut off') : d.busy ? 'Loading' : d.playing ? (d.video ? 'Playing video' : 'Playing') : d.title ? 'Paused' : 'Open' }),
-      div('acts cuts', !live.streams ? null : el('button', { className: d.cut ? '' : 'bad', textContent: d.cut ? 'Start' : 'Cut off', 'aria-label': (d.cut ? 'Start the music of ' + d.account : 'Cut off ' + d.account) + ' (' + d.name + ')', 'data-cut': keyOf(d), on: d.cut ? begin(d) : stop(d.user, 'cut', d.account + ' is cut off') }))]);
+      div('acts cuts', !live.streams ? null : el('button', { className: d.cut ? '' : 'bad', textContent: d.cut ? 'Start' : 'Cut off', 'aria-label': (d.cut ? 'Start the music of ' + d.account : 'Cut off ' + d.account) + ' (' + d.name + ')', 'data-cut': keyOf(d), on: d.cut ? begin(d) : stop(d.user, 'cut', d.account + ' is cut off. If they vanish from this list, lift it under People.') }))]);
     row.tick = function () { var p = place(d); time.textContent = d.dur ? clock(p) + ' / ' + clock(d.dur) : ''; bar.style.width = d.dur ? 100 * p / d.dur + '%' : '0'; }; row.tick(); return row;
   })) : div('empty', 'Nobody has Mujik open right now.'));
   if (held) document.querySelectorAll('[data-cut]').forEach(function (b) { if (b.getAttribute('data-cut') === held) b.focus(); });

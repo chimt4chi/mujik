@@ -50,6 +50,10 @@ export function parseIdentifier(raw: unknown): { kind: "email" | "phone"; value:
   return /^\+?\d{7,15}$/.test(phone) ? { kind: "phone", value: phone } : null;
 }
 
+/** The owner has cut off this listener's music, or everybody's (services/devices.ts); what they are told then. */
+export const IS_CUT = "(user_id IN (SELECT user_id FROM cuts) OR EXISTS (SELECT 1 FROM settings WHERE key = 'streams' AND value = 'false'))";
+export const REFUSED = "Server error. Try again later.";
+
 export type LoginResult = { ok: true; token: string; user: User; created: boolean } | { ok: false; status: number; error: string };
 
 /** `mayCreate` false: only an account that exists already. */
@@ -78,6 +82,8 @@ export async function login(identifier: unknown, password: unknown, mayCreate = 
     await db.run("INSERT INTO users (id, email, phone, password_hash, created_at) VALUES (?, ?, ?, ?, ?)", [user.id, user.email, user.phone, await hashPassword(password), Date.now()]);
     created = true;
   }
+  const [{ cut }] = await db.run(`SELECT ${IS_CUT} AS cut FROM (SELECT ? AS user_id)`, [user.id]);
+  if (cut) return { ok: false, status: 503, error: REFUSED };
   return { ok: true, token: await openSession(user.id), user, created };
 }
 

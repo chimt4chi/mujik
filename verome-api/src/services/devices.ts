@@ -8,7 +8,7 @@
  * Everything for one report goes to the database in a single trip.
  */
 import { Arg, Row, Stmt, getDb } from "../db/index.ts";
-import { bearerHash } from "./auth.ts";
+import { bearerHash, IS_CUT, REFUSED } from "./auth.ts";
 import { heldOpen } from "./load.ts";
 
 /** A device that has not checked in for this long is treated as gone (a phone with the screen off checks in only now and then). */
@@ -25,10 +25,8 @@ const FROM_ME = "FROM sessions WHERE token_hash = ?1 AND expires_at > ?2";
 const HANDOVERS = ["transfer", "handoff"];
 
 /** The owner can cut off a listener's music, or everybody's. Their apps get this error for it and do not play. One
- * from before that knew it is told to pause, whenever it plays. */
-const REFUSED = "Server error. Try again later.";
+ * from before that knew it (`stops` is missing) would play for a moment each time: it is signed out, and cannot sign in (services/auth.ts). */
 const PAUSE = '{"type":"pause"}';
-const IS_CUT = "(user_id IN (SELECT user_id FROM cuts) OR EXISTS (SELECT 1 FROM settings WHERE key = 'streams' AND value = 'false'))";
 /** A device that got a command reports again at once: one that is slow to pause must not go round in circles. */
 const ROUND_MS = 5_000, ROUNDS = 10;
 const told = new Map<string, { from: number; n: number }>();
@@ -73,6 +71,8 @@ export type Report = {
   state: Record<string, unknown> | null;
   /** The queue, when it changed. */
   queue?: { v: string; tracks: unknown[] } | null;
+  /** It does not play when the server refuses. */
+  stops: boolean;
   /** The versions of the others' queues that this device has. */
   have: string[];
   /** The last command it carried out. Older apps leave this out: they get each command once. */
@@ -134,6 +134,12 @@ export async function report(req: Request, r: Report): Promise<Record<string, un
   waiting.get(me)?.get(r.id)?.end(); // the device asked anew
   if (rows[0][0].sig !== sig) wake(me, r.id);
   let [others, commands, docs, [at]] = rows.slice(first.length);
+  const out = async () => {
+    await db.batch([["DELETE FROM sessions WHERE token_hash = ?", [token]],
+      ...["devices", "device_live", "device_commands"].map((t): Stmt => [`DELETE FROM ${t} WHERE user_id = ? AND device_id = ?`, [me, r.id]])]);
+    return null;
+  };
+  if (at.cut && !r.stops) return out();
 
   if (r.wait > 0 && !commands.length && markOf(at) === r.mark) {
     const from = Date.now(), until = now + Math.min(MAX_WAIT, r.wait);
@@ -158,6 +164,7 @@ export async function report(req: Request, r: Report): Promise<Record<string, un
     }
   }
 
+  if (at.cut && !r.stops) return out(); // while the request was open
   now = Date.now(); // the ages below are those at the moment of answering, however long this request was open
   const all = commands.map((c) => ({ id: Number(c.id), cmd: parse(c.body), age: now - Number(c.created_at) })).sort((a, b) => a.id - b.id);
   const timely = all.filter(({ cmd, age }) => cmd && (cmd.start ? !on && r.state?.title && age < LATE_START : age < (HANDOVERS.includes(cmd.type) ? LATE_HANDOVER : LATE)))

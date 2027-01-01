@@ -223,11 +223,16 @@ export function ConnectProvider({ children }: { children: React.ReactNode }) {
   /* ---------- The exchange with the server ---------- */
   useEffect(() => {
     let stopped = false, turn = 0, mark = '', done = 0, fails = 0;
-    let cancel = () => {}, abort: AbortController | null = null;
+    let cancel = () => {}, abort: AbortController | null = null, open = false;
+    let heard = 0; // the newest request that was answered
     const tick = async () => {
       const me = ++turn;
       resting.current = false;
-      cancel(); abort?.abort(); // what an open request waits for is out of date
+      cancel();
+      // What an open request waits for is out of date. Any other is about to be answered, and whether this account may play counts
+      // even when more was pressed since: somebody who skips fast would never hear it.
+      if (open) abort?.abort();
+      open = false;
       if (stopped) return;
       const ctl = abort = new AbortController();
       let pause = 0;
@@ -246,19 +251,20 @@ export function ConnectProvider({ children }: { children: React.ReactNode }) {
           qv: m.v, i: s.index - m.base, shuffle: s.shuffle, repeat: s.repeat, watch, n: m.n, did: done, ...(s.hasVideo ? { video: s.videoOn } : {}),
         } : { title: '', artist: '', playing: false, watch, n: m.n, did: done };
         const wait = stay && mark ? 20_000 : 0;
+        open = wait > 0;
         const giveUp = setTimeout(() => ctl.abort(), wait + 12_000);
         const res = await post('/api/me/devices', {
-          id: myId.current, name: deviceName(), state, done, mark, wait, have: Object.values(known).map((q) => q.v),
+          id: myId.current, name: deviceName(), state, done, mark, wait, stops: true, have: Object.values(known).map((q) => q.v),
           ...(upload ? { queue: { v: m.v, tracks: s.queue.slice(m.base, m.base + SHARE) } } : {}),
         }, ctl.signal);
         const d = res.ok ? await res.json() : null;
         clearTimeout(giveUp);
+        if (d && !stopped && me > heard) { heard = me; setRefused(typeof d.error === 'string' ? d.error : ''); }
         if (stopped || me !== turn) return;
         if (!d) throw new Error();
         fails = 0;
         if (upload) m.sent = m.v;
         mark = d.mark ?? '';
-        setRefused(typeof d.error === 'string' ? d.error : '');
         const got = Date.now();
         const list = (d.devices as (Device & { queue?: { v: string; tracks: Track[] } })[]).map(({ queue: _, ...x }) => ({ ...x, got }));
         const sent = (d.devices as { id: string; queue?: { v: string; tracks: Track[] } }[]).filter((x) => x.queue);
